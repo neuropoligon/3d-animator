@@ -9327,6 +9327,72 @@ function rebuild() {
   try { rebuildNow(); } finally { applyPose(); libSlots(); }
   if (genStale) { genStale = false; if ($('genBox').open) genPreview(); }
 }
+//#GPT: Prepare rest geometry and four normalized influences once, before both preview and GLB export.
+function prepareCuirass(parts) {
+  const id = key => PB[key] ? boneNames.indexOf(PB[key].name) : -1;
+  const hips = joint('hips'), left = joint('upleg_L'), right = joint('upleg_R');
+  const legs = ['hips', 'upleg_L', 'upleg_R'].map(id);
+  const across = hips && left && right && !legs.includes(-1) ? left.sub(right).normalize() : null;
+  const arm = joint('arm_L'), sl = joint('shoulder_L'), sr = joint('shoulder_R');
+  const shoulders = ['shoulder_L','shoulder_R'].map(id);
+  const centre = arm && sl && sr && !shoulders.includes(-1) ? sl.lerp(sr, .5) : null;
+  const h = HEIGHT;
+  if (!(h > 0)) return;
+  const panels = [];
+  let low = Infinity, high = -Infinity, edge = Infinity;
+  for (const {acc} of parts) {
+    const flags = new Uint8Array(acc.v.length / 3);
+    acc.f.forEach((face, k) => {
+      const slot = acc.m[k];
+      if (![PLATE, MAIL, LEATHER, DETAIL].includes(slot)) return;
+      for (const i of face) {
+        const y = acc.v[3*i+1];
+        if (slot === MAIL) { low = Math.min(low,y); high = Math.max(high,y); }
+        if (slot === PLATE) edge = Math.min(edge,y);
+        flags[i] |= slot === PLATE ? 1 : slot === MAIL ? 2 : 4;
+      }
+    });
+    panels.push({acc, flags});
+  }
+  const waist = across && low < Infinity && across.lengthSq() > 0;
+  const linked = waist && low < edge && edge < high && Math.abs(edge-hips.y) < .1*h;
+  const p = new V3(), d = new V3();
+  for (const {acc,flags} of panels) {
+    const mix = (i, blend, indices, values) => {
+      const weights = new Map();
+      const add = (b,w) => { if (w > 0) weights.set(b,(weights.get(b)||0)+w); };
+      for (let k=0;k<4;k++) add(acc.bi[i*4+k],acc.bw[i*4+k]*(1-blend));
+      indices.forEach((b,k) => add(b,blend*values[k]));
+      const top = [...weights].sort((a,b) => b[1]-a[1]).slice(0,4);
+      const total = top.reduce((sum,e) => sum+e[1],0);
+      for (let k=0;k<4;k++) {
+        acc.bi[i*4+k] = top[k] ? top[k][0] : 0;
+        acc.bw[i*4+k] = top[k] ? top[k][1]/total : 0;
+      }
+    };
+    for (let i=0;i<flags.length;i++) {
+      if (!flags[i]) continue;
+      p.fromArray(acc.v,3*i);
+      if (waist && (linked || flags[i]&2)) {
+        d.subVectors(p,hips);
+        const f = (1-smooth(-.02,.075,d.y/h))*smooth(-.14,-.06,d.y/h);
+        if (f >= .001) {
+          const side = smooth(-.03,.03,d.dot(across)/h);
+          const thigh = .5 + (linked ? .22*smooth(0,.055,d.z/h) : 0);
+          mix(i,f,legs,[1-thigh,thigh*side,thigh*(1-side)]);
+          p.addScaledVector(d.setY(0).normalize(),h*.009*f).toArray(acc.v,3*i);
+        }
+      }
+      if (centre && !(flags[i]&1)) {
+        const x = p.x-centre.x;
+        const f = .85*smooth(-.032,.030,(p.y-arm.y)/h)*smooth(.018,.072,Math.abs(x)/h);
+        if (f >= .001) mix(i,f,[shoulders[x*(arm.x-centre.x)>0 ? 0 : 1]],[1]);
+      }
+    }
+  }
+}
+
+//#GPT: use the same fitted surfaces for drawing, skin masks and the export payload.
 function rebuildNow() {
   if (bodyFor !== S.piece + '|' + kindLayer() && [...WORN.values()].some((w) => w.on)) buildBody();   // which worn pieces are over it changed
   if (!bodyGeo) return;
@@ -9357,6 +9423,7 @@ function rebuildNow() {
     if (parts.length && Math.abs(parts[0].R - (LOOK.R || 0)) > .01 * parts[0].R) {   // the texture units follow the part's size
       LOOK.R = parts[0].R; applyLook(S.p, LOOK.R); parts = buildPiece(S.piece, sides, p);
     }
+    if (S.piece === 'cuirass') prepareCuirass(parts);
     for (const part of parts) applyPinches(part.acc.v, S.p.pinches, null, () => part.acc.f.filter((f, k) => SMOOTHED.has(part.acc.role[k])));
     parts.forEach((part, pi) => { for (const m of meshesOf(part.acc)) { m.userData.part = pi; pieceGroup.add(m); } });
     paintAll();

@@ -246,6 +246,7 @@
       <div class="row limbonly gloveonly"><button id="wGMark" title="{{ed.gm_hint}}">{{ed.gm_mark}}</button><button id="wGSkip">{{ed.gm_skip}}</button><button id="wGBack">{{ed.gm_back}}</button></div>
       <div class="gmprompt limbonly gloveonly" id="wGMPrompt" hidden></div>
       <div class="row limbonly gloveonly"><button id="wGCut" title="{{ed.gm_cut_hint}}">{{ed.gm_cut}}</button><button id="wGFit" title="{{ed.gm_fit_hint}}">{{ed.gm_fit}}</button></div>
+      <label class="limbonly caponly chk" title="{{ed.cap_width_hint}}"><input type="checkbox" id="wCapWidth"> {{ed.cap_width}}</label>
       <label class="limbonly caponly" title="{{ed.sh_bend_hint}}">{{ed.sh_bend}} <input type="range" id="wShBend" min="-30" max="90" step="1" value="0"></label>
       <label class="limbonly">{{ed.position_along}} <input type="range" id="wPos" min="-0.3" max="1.2" step="0.01"></label>
       <label class="limbonly">{{ed.length}} <input type="range" id="wLen" min="0.5" max="2" step="0.01" value="1"></label>
@@ -5782,8 +5783,10 @@ function wearFitCap(c) {   // shift, turn and one scale for the whole piece (a p
   wear.fit[c.side] = c.M0.clone().invert().multiply(K()).multiply(c.M0).multiply(F0);
   return true;
 }
+//#GPT: enable the elbow guard only for new or explicitly refitted pauldrons.
 function wearFitAll() {   // «Подогнать по коже»: every copy against its own limb
   if (!wear) return;
+  wear.elbowGuard = $('wPart').value === 'pauldron';
   for (const c of wearMatrices()) if (c.L) wearFitCopy(c);
 }
 // a copy with no fit of its own: the mirrored one ticked on after the piece was placed (or a fitting saved so) sat on
@@ -6208,10 +6211,68 @@ function wearMatrices() {   // [{side, M, M0, L}]: every copy (M0 as placed, M w
   for (const c of out) c.M = wear.fit && wear.fit[c.side] ? c.M0.clone().multiply(wear.fit[c.side]) : c.M0;
   return out;
 }
+//#GPT: Use the actual joint centres, not the skin-fitted axis, for each mirrored arm.
+function capClearanceSpec(side) {
+  if ($('wPart').value !== 'pauldron' || !(wear.elbowGuard || wear.fitWidth)) return null;
+  const a = jointAt('arm', side), b = jointAt('forearm', side);
+  if (!a || !b) return null;
+  const axis = V(b).sub(V(a)), length = axis.length();
+  if (!(length > 1e-6)) return null;
+  const spec = { origin: a, axis: axis.normalize().toArray(), start: .30 * length, end: .88 * length };
+  if (wear.fitWidth) {
+    const L = limbOf('pauldron', side);
+    if (L && L.r > 0) spec.radius = 1.10 * L.r + Math.max(0, wearGapDist(L));
+    spec.widthOnly = !wear.elbowGuard;
+  }
+  return spec;
+}
+
+//#GPT: Match Blender's monotone axial shortening. Leave the dome and cross sections intact.
+function capClearancePreview(c) {
+  const spec = capClearanceSpec(c.side);
+  if (!spec || Math.abs(c.M.determinant()) < 1e-15) return null;
+  const cache = wear.guardCache ||= {};
+  const key = [wear.ver, ...c.M.elements, ...spec.origin, ...spec.axis, spec.end, spec.radius, spec.widthOnly].join(',');
+  const old = cache[c.side];
+  if (old && old.key === key) return old.geos;
+  if (old && old.geos) old.geos.forEach(g => g.dispose());
+  const a = V(spec.origin), u = V(spec.axis), p = new V3(), inv = c.M.clone().invert();
+  const distance = (attr, i) => p.fromBufferAttribute(attr, i).applyMatrix4(c.M).sub(a).dot(u) - spec.start;
+  const span = spec.end - spec.start;
+  let reach = 0;
+  for (const part of wear.parts) {
+    const attr = part.geo.attributes.position;
+    for (let i = 0; i < attr.count; i++) reach = Math.max(reach, distance(attr, i));
+  }
+  const shorten = !spec.widthOnly && reach > span + 1e-7;
+  const radial = new V3();
+  const geos = !shorten && !spec.radius ? null : wear.parts.map(part => {
+    const g = part.geo.clone(), attr = g.attributes.position;
+    for (let i = 0; i < attr.count; i++) {
+      const t = distance(attr, i);
+      if (t <= 0) continue;
+      const shift = shorten ? t / (1 + t * (1 / span - 1 / reach)) - t : 0;
+      if (spec.radius) {
+        radial.copy(p).addScaledVector(u, -t - spec.start);
+        const r = radial.length(), x = Math.min(1, (t + shift) / (.80 * span));
+        if (r > spec.radius) p.addScaledVector(radial, -x*x*(3-2*x)*Math.min(.18, .5*(1-spec.radius/r)));
+      }
+      p.add(a).addScaledVector(u, shift).applyMatrix4(inv);
+      attr.setXYZ(i, p.x, p.y, p.z);
+    }
+    g.computeVertexNormals(); g.computeBoundingSphere(); g.computeBoundingBox();
+    return g;
+  });
+  cache[c.side] = { key, geos };
+  return geos;
+}
+
+//#GPT: display the same elbow clearance that is exported per copy.
 function wearDraw() {
   for (const g of [...wearGroup.children]) { wearGroup.remove(g); if (g.isPoints) g.geometry.dispose(); }
   if (!wear) return;
   const mats = wearMatrices();
+  if (wear.elbowGuard || wear.fitWidth) for (const c of mats) if (c.L) c.geos = capClearancePreview(c);
   if (previewOn()) for (const c of mats) if (c.L && !c.geos) { const g = fitPreview(c); if (g) c.geos = g; }   // («Показать прилегание»)
   for (const { M, geos } of mats) {
     const g = new THREE.Group(); g.matrixAutoUpdate = false; g.matrix.copy(M); g.matrixWorldNeedsUpdate = true;
@@ -6639,6 +6700,7 @@ function wearSelect(i, copy = wear.selCopy || 0, tw = false) {
   wearDraw();
 }
 // a fitting as it is now: what «Сохранить» writes to <stem>_wear_<item>.fit.json and «Открыть» puts back
+//#GPT: retain the guard across undo and saved fittings.
 function wearState() {
   const st = { part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
                off: (wear.off || new V3()).toArray(), q: wearHelper.quaternion.toArray(), sc: wearHelper.scale.toArray(),
@@ -6647,11 +6709,12 @@ function wearState() {
                rings: (wear.rings || []).map((g) => ({ pts: g.pts.map((p) => p.toArray()), s: g.s, b: g.b, sym: g.sym })),
                under: wear.under ? [...wear.under] : null, anchor: wear.anchor ?? 4,
                belt: $('wBelt').value, beltSide: $('wBeltSide').value, replace: $('wReplace').checked,
-               symPts: $('wSymPts').checked, capTurn: !!wear.capTurn, gmarks: wear.gmarks || null, gfit: !!wear.gfit,
+               symPts: $('wSymPts').checked, capTurn: !!wear.capTurn, elbowGuard: !!wear.elbowGuard, fitWidth: !!wear.fitWidth, gmarks: wear.gmarks || null, gfit: !!wear.gfit,
                asIs: $('wAsIs').checked, headHide: $('wHeadHide').checked };
   for (const id of WEAR_SLIDERS) st[id] = wv(id);
   return st;
 }
+//#GPT: legacy fittings keep their original length until explicitly refitted.
 function wearRestore(st) {
   $('wPart').value = st.part; $('wSide').value = st.side; $('wMirror').checked = st.mirror !== false;
   wear.under = st.under ? new Set(st.under) : null;
@@ -6666,6 +6729,8 @@ function wearRestore(st) {
     for (const id of BELT_NUMS) if (st[id] != null) $(id).value = st[id];
   }
   if (!wearAuto()) return false;
+  wear.elbowGuard = !!st.elbowGuard;
+  $('wCapWidth').checked = wear.fitWidth = !!st.fitWidth;
   for (const id of WEAR_SLIDERS) if (st[id] != null) $(id).value = st[id];
   if (st.off || !isBelt()) wear.off = new V3().fromArray(st.off || [0, 0, 0]);   // (on a belt with none saved: where its numbers put it)
   if (st.q) wearHelper.quaternion.fromArray(st.q);
@@ -6817,7 +6882,7 @@ async function wearLoad(buf, name, state, keepPart = false, ready = false) {
   $('wearPanel').classList.toggle('skel', isSkelMode());
   $('wearPanel').classList.toggle('ready', isReady());
   $('wearPanel').classList.toggle('belt', isBelt());
-  if (!state) { $('wReplace').checked = false; $('wAsIs').checked = false; $('wHeadHide').checked = false; }
+  if (!state) { $('wCapWidth').checked = wear.fitWidth = false; $('wReplace').checked = false; $('wAsIs').checked = false; $('wHeadHide').checked = false; }
   if (!state) $('wSymPts').checked = !!WEAR_MID[$('wPart').value];   // (one piece on the body's middle: its two sides alike)
   replaceUi();
   if (state ? wearRestore(state) : wearAuto()) {
@@ -7097,6 +7162,7 @@ async function wearRequest() {   // the piece, where it sits and how to fit it: 
   }
   return wearRequestLimb(L, mid, boneOf);
 }
+//#GPT: pass each shoulder's own joint limits to the fitter.
 function wearRequestLimb(L, mid, boneOf) {
   return { item: wear.item, glb: wear.b64, offset: wv('wGap') * .5 * L.r, conform: wv('wConform'), rigidity: wv('wRigid'),
            wall: { k: wv('wWall'), mid: wear.pca.mid.toArray(), axis: wear.pca.axis.toArray() },
@@ -7108,7 +7174,7 @@ function wearRequestLimb(L, mid, boneOf) {
            bend: (() => { const b = bootBendParams(); return b ? { a: b.a.toArray(), up: b.up.toArray(), u: b.u.toArray() } : null; })(),
            placements: wearMatrices().map((p) => ({ side: mid ? 'C' : p.side, matrix: Array.from(p.M.elements), bone: boneOf(p.side),
                                                     follow: $('wPart').value === 'boot' ? 'down' : 'up',
-                                                    ...(wear.pca.cap ? { weights: capWeights(p.side), joint: p.L.A.toArray(), r: p.L.r,
+                                                    ...(wear.pca.cap ? { weights: capWeights(p.side), elbow_guard: capClearanceSpec(p.side), joint: p.L.A.toArray(), r: p.L.r,
                                                         ...(capBent() ? { split: { axis: p.L.u.toArray(), r0: .5 * p.L.r, r1: 1.5 * p.L.r, bone: PBNAME['arm_' + p.side] } } : {}) }
                                                       : { limb: { a: p.L.A.toArray(), b: p.L.B.toArray() } }),
                                                     ...($('wPart').value === 'torso' ? { tight: wearArmJoints() } : {}) })),
@@ -7417,6 +7483,10 @@ function capBend() {
     p.geo.attributes.position.needsUpdate = true; p.geo.computeVertexNormals(); p.geo.computeBoundingSphere();
   }
 }
+//#GPT: a wide decorative rim remains unchanged unless the artist opts in.
+$('wCapWidth').addEventListener('change', () => {
+  if (wear) { wear.fitWidth = $('wCapWidth').checked; wearEdited(); }
+});
 $('wShBend').addEventListener('input', () => { if (wear) { wearDeform(); wearEdited(); } });
 function gmDraw(mats) {   // the marks on every copy, each finger in its colour, joined along the finger
   if (!wear || !wear.gmarks || !(wear.gmMode || wear.gfit) || !mats.length) return;

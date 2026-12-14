@@ -5,11 +5,12 @@ const FABRIC = ["hauberk","undercloth","trousers","skirt"]
 const ARMS = ["bracer","rerebrace","elbow","hauberk","undercloth","cuirass"]
 const LEGS = ["trousers","skirt","tassets","greave","cuisse","poleyn","hauberk","undercloth","cuirass"]
 const PATCH = """
+uniform float sf_motion[8];
 uniform vec4 sf_joint[8];
 uniform vec4 sf_cover[8];
 void fit_joint(inout vec3 p, inout vec3 n, int i) {
 	vec4 j = sf_joint[i];
-	if (j.w == 0.0) return;
+	if (j.w == 0.0 || sf_motion[i] == 0.0) return;
 	bool tuck_only = j.w < 0.0;
 	j.w = abs(j.w);
 	vec3 d = p-j.xyz;
@@ -26,8 +27,8 @@ void fit_joint(inout vec3 p, inout vec3 n, int i) {
 		float near_panel = 1.0-smoothstep(0.15,0.85,distance(p,c.xyz)/j.w);
 		tuck = min(0.085*j.w,max(0.0,r+lift-c.w+0.045*j.w))*near_panel;
 	}
-	p += dir*(lift-tuck);
-	n = normalize(mix(n,dir*sign(dot(n,dir)),lift/j.w));
+	p += dir*(lift-tuck)*sf_motion[i];
+	n = normalize(mix(n,dir*sign(dot(n,dir)),lift/j.w*sf_motion[i]));
 }
 """
 var rig: Skeleton3D
@@ -114,17 +115,20 @@ func sample_panel(other: MeshInstance3D) -> void:
 		if best < j[1]*1.55:
 			covers[i].append([other,rest.affine_inverse()*point,best])
 
-# //#GPT: avoid double lifting the cuirass shoulder already fitted by sf3d_shoulder.
+# //#GPT: preserve the SF3D rest mesh even when another panel is present.
 func update_pose() -> void:
 	if not is_inside_tree() or not rig.is_inside_tree(): return
 	var tr := part.global_transform.affine_inverse()*rig.global_transform
 	var scale := tr.basis.get_scale().abs().x
 	var a := PackedVector4Array()
 	var b := PackedVector4Array()
+	var motion := PackedFloat32Array()
+	motion.resize(8)
 	a.resize(8)
 	b.resize(8)
 	for i in joints.size():
 		var j: Array = joints[i]
+		motion[i] = E.joint_motion(rig, j[0])
 		var pose := tr*rig.get_bone_global_pose(j[0])
 		var p: Vector3 = pose*j[2]
 		var limit := INF
@@ -136,5 +140,6 @@ func update_pose() -> void:
 		if not j[3] or limit < INF:
 			a[i] = Vector4(p.x,p.y,p.z,j[1]*scale*(-1.0 if j[3] else 1.0))
 	for sm in surfaces:
+		sm.set_shader_parameter("sf_motion",motion)
 		sm.set_shader_parameter("sf_joint",a)
 		sm.set_shader_parameter("sf_cover",b)

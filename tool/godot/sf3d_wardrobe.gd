@@ -61,7 +61,7 @@ var _sun: DirectionalLight3D
 var _magic: Node   # the magic eyes' controller (sf3d_magic_eyes.gd), when the character has them
 
 
-# //#GPT: prepare body morphs before masks and cloth morphs after fitting the hem.
+# //#GPT: assemble the initial mask once after applying the selection and pose drivers.
 func _ready() -> void:
 	_model = character.instantiate()
 	add_child(_model)
@@ -80,6 +80,8 @@ func _ready() -> void:
 	Equip.springs = not _args.has("nosprings")   # (hair's spring bones off: the strands with the head, as made)
 	var kinds = JSON.parse_string(FileAccess.get_file_as_string("res://kinds.json")) if FileAccess.file_exists("res://kinds.json") else {}
 	var layers = JSON.parse_string(FileAccess.get_file_as_string("res://layers.json")) if FileAccess.file_exists("res://layers.json") else {}
+	var cache := preload("res://sf3d_outfit_cache.gd").new()
+	_model.set_meta("sf3d_outfit_cache", cache)
 	var volume = null
 	if _args.has("lining") and not _args.has("novolume"):
 		volume = preload("res://sf3d_volume.gd").install(_model)
@@ -93,7 +95,6 @@ func _ready() -> void:
 				if _worn.has(nm) and not _worn[nm].is_empty():
 					_worn[nm][0].set_meta("sf3d_line_cut", true)
 					for mi in _worn[nm]:
-						preload("res://sf3d_lining.gd").fit_mail(mi, Equip.skeleton_of(_model))
 						preload("res://sf3d_shoulder.gd").attach(mi, Equip.skeleton_of(_model))
 			if volume:
 				for group in _worn.values():
@@ -104,7 +105,6 @@ func _ready() -> void:
 			if not _args.has("nojoints"):
 				preload("res://sf3d_joints.gd").install(_worn, Equip.skeleton_of(_model))
 			_model.set_meta("sf3d_lining", preload("res://sf3d_lining.gd").append_band)
-			Equip._hide_body(_model)
 	var under = JSON.parse_string(FileAccess.get_file_as_string("res://under.json")) if FileAccess.file_exists("res://under.json") else {}
 	if under is Dictionary:   # (the lower layers' parts out over the higher ones: hidden while those are shown)
 		for lo in under:
@@ -114,6 +114,8 @@ func _ready() -> void:
 	for n in String(_args.get("off", "")).split(",", false):   # --off=item,item: put on, taken off at once (as unticked)
 		if _worn.has(n):
 			Equip.show(_worn[n], false)
+	cache.building = false
+	Equip._hide_body(_model)
 	var players := _model.find_children("*", "AnimationPlayer", true, false)
 	if players.size() > 0:
 		_player = players[0]

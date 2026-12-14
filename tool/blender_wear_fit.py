@@ -821,6 +821,36 @@ def skin_weights(o, me, main, radius, allowed=None, up=True):
 # «Надеть как есть» (the editor's checkbox, job "as_is"): the shape exactly as the editor shows it - no fit by the skin,
 # no push out of it or over the pieces underneath; only the weights (the user, 2026-12-09: «подмышкой всегда часть
 # доспеха будет в коже, селяви, геометрия не подходит … запекание должно быть как на скрине»)
+# //#GPT: preserve the dome and compress only the guard along the upper-arm axis.
+def clear_elbow(mesh, spec, *, fit_width=False):
+    start, end = float(spec["start"]), float(spec["end"])
+    axis = (CONV.to_3x3() @ Vector(spec["axis"])).normalized()
+    origin = (CONV @ Vector(spec["origin"]).to_4d()).to_3d()
+    span = end - start
+    if not span > 1e-6 or not axis.length_squared:
+        return 0.0
+    distances = [(v.co - origin).dot(axis) - start for v in mesh.vertices]
+    reach = max(distances, default=0.0)
+    shorten = not spec.get("widthOnly") and reach > span + 1e-7
+    radius = float(spec.get("radius", 0)) if fit_width else 0
+    if not shorten and radius <= 0:
+        return 0.0
+    k = 1.0 / span - 1.0 / reach if shorten else 0.0
+    for v, t in zip(mesh.vertices, distances):
+        if t <= 0:
+            continue
+        target = t / (1.0 + k*t)
+        if radius > 0:
+            radial = v.co - origin - axis * (start + t)
+            r = radial.length
+            x = min(1.0, target / (.80 * span))
+            if r > radius:
+                v.co -= radial * (x*x*(3-2*x)*min(.18, .5*(1-radius/r)))
+        v.co += axis * (target - t)
+    mesh.update()
+    return reach - span if shorten else 0.0
+
+
 AS_IS = bool(job.get("as_is"))
 pieces = []
 for pl in job["placements"]:
@@ -836,6 +866,9 @@ for pl in job["placements"]:
     o = bpy.data.objects.new(f"Wear_{job.get('item', 'item')}_{pl.get('side', 'L')}", me)
     bpy.context.scene.collection.objects.link(o)
     rep = {"vertices": len(me.vertices)}
+    guard = pl.get("elbow_guard") if pl.get("weights") and not KEEP else None
+    if guard:
+        rep["elbow_shortening"] = clear_elbow(me, guard, fit_width=True)
     limb = None
     if KEEP:   # its own weights: the mesh's groups by the same names, in the same order
         for g in src.vertex_groups:
@@ -861,6 +894,8 @@ for pl in job["placements"]:
         if not AS_IS and under_bvh is not None and pl.get("joint"):   # a pauldron over a cuirass's straps
             J = (CONV @ Vector(pl["joint"]).to_4d()).to_3d()
             rep["inside_under"] = push_out(me, .3 * size, cap_under_need(J, float(pl.get("r", .1 * size))), rigid=True)
+    if guard and not AS_IS:
+        rep["elbow_shortening"] += clear_elbow(me, guard)
     if AS_IS:
         rep["as_is"] = True
     me.update()

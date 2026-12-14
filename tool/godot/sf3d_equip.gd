@@ -171,6 +171,13 @@ static func _rank_layers(skel: Skeleton3D) -> void:
 					m.set_shader_parameter("sf3d_depth_push", push)
 
 
+# //#GPT: fade contact corrections in only when the local joint leaves its authored rest pose.
+static func joint_motion(skel: Skeleton3D, bone: int) -> float:
+	var rest := skel.get_bone_rest(bone).basis.get_rotation_quaternion()
+	var delta := rest.angle_to(skel.get_bone_pose_rotation(bone))
+	return smoothstep(0.02, 0.26, delta)
+
+
 static func _height(skel: Skeleton3D) -> float:   # the skeleton's height at rest
 	var lo := INF
 	var hi := -INF
@@ -1643,19 +1650,33 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 	return am
 
 
+# //#GPT: probe the nearest millimetre first, then the original Z/Y/X tie order without temporary arrays.
+static func _mask_value(data: Dictionary, v: Vector3, presence: bool) -> Variant:
+	if data.is_empty():
+		return false if presence else null
+	var x := v.x * 1000.0
+	var y := v.y * 1000.0
+	var z := v.z * 1000.0
+	var key := Vector3i(roundi(x), roundi(y), roundi(z))
+	if data.has(key):
+		return true if presence else data[key]
+	var dx := int(signf(x - key.x)) if absf(x - key.x) > 0.3 else 0
+	var dy := int(signf(y - key.y)) if absf(y - key.y) > 0.3 else 0
+	var dz := int(signf(z - key.z)) if absf(z - key.z) > 0.3 else 0
+	for i in (2 if dx else 1):
+		for j in (2 if dy else 1):
+			for k in (2 if dz else 1):
+				if i + j + k == 0:
+					continue
+				var near := key + Vector3i(i*dx, j*dy, k*dz)
+				if data.has(near):
+					return true if presence else data[near]
+	return false if presence else null
+
+
+# //#GPT: hide masks care about presence, including entries whose value is false.
 static func _in_mask(hide: Dictionary, v: Vector3) -> bool:
-	var opts := []
-	for c in [v.x, v.y, v.z]:
-		var q: float = c * 1000.0
-		var r := roundi(q)
-		var f := q - r
-		opts.append([r, r + (1 if f > 0 else -1)] if absf(f) > 0.3 else [r])
-	for a in opts[0]:
-		for b in opts[1]:
-			for c in opts[2]:
-				if hide.has(Vector3i(a, b, c)):
-					return true
-	return false
+	return _mask_value(hide, v, true)
 
 
 static func _mask_keys(path: String) -> Dictionary:
@@ -1831,27 +1852,19 @@ static func _cap_shoulders(skel: Skeleton3D, cap: Dictionary) -> void:
 	node.max_deg = float(cap.get("max", 40.0))
 
 
-static func _press_at(moved: Dictionary, v: Vector3) -> Variant:   # (found as _in_mask finds a place)
-	var opts := []
-	for c in [v.x, v.y, v.z]:
-		var q: float = c * 1000.0
-		var r := roundi(q)
-		var f := q - r
-		opts.append([r, r + (1 if f > 0 else -1)] if absf(f) > 0.3 else [r])
-	for a in opts[0]:
-		for b in opts[1]:
-			for c in opts[2]:
-				var k := Vector3i(a, b, c)
-				if moved.has(k):
-					return moved[k]
-	return null
+# //#GPT: use the same neighbourhood and priority for displacement and weld data.
+static func _press_at(moved: Dictionary, v: Vector3) -> Variant:
+	return _mask_value(moved, v, false)
 
 
 # //#GPT: shoulder and chest masks can hit a lowered chin. Protect neck and face by skin weights.
 static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, arrays: Array) -> PackedByteArray:
+	var source: Mesh = mi.get_meta("sf3d_body_mesh", mi.mesh)
 	var tag := "sf3d_head_" + str(surface)
-	if mi.has_meta(tag):
-		return mi.get_meta(tag)
+	var signature := [source.get_instance_id(), mi.skin.get_instance_id() if mi.skin else 0]
+	var cached: Array = mi.get_meta(tag, [])
+	if cached.size() == 2 and cached[0] == signature:
+		return cached[1]
 	var result := PackedByteArray()
 	var bones = arrays[Mesh.ARRAY_BONES]
 	var weights = arrays[Mesh.ARRAY_WEIGHTS]
@@ -1878,16 +1891,19 @@ static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, array
 				if protected.has(bones[j]):
 					total += weights[j]
 			result[i] = 1 if total >= 0.4 else 0
-	mi.set_meta(tag, result)
+	mi.set_meta(tag, [signature, result])
 	return result
 
 
 ## The body's meshes without the triangles whose three corners every shown piece's mask hides (the full mesh is kept
 ## aside, so pieces can come off again).
-# //#GPT: track visible boot and greave cuts separately so their shared seam survives mask union.
+# //#GPT: reuse a completed body cut while refreshing cloth and joint limits on every change.
 static func _hide_body(character: Node) -> void:
 	var skel := skeleton_of(character)
 	if skel == null:
+		return
+	var cache = character.get_meta("sf3d_outfit_cache") if character.has_meta("sf3d_outfit_cache") else null
+	if cache and cache.building:
 		return
 	var lining := {}
 	var boots := {}
@@ -1897,6 +1913,7 @@ static func _hide_body(character: Node) -> void:
 	var head_weld := {}
 	var guard_head := false
 	var make_band: Callable = character.get_meta("sf3d_lining", Callable())
+	var outfit := [skel.get_instance_id(), make_band]
 	var hide := {}   # (and the pieces' parts out over shown higher ones: _hide_pieces, at the end)
 	var press := {}
 	var weld := {}
@@ -1909,6 +1926,9 @@ static func _hide_body(character: Node) -> void:
 				head_hide.merge(node.get_meta("sf3d_mask"))
 				_merge_deeper(head_press, node.get_meta("sf3d_press", {}))
 				head_weld.merge(node.get_meta("sf3d_weld", {}))
+			if cache:
+				outfit.append([node.get_instance_id(), node.get_meta("sf3d_kind", ""), node.has_meta("sf3d_line_cut"),
+					hash(node.get_meta("sf3d_mask")), hash(node.get_meta("sf3d_press", {})), hash(node.get_meta("sf3d_weld", {}))])
 			hide.merge(node.get_meta("sf3d_mask"))
 			if make_band.is_valid():
 				var kind := str(node.get_meta("sf3d_kind", ""))
@@ -1929,12 +1949,25 @@ static func _hide_body(character: Node) -> void:
 		var mi := node as MeshInstance3D
 		if mi.has_meta("sf3d_piece") or mi.mesh == null:
 			continue
+		# A caller can replace the source mesh when switching detail levels.
+		if cache and mi.get_meta("sf3d_last_body", mi.mesh.get_instance_id()) != mi.mesh.get_instance_id():
+			mi.set_meta("sf3d_body_mesh", mi.mesh)
 		if not mi.has_meta("sf3d_body_mesh"):
 			mi.set_meta("sf3d_body_mesh", mi.mesh)
 		var full: Mesh = mi.get_meta("sf3d_body_mesh")
 		if hide.is_empty() and press.is_empty() and weld.is_empty():
 			mi.mesh = full
+			if cache:
+				mi.set_meta("sf3d_last_body", full.get_instance_id())
 			continue
+		var signature: Array = cache.key(mi, full, outfit) if cache else []
+		if cache:
+			var previous: Mesh = cache.lookup(signature)
+			if previous:
+				if mi.mesh != previous:
+					mi.mesh = previous
+				mi.set_meta("sf3d_last_body", previous.get_instance_id())
+				continue
 		var am := ArrayMesh.new()
 		for b in full.get_blend_shape_count():
 			am.add_blend_shape(full.get_blend_shape_name(b))
@@ -2007,11 +2040,15 @@ static func _hide_body(character: Node) -> void:
 			if keep.is_empty() and idx.size() >= 3:
 				keep = PackedInt32Array([idx[0], idx[0], idx[0]])
 			arrays[Mesh.ARRAY_INDEX] = keep
-			am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, _shapes_after(full, s, arrays[Mesh.ARRAY_VERTEX]))
+			am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, _shapes_after(full, s, arrays[Mesh.ARRAY_VERTEX]),
+				{}, full.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 			am.surface_set_material(s, full.surface_get_material(s))
 		for seam in seams:
 			make_band.call(am, seam[0], seam[1], seam[2])
 		mi.mesh = am if taken > 0 else full
+		if cache:
+			mi.set_meta("sf3d_last_body", mi.mesh.get_instance_id())
+			cache.remember(signature, mi.mesh, full)
 	_hide_pieces(skel)
 
 
