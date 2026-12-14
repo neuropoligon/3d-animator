@@ -443,6 +443,7 @@ def _stem(rigged: Path) -> str:
     return re.sub(r"_(landmarks_)?rigged$", "", Path(rigged).stem)
 
 
+# //#GPT: optionally start the fitting room with the web selection.
 def wear(cfg, text):
     """The editor's armour mode (mode «Броня») asks through a hidden textbox. text: JSON {id, action, rigged, ...}:
     action "wear" (default): put the piece on as placed — {item, glb (base64 of the piece), placements, offset,
@@ -465,7 +466,7 @@ def wear(cfg, text):
         status.write_text(json.dumps({"id": req.get("id"), "ok": False, "log": _t("lm.wear_own_piece", base)}, ensure_ascii=False), encoding="utf-8")
         return _t("lm.wear_own_piece", base)
     try:
-        res = (wardrobe(cfg, rigged) if action == "wardrobe" else _repaint(cfg, req, rigged, item) if action == "repaint"
+        res = (wardrobe(cfg, rigged, selected=req.get("selected")) if action == "wardrobe" else _repaint(cfg, req, rigged, item) if action == "repaint"
                else _hollow(cfg, req, rigged, item) if action == "hollow" else _face_edit(req, rigged) if action == "face_edit"
                else _tex_edit(req, rigged) if action == "tex_edit"
                else _mesh_edit(req, rigged) if action == "mesh_edit"
@@ -559,6 +560,7 @@ def _face_edit(req, rigged: Path) -> dict:
     return out
 
 
+# //#GPT: preserve the manual layer across fitted edits.
 def _save_fit(rigged: Path, item: str, piece: bytes, state) -> dict:
     src = WF.path(rigged, item, ".src.glb", make=True)   # (a piece fitted here: with the armour, unless made elsewhere)
     fit = WF.path(rigged, item, ".fit.json")
@@ -568,7 +570,8 @@ def _save_fit(rigged: Path, item: str, piece: bytes, state) -> dict:
     except (OSError, ValueError):
         made = None
     fit.write_text(json.dumps({"item": item, "src": src.name, "saved": datetime.now().isoformat(timespec="seconds"),
-                               **({"procedural": made} if made else {}), "state": state}, ensure_ascii=False, indent=1), encoding="utf-8")
+                               **({"procedural": made} if made else {}), "state": state,
+                               **({"layer": layer} if (layer := WF.layer_of(fit)) is not None else {})}, ensure_ascii=False, indent=1), encoding="utf-8")
     return _fit_entry(fit)
 
 
@@ -606,6 +609,7 @@ def saved_fits(rigged: Path) -> list:
     return out
 
 
+# //#GPT: preserve the generated mask separately so repeated fits do not accumulate cutouts.
 def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
     stem = _stem(rigged)
     piece_bytes = base64.b64decode(req["glb"])   # by the skeleton: the copies as the editor placed them
@@ -619,10 +623,15 @@ def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
     out = WF.path(rigged, item, ".glb", make=True)
     keep = bool(req.get("keep_weights"))   # a procedural piece corrected by hand: its own skin, weights and mask stay
     hang = any(p.get("hang") for p in req["placements"])   # a thing hung on a belt hides none of the body (as a quiver)
-    if hang and WF.path(rigged, item, ".mask.json").exists():
-        WF.path(rigged, item, ".mask.json").unlink()
-    mask_keep = WF.path(rigged, item, ".mask.json")
-    if keep and mask_keep.exists():   # what it hid as made (ears under a helmet...): kept aside, the new one adds to it
+    # //#GPT: never feed the cumulative result of the previous refit into the next one.
+    mask_keep = out.with_suffix(".base_mask.json")
+    if keep and not hang:
+        live_mask = out.with_suffix(".mask.json")
+        if not mask_keep.exists():
+            if live_mask.exists():
+                shutil.copy2(live_mask, mask_keep)
+            else:
+                mask_keep.write_text("[]", encoding="utf-8")
         shutil.copy2(mask_keep, work / "mask_made.json")
     job = {"character": str(rigged), "armour": str(piece if keep else clean_glb(piece)), "out": str(out), "item": item,
            "keep_weights": keep, "mask_keep": str(work / "mask_made.json") if keep else None,
@@ -645,6 +654,11 @@ def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
         return {"ok": False, "fit": entry,
                 "log": _t("lm.failed") + next((x for x in r.stdout.splitlines() if x.startswith("WEAR_FAIL")), (r.stdout + r.stderr)[-600:])}
     rep = json.loads(line.split(" ", 1)[1])
+    if hang:
+        out.with_suffix(".mask.json").unlink(missing_ok=True)
+    if not keep:
+        mask_keep.unlink(missing_ok=True)
+        out.with_suffix(".weld.json").unlink(missing_ok=True)
     if (work / "mask.json").exists():   # what of the body it hides: SF3DEquip.wear() takes it away while it is on
         shutil.copy2(work / "mask.json", WF.path(rigged, item, ".mask.json"))
     equip = ROOT / "godot" / "sf3d_equip.gd"   # the folder goes into a Godot project as is: SF3DEquip.wear() puts it on
@@ -757,6 +771,7 @@ def _slug(text: str) -> str:   # the same as sf3d_tool.slug: how the animation t
     return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_") or "asset"
 
 
+# //#GPT: exclude animation exports built against the previous skeleton.
 def _animated_model(cfg, rigged: Path, work: Path) -> Path:
     """The character with animations for the fitting room: the procedural clips (tab «Анимации») or the retargeted
     Mixamo clips if they were made for this model, else the procedural clips are made now (about 10 s)."""
@@ -766,6 +781,10 @@ def _animated_model(cfg, rigged: Path, work: Path) -> Path:
     st = _stem(rigged)   # (beside the skeleton's model; before 2026-11-19 a folder of the model's name)
     found = [p for p in (rigged.parent / f"{st}_anim.glb", rigged.parent / f"{st}_fbx.glb") if p.exists()]
     found += [p for n in names for p in (export / n / f"{n}_anim.glb", export / n / f"{n}_fbx.glb") if p.exists()]
+    meta = _read_meta(rigged)
+    if meta.get("anatomy_joints") or (meta.get("info") or {}).get("anatomy_joints"):
+        stamp = rigged.stat().st_mtime_ns
+        found = [p for p in found if p.stat().st_mtime_ns >= stamp]
     if found:
         return max(found, key=lambda p: p.stat().st_mtime)
     out = work.parent / f"{work.name}_anim.glb"   # outside the Godot project: only its copy is imported
@@ -776,6 +795,7 @@ def _animated_model(cfg, rigged: Path, work: Path) -> Path:
     return out
 
 
+# //#GPT: include the resolved slot and open footwear in cache invalidation.
 def _layer_hide(cfg, pieces, proj: Path) -> None:
     """under.json beside the fitting room: the lower layers' parts out over the higher ones (blender_layer_hide.py,
     the editor's rule), hidden by SF3DEquip.hide_under while the higher one is shown. Made again when a piece or a
@@ -787,12 +807,12 @@ def _layer_hide(cfg, pieces, proj: Path) -> None:
     if len(lay) < 2:
         out.write_text("{}", encoding="utf-8")
         return
-    key = hashlib.sha1(json.dumps([[p.name, p.stat().st_mtime, v] for p, v in lay]
+    key = hashlib.sha1(json.dumps([[p.name, p.stat().st_mtime_ns, v, WF.fitted_kind(p), WF.open_shoe(p)] for p, v in lay]
                                   + [(ROOT / "blender_layer_hide.py").stat().st_mtime]).encode()).hexdigest()
     if out.exists() and (proj / "under.key").exists() and (proj / "under.key").read_text() == key:
         return
     job = proj / "under_job.json"
-    job.write_text(json.dumps({"pieces": [{"item": p.name[:-4], "glb": str(p), "layer": v, "kind": WF.kind_of(p.name[:-4]), "open": WF.open_shoe(p)} for p, v in lay],
+    job.write_text(json.dumps({"pieces": [{"item": p.name[:-4], "glb": str(p), "layer": v, "kind": WF.fitted_kind(p), "open": WF.open_shoe(p)} for p, v in lay],
                                "out": str(out)}), encoding="utf-8")
     r = subprocess.run([cfg.get("blender_exe") or _P.blender(), "-b", "--factory-startup", "-P",
                         str(ROOT / "blender_layer_hide.py"), "--", str(job)], capture_output=True, text=True,
@@ -815,7 +835,8 @@ def has_magic_eyes(glb: Path) -> bool:
         return False
 
 
-def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True) -> dict:
+# //#GPT: pass canonical slots and the selected items to the fitting room.
+def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, selected=None, interior=None, motion_source=None) -> dict:
     """A small Godot project (work_dir/wardrobe/<stem>) with the character, every fitted piece put on through
     SF3DEquip (godot/sf3d_equip.gd) and godot/sf3d_wardrobe.gd: clips to play, pieces on/off, an orbiting camera,
     the face lines (lip-sync, face recordings: res://face, said by godot/face_curves_player.gd). Godot imports it
@@ -831,7 +852,7 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True) -> dic
         raise RuntimeError(_t("lm.no_piece_is_put_on_yet_fit_a_piece"))
     proj = Path(cfg["work_dir"]) / "wardrobe" / _slug(stem)
     proj.mkdir(parents=True, exist_ok=True)
-    model = _animated_model(cfg, rigged, proj)
+    model = motion_source or _animated_model(cfg, rigged, proj)
     files = {"character.glb": model, **{f"wear_{p.name}": p for p in pieces}}
     note = ""
     for old in ("gallery.glb", "gallery.glb.import"):   # (once imported whole; now a block at a time, outside the project)
@@ -854,26 +875,36 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True) -> dic
     for p in pieces:   # what of the body each one hides: SF3DEquip.wear() reads it beside the piece
         if p.with_suffix(".mask.json").exists():
             files[f"wear_{p.name[:-4]}.mask.json"] = p.with_suffix(".mask.json")
+        clearance = p.with_suffix(".clearance.json")
+        if clearance.is_file() and clearance.stat().st_mtime_ns >= p.stat().st_mtime_ns:
+            files[f"wear_{p.stem}.clearance.json"] = clearance
         if p.with_suffix(".weld.json").exists():   # (the skin welded to its plate: body_weld.py)
             files[f"wear_{p.name[:-4]}.weld.json"] = p.with_suffix(".weld.json")
-    for old in [*proj.glob("wear_*.glb"), *proj.glob("wear_*.mask.json"), *proj.glob("wear_*.weld.json")]:   # a piece taken off since the last time
+    for old in [*proj.glob("wear_*.glb"), *proj.glob("wear_*.mask.json"), *proj.glob("wear_*.weld.json"), *proj.glob("wear_*.clearance.json")]:   # a piece taken off since the last time
         if old.name not in files:
             old.unlink()
             Path(str(old) + ".import").unlink(missing_ok=True)
     for name, srcp in files.items():
         dst = proj / name
-        if srcp.resolve() != dst.resolve() and (not dst.exists() or dst.stat().st_mtime < srcp.stat().st_mtime or dst.stat().st_size != srcp.stat().st_size):
+        if srcp.resolve() != dst.resolve() and (not dst.exists() or dst.stat().st_mtime < srcp.stat().st_mtime or dst.stat().st_size != srcp.stat().st_size or name.endswith(".clearance.json") or (interior is not None and name.endswith(".mask.json"))):
             shutil.copy2(srcp, dst)
     # the layers set by hand in the editor (a piece's .fit.json): sf3d_wardrobe.gd gives them to wear()
     layers = {p.name[:-4]: WF.layer_of(p.with_suffix(".fit.json")) for p in pieces}
     (proj / "layers.json").write_text(json.dumps({k: v for k, v in layers.items() if v is not None}), encoding="utf-8")
+    (proj / "kinds.json").write_text(json.dumps({p.stem: WF.fitted_kind(p) for p in pieces}), encoding="utf-8")
+    if interior is not None:
+        (proj / "lining.json").write_text(json.dumps(list(interior)), encoding="utf-8")
+        for item, keys in interior.items():
+            dest = proj / f"wear_{item}.mask.json"
+            base = json.loads(dest.read_bytes()) if dest.is_file() else []
+            dest.write_text(json.dumps(base + keys), encoding="utf-8")
     _layer_hide(cfg, pieces, proj)
     fist = fist_hand(rigged)   # the fist remembered in the markup: SF3DEquip.Grip closes a holding hand so
     if fist:
         (proj / "fist.json").write_text(json.dumps(fist), encoding="utf-8")
     else:
         (proj / "fist.json").unlink(missing_ok=True)
-    for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd"):   # the texts in the interface language
+    for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
         (proj / gd).write_text(i18n.fill((ROOT / "godot" / gd).read_text(encoding="utf-8")), encoding="utf-8")
     _face_lines_to(proj, lines)
     (proj / "project.godot").write_text(f"""config_version=5
@@ -910,6 +941,15 @@ pieces = Array[PackedScene]([{", ".join(f'ExtResource("{i + 3}")' for i in range
         return {"ok": True, "project": str(proj), "log": ""}
     gui = Path(godot).with_name(Path(godot).name.replace("_console", ""))   # the window build, without a console
     say = ["--", f"--face={face}"] if face and any(c["name"] == face for c in lines) else []
+    if interior is not None:
+        say = (say or ["--"]) + ["--lining"]
+        meta = _read_meta(rigged)
+        if meta.get("anatomy_joints") or (meta.get("info") or {}).get("anatomy_joints"):
+            say.append("--novolume")
+    if isinstance(selected, list):
+        off = [p.stem for p in pieces if p.stem not in selected]
+        if off:
+            say = (say or ["--"]) + ["--off=" + ",".join(off)]
     subprocess.Popen([str(gui if gui.exists() else godot), "--path", str(proj), *say], cwd=str(proj))
     return {"ok": True, "log": _t("lm.the_fitting_room_is_open_in_godot", len(names), model.name, proj) + note
             + (_t("lm.face_lines_in_fitting_room", len(lines)) if lines else "")}
@@ -938,7 +978,8 @@ def _face_lines_to(proj: Path, lines: list) -> None:
         (proj / gd).write_bytes((ROOT / "godot" / gd).read_bytes())
 
 
-def godot_scene(glb: Path) -> Path | None:
+# //#GPT: install bind-space volume correction in scenes generated by both humanoid riggers.
+def godot_scene(glb: Path, *, fitted=False) -> Path | None:
     """<stem>.tscn next to the rigged GLB: the model instanced under a Node3D with sf3d_face_rig.gd (blinking on a
     timer, say(line) for the lip-sync clips saved in the same folder). Paths are relative, so the folder can be
     copied anywhere into a Godot project. Rewritten on every build (settings go on an instance of it)."""
@@ -947,17 +988,24 @@ def godot_scene(glb: Path) -> Path | None:
         return None
     stem = re.sub(r"_landmarks_rigged$", "", glb.stem)
     (glb.parent / script.name).write_bytes(script.read_bytes())
+    volume = ROOT / "godot" / "sf3d_volume.gd"
+    (glb.parent / volume.name).write_bytes(volume.read_bytes())
     node = re.sub(r"\W+", "_", stem).strip("_") or "Character"
     out = glb.parent / f"{stem}.tscn"
-    out.write_text(f"""[gd_scene load_steps=3 format=3]
+    out.write_text(f"""[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="{script.name}" id="1"]
 [ext_resource type="PackedScene" path="{glb.name}" id="2"]
+[ext_resource type="Script" path="{volume.name}" id="3"]
 
 [node name="{node}" type="Node3D"]
 script = ExtResource("1")
 
 [node name="Model" parent="." instance=ExtResource("2")]
+
+[node name="Volume" type="Node" parent="."]
+script = ExtResource("3")
+model_path = NodePath("{'' if fitted else '../Model'}")
 """, encoding="utf-8")
     return out
 
@@ -1369,6 +1417,7 @@ def finger_weights(model: Path, landmarks: dict):
         yield _t("lm.finger_weights_done", sum(1 for k in rep if k in ("L", "R")), rep.get("vertices", 0))
 
 
+# //#GPT: keep the fitted rest pose in sync with the saved markup and face stages.
 def build(src: Path, landmarks: dict, naming, cfg, weld=True, mouth=True, eyes=True, kit="", face_topo=False, smooth=1,
           eye_colour=True):
     """Generator of log lines; the last item is a dict with the result paths."""
@@ -1388,6 +1437,9 @@ def build(src: Path, landmarks: dict, naming, cfg, weld=True, mouth=True, eyes=T
     if r.returncode != 0 or line is None or not (work / "model.glb").exists():
         raise RuntimeError(_t("lm.blender_did_not_build_the_skeleton") + text[-2500:])
     report = json.loads(line.split(" ", 1)[1])
+    if report.get("anatomy_joints"):
+        fitted = report["anatomy_joints"]
+        landmarks = dict(landmarks, joints={**landmarks["joints"], **fitted}, anatomy_joints=fitted)
     fb = report["fallback_vertices"]
     extra = []
     if report.get("heel_bones"):
@@ -1410,6 +1462,9 @@ def build(src: Path, landmarks: dict, naming, cfg, weld=True, mouth=True, eyes=T
             yield _t("lm.no_seams_between_parts")
     model, images_extra = yield from _face_steps(model, work, landmarks, naming, cfg, mouth, eyes, kit, face_topo, smooth,
                                                  eye_colour)
+    if eyes and mouth == "cut":
+        import face_anatomy
+        face_anatomy.apply(model, landmarks)
     yield from finger_weights(model, landmarks)
     final.parent.mkdir(parents=True, exist_ok=True)
     final.write_bytes(model.read_bytes())
@@ -1427,7 +1482,7 @@ def build(src: Path, landmarks: dict, naming, cfg, weld=True, mouth=True, eyes=T
                 yield _t("lm.mesh_edits_reapplied", fe["mesh"]["cut"], fe["mesh"]["filled"], fe["mesh"].get("missed", 0))
     except Exception as e:  # noqa: BLE001 — the skeleton is built; the edits stay in their file
         yield _t("lm.face_edits_reapply_failed", e)
-    scene = godot_scene(final)
+    scene = godot_scene(final, fitted=bool(landmarks.get('anatomy_joints')))
     saved.write_text(json.dumps({**landmarks, "source": str(src), "naming": naming}, ensure_ascii=False, indent=1),
                      encoding="utf-8")
     yield (_t("lm.done_markup_saved_it_opens_in_the", final, saved.name)

@@ -355,20 +355,12 @@ def saved(rigged: Path) -> list:
     return out
 
 
-def _kind(glb: Path):
-    """What a piece put on is: the procedural piece it was made as, or the body part it was fitted to («torso»...)."""
-    try:
-        fit = json.loads(glb.with_suffix(".fit.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return (fit.get("procedural") or {}).get("piece") or (fit.get("state") or {}).get("part")
-
-
+# //#GPT: use the same fitted slots in the workshop and Godot.
 def worn(rigged: Path) -> list:
     """Every piece put on the character so far (made here or fitted in «Armour»): [{item, glb, piece, layer}] — the
     editor shows them and fits a new piece over the ones ticked (under the ones that go over it: a cuirass over a skirt,
     by their layers)."""
-    return [{"item": f.name[:-4], "glb": f.resolve().as_posix(), "v": int(f.stat().st_mtime), "piece": _kind(f),
+    return [{"item": f.name[:-4], "glb": f.resolve().as_posix(), "v": int(f.stat().st_mtime), "piece": WF.fitted_kind(f),
              "mask": f.with_suffix(".mask.json").resolve().as_posix() if f.with_suffix(".mask.json").exists() else None,
              "layer": WF.layer_of(f.with_suffix(".fit.json")), "open": WF.open_shoe(f)}
             for f in WF.pieces(rigged)]
@@ -893,6 +885,7 @@ def made_preview(cfg, req) -> dict:
             "preview": {"glb": glb.resolve().as_posix(), "mask": mask.resolve().as_posix(), "v": int(glb.stat().st_mtime), "nodes": nodes}}
 
 
+# //#GPT: snapshot the generator mask independently of subsequent manual edits.
 def generate(cfg, req) -> dict:
     """The editor's request {rigged, item, piece, sides, params, mesh}: Blender finishes the piece, it is put on."""
     rigged = Path(req["rigged"])
@@ -980,6 +973,11 @@ def generate(cfg, req) -> dict:
         shutil.copy2(work / "mask.json", WF.path(rigged, item, ".mask.json", piece))
     else:   # a held piece hides nothing: an older piece's mask of that name goes
         WF.path(rigged, item, ".mask.json", piece).unlink(missing_ok=True)
+    base_mask = out.with_suffix(".base_mask.json")
+    if (work / "mask.json").exists():
+        shutil.copy2(work / "mask.json", base_mask)
+    else:
+        base_mask.unlink(missing_ok=True)
     if (work / "weld.json").exists():   # the skin welded to its plate (SF3DEquip reads it beside the mask); none made: an older one goes
         shutil.copy2(work / "weld.json", WF.path(rigged, item, ".weld.json", piece))
     else:
@@ -1005,6 +1003,7 @@ def generate(cfg, req) -> dict:
     return {"ok": True, "log": msg, "glb": out.resolve().as_posix(), "mask": mask.resolve().as_posix() if mask.exists() else None, "shots": shots}
 
 
+# //#GPT: do not launch a second interactive room or accept an old bake after a failed subprocess.
 def cloth_fix_action(cfg, req) -> dict:
     """A worn piece's clearance under the next piece above it (tool/cloth_fix.py): the shirt pulled in under the
     cuirass where it would come out. The fitting room is rebuilt (LM.wardrobe), the bake is made there, and the
@@ -1049,7 +1048,7 @@ def cloth_fix_action(cfg, req) -> dict:
     except Exception:  # noqa: BLE001  (no trimesh: the highest one above, as before)
         pass
     outer = max(above, key=lambda x: x[0])[1]
-    log = str(LM.wardrobe(cfg, rigged).get("log") or "")
+    log = str(LM.wardrobe(cfg, rigged, open_window=False).get("log") or "")
     proj = Path(cfg["work_dir"]) / "wardrobe" / LM._slug(LM._stem(rigged))
     r = subprocess.run([sys.executable, str(ROOT / "cloth_fix.py"), "fix", "--project", str(proj),
                         "--inner", item, "--outer", outer["item"]],
@@ -1057,7 +1056,7 @@ def cloth_fix_action(cfg, req) -> dict:
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     out = (r.stdout + r.stderr).strip()
     sidecar = proj / f"wear_{item}.clearance.json"
-    if not sidecar.is_file():
+    if r.returncode or not sidecar.is_file():
         return {"ok": False, "log": _t("ag.fix_failed") + "\n" + out[-1500:]}
     try:
         data = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -1071,9 +1070,11 @@ def cloth_fix_action(cfg, req) -> dict:
     return {"ok": True, "log": _t("ag.fix_done", item, outer["item"]) + "\n" + out[-800:], "sidecar": dst.as_posix()}
 
 
+# //#GPT: sample every frame of fitted armour, and track all dependencies of the check.
 def qa(cfg, req) -> dict:
     """The piece made last of this item checked in the character's animations (blender_wear_qa.py): where the skin
     comes out through it, where its mask shows a hole. {ok, log, report}"""
+    import wear_qa_inputs as qa_inputs
     rigged = Path(req["rigged"])
     stem = LM._stem(rigged)
     item = re.sub(r"[^A-Za-z0-9_-]+", "_", req.get("item") or "").strip("_")
@@ -1085,10 +1086,13 @@ def qa(cfg, req) -> dict:
     anim = LM._animated_model(cfg, rigged, Path(cfg["work_dir"]) / "wardrobe" / LM._slug(stem))
     mask = piece.with_suffix(".mask.json")
     job = {"character": str(anim), "piece": str(piece), "mask": str(mask) if mask.exists() else None, "out": str(work / "qa.json"), "step": 3}
+    job["inputs"] = qa_inputs.signature(cfg, rigged, piece)
     kind = req.get("piece")
     if kind in PIECES and PIECES[kind][5] == "cloak":   # swung by the game's cloth (SF3DEquip.Cloth): Blender's clips cannot show it
         return {"ok": True, "log": _t("ag.cloak_qa")}
     held = kind in PIECES and PIECES[kind][5] == "held"
+    if not held:
+        job["step"] = 1
     if held:   # the body going into it, not the arm holding it (a shield strapped on catches its upper arm by the elbow)
         sides = [x for x in req.get("sides") or [] if x in ("L", "R")] or ["R"]
         tables = [LM.bone_names(n) for n in ("mixamo", "godot")]
@@ -1118,10 +1122,10 @@ def qa(cfg, req) -> dict:
             (_t("ag.qa_held_bad") if kind == "shield" else _t("ag.qa_held_bad_sheath") if kind == "sheath" else _t("ag.qa_held_bad_weapon"))
             if bad else _t("ag.qa_held_good"))
         return {"ok": True, "log": msg, "report": (work / "qa.json").resolve().as_posix(), "points": len(rep["points"]), "need": rep["need"]}
-    # the skin through the piece's middle counts; at its edge (a rim the joint bends past) apart, a mild note
+    # The edge, holes and middle can peak in three different frames.
     lines = [_t("ag.qa_line", c["clip"], c["poke_share"] * 100, c["worst_frame"], c["hole_share"] * 100)
              + (_t("ag.qa_edge", c.get("edge_share", 0) * 100) if c.get("edge_pokes") else "") for c in rep["clips"]]
-    bad = [c for c in rep["clips"] if c["poke_share"] > .02 or c["hole_share"] > .05]
+    bad = not rep["clips"] or not (rep["covered"] or rep["hidden"]) or any(qa_inputs.warning(c) for c in rep["clips"])
     msg = _t("ag.qa_summary", len(rep["clips"]), (datetime.now() - t).seconds) + "\n" + "\n".join(lines) + "\n" + (
         _t("ag.qa_bad") if bad else _t("ag.qa_good")) + ("\n" + _t("ag.qa_shots", len(rep.get("shots") or [])) if rep.get("shots") else "")
     return {"ok": True, "log": msg, "report": (work / "qa.json").resolve().as_posix(), "points": len(rep["points"]),

@@ -185,6 +185,7 @@ def _mean_rot(Rs: np.ndarray) -> np.ndarray:
 
 
 # ------------------------------------------------------------------ the clip
+# //#GPT: reserve the wide corrective for large recorded openings, keeping total jaw strength.
 def build(raw: dict, keys: list[str] | None, rest_s: float = 1.0, strength: float = 1.0, fps: float = 30.0,
           stem: str = "mocap") -> dict:
     """The detector's result -> a face-curves/1 clip on `keys` (the model's shape keys; None = every ARKit name)."""
@@ -280,6 +281,10 @@ def build(raw: dict, keys: list[str] | None, rest_s: float = 1.0, strength: floa
     C["jawOpen"] = np.clip(C["jawOpen"] - C.get("mouthClose", 0) * .8, 0, 1)
     if lips is not None:   # the lips' own gap: MediaPipe's jawOpen hardly moves on soft speech (a small, blurred mouth)
         C["jawOpen"] = np.maximum(C["jawOpen"], lips)
+    if keys and "jawExpress" in keys and "jawOpen" in keys:
+        blend = np.clip((C["jawOpen"] - .30)/.54, 0., 1.)
+        C["jawExpress"] = C["jawOpen"] * blend*blend*(3-2*blend)
+        C["jawOpen"] = C["jawOpen"] - C["jawExpress"]
     angles = {"eyeYaw": gaze[:, 0], "eyePitch": gaze[:, 1], "headPitch": ang[:, 0], "headYaw": ang[:, 1], "headRoll": ang[:, 2]}
 
     curves, used_from = {}, {}
@@ -433,7 +438,7 @@ def source_of(cfg: dict, stem: str) -> Path | None:
 
 
 # ------------------------------------------------------------------ mouth from the lip sync, the rest from the video
-MOUTH = ("jawOpen", "mouthFunnel", "mouthPucker", "mouthPress", "mouthLowerDown", "mouthUpperUp", "mouthClose",
+MOUTH = ("jawOpen", "jawExpress", "mouthFunnel", "mouthPucker", "mouthPress", "mouthLowerDown", "mouthUpperUp", "mouthClose",
          "mouthRoll", "mouthShrug")   # articulation: the lip sync's (while the filmed person speaks)
 SHARED = ("mouthSmile", "mouthStretch", "mouthFrown", "mouthDimple")   # both: articulation and emotion
 VOICE_ON = 0.06        # the lip sync's jawOpen over this somewhere within +-WINDOW s = a voice is heard
@@ -452,6 +457,7 @@ def _grid(c: dict, k: str, t: np.ndarray, hold: bool = False) -> np.ndarray:
     return np.interp(t, tt, v) if hold else np.interp(t, tt, v, left=0.0, right=0.0)
 
 
+# //#GPT: detect speaking across both jaw poses so a wide vowel cannot switch off the sound-driven mouth.
 def mix(mc: dict, ls: dict, fps: float = 60.0) -> dict:
     """A recording's clip `mc` and the lip sync `ls` of its sound (both on the same model's keys) -> one clip on the
     recording's time base (audio 0 .. the video's end) at `fps`: the mouth from the lip sync while the filmed lips move
@@ -461,8 +467,8 @@ def mix(mc: dict, ls: dict, fps: float = 60.0) -> dict:
     n = max(2, int(round(dur * fps)))
     t = np.arange(n) / fps
     w = max(1, int(round(2 * WINDOW * fps)) + 1)
-    voice = maximum_filter1d(_grid(ls, "jawOpen", t), w) > VOICE_ON
-    own = maximum_filter1d(_grid(mc, "jawOpen", t, True), w) > OWN_ON
+    voice = maximum_filter1d(_grid(ls, "jawOpen", t) + _grid(ls, "jawExpress", t), w) > VOICE_ON
+    own = maximum_filter1d(_grid(mc, "jawOpen", t, True) + _grid(mc, "jawExpress", t, True), w) > OWN_ON
     r = max(1, int(round(RAMP * fps)))
     gate = np.clip(uniform_filter1d((voice & own).astype(float), r), 0, 1)
     out = {}

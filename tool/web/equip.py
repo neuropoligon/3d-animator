@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 ADAPTER_CSS = HERE / "adapters" / "armour_editor.css"
 ADAPTER_JS = HERE / "adapters" / "armour_editor.js"
 THUMBS_JS = HERE / "adapters" / "style_thumbs.js"   # (a picture on each hair / beard style's button)
-HEAVY = {None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
+HEAVY = {"motion_fit": "web.motion_fit", None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
          "fix": "web.eq_fix", "contour_learn": "web.eq_learn"}
 _quick = ThreadPoolExecutor(max_workers=1, thread_name_prefix="equip-quick")
 
@@ -46,7 +46,12 @@ def _shots(shots) -> list:
     return out
 
 
+# //#GPT: use the existing task queue for the optional, isolated motion check.
 def run(text: str) -> dict:
+    req = json.loads(text)
+    if req.get("action") == "motion_fit":
+        import wear_motion
+        return wear_motion.preview(T.load_config(), req)
     log, shots = _ag().handle(T.load_config(), text)
     return {"log": log, "shots": _shots(shots)}
 
@@ -85,15 +90,21 @@ def _qa_file(cfg, rigged: Path, item: str) -> Path:
     return Path(cfg["work_dir"]) / "armour_gen" / f"{ag.LM._stem(rigged)}_{it}" / "qa.json"
 
 
+# //#GPT: expose independent maxima and mark missing measurements as unavailable.
 def _qa_rows(rep: dict) -> list:
     """Each clip of a check: the skin through the piece's middle, its holes, at its edge (shares 0..1), the worst frame;
     a held piece (a weapon, a shield, a sheath): the body going through it and where it faces wrong."""
+    import wear_qa_inputs as qa_inputs
     rows = []
     for c in rep.get("clips") or []:
         if "poke_share" in c:
-            rows.append({"clip": c.get("clip"), "through": c.get("poke_share") or 0, "holes": c.get("hole_share") or 0,
-                         "edge": c.get("edge_share") or 0, "frame": c.get("worst_frame"),
-                         "bad": (c.get("poke_share") or 0) > .02 or (c.get("hole_share") or 0) > .05})
+            rows.append({"clip": c.get("clip"),
+                         "through": c["poke_share"] if rep.get("covered", 0) > rep.get("edge", 0) else None,
+                         "holes": c.get("hole_share") if rep.get("hidden") else None,
+                         "edge": c.get("edge_share") if rep.get("edge") else None, "frame": c.get("worst_frame"),
+                         "holeFrame": c.get("hole_frame") if c.get("holes") else None,
+                         "edgeFrame": c.get("edge_frame") if c.get("edge_pokes") else None,
+                         "bad": qa_inputs.warning(c)})
         else:
             rows.append({"clip": c.get("clip"), "through": c.get("through") or 0, "holes": None, "edge": None,
                          "frame": c.get("worst_frame"), "facing": c.get("facing"), "held": True,
@@ -101,6 +112,7 @@ def _qa_rows(rep: dict) -> list:
     return rows
 
 
+# //#GPT: old or incomplete checks must not mark a changed piece as clean.
 def qa_report(rigged: str, item: str) -> dict:
     """The last check of a piece: its clips, the worst frames' pictures, and whether the piece was made again since."""
     cfg = T.load_config()
@@ -114,9 +126,11 @@ def qa_report(rigged: str, item: str) -> dict:
         rep = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"item": item, "made": glb.is_file(), "baked": baked, "checked": False}
+    import wear_qa_inputs as qa_inputs
     rows = _qa_rows(rep)
     return {"item": item, "made": glb.is_file(), "baked": baked, "checked": True, "when": int(f.stat().st_mtime), "rows": rows,
-            "bad": any(x["bad"] for x in rows), "stale": glb.is_file() and glb.stat().st_mtime > f.stat().st_mtime + 1,
+            "bad": not rows or any(x["bad"] for x in rows) or not (rep.get("held") or rep.get("covered") or rep.get("hidden")),
+            "stale": not glb.is_file() or rep.get("inputs") != qa_inputs.signature(cfg, r, glb),
             "shots": [{"path": str(s[0]), "caption": str(s[1]) if len(s) > 1 else ""} if isinstance(s, (list, tuple)) else {"path": str(s), "caption": ""}
                       for s in rep.get("shots") or []]}
 
@@ -124,6 +138,7 @@ def qa_report(rigged: str, item: str) -> dict:
 HAIRY = ("hair", "beard", "brows", "lashes")   # (Character → Looks, not the equipment)
 
 
+# //#GPT: supply effective layers and refit availability for both imported and procedural items.
 def made(rigged: str, hair: bool = False) -> dict:
     """Every piece the character has (made here or fitted in «Armour»): its kind, layer, when it was made, whether the
     editor can open it again (made here), and its last check in short. hair: the hair and beards (Looks) instead."""
@@ -137,8 +152,9 @@ def made(rigged: str, hair: bool = False) -> dict:
             continue
         q = qa_report(rigged, item)
         rows.append({"item": item, "piece": kind, "label": _t(f"ag.piece_{kind}") if kind in ag.PIECES else (kind or ""),
-                     "style": (saved.get(item) or {}).get("style"), "layer": w.get("layer"), "glb": w.get("glb"),
-                     "when": w.get("v"), "editable": item in saved,
+                     "style": (saved.get(item) or {}).get("style"), "layer": ag.WF.layer_value(Path(w["glb"])), "glb": w.get("glb"),
+                     "when": w.get("v"), "editable": item in saved, "canFit": Path(w["glb"]).with_suffix(".src.glb").is_file() and Path(w["glb"]).with_suffix(".fit.json").is_file(),
+                     "openShoe": w.get("open", False),
                      "qa": None if not q.get("checked") else {"bad": q["bad"], "stale": q["stale"], "when": q["when"]}})
     rows.sort(key=lambda x: (x["layer"] if isinstance(x["layer"], (int, float)) else 99, x["item"]))
     folder = ag.WF.path(r, "x", ".glb").parent.parent

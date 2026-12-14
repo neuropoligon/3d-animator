@@ -23,7 +23,7 @@ CATS = ("armor", "clothes", "weapons")
 CLOTHES = {"undercloth", "trousers", "skirt", "tabard", "cloak", "hair", "beard", "brows", "lashes",
            "tunic", "vest", "apron", "belt", "hood", "wraps"}   # (the last six: everyday clothes)
 WEAPONS = {"weapon", "shield", "sheath"}
-SUFFIXES = (".glb", ".src.glb", ".mask.json", ".fit.json")
+SUFFIXES = (".glb", ".src.glb", ".mask.json", ".fit.json", ".base_mask.json", ".weld.json", ".clearance.json")
 SURFACE_STYLES = ("mail", "scales", "lamellar", "brigandine", "splints", "quilt")   # a surface that names the piece over its material
 
 
@@ -70,10 +70,31 @@ def kind_of(item: str) -> str:
     return re.sub(r"^proc_", "", item).split("_")[0]
 
 
+PART_KIND = {"torso": "cuirass", "boot": "footwear", "head": "helmet", "leg": "greave",
+             "upleg": "cuisse", "forearm": "bracer", "upperarm": "rerebrace", "hand": "glove"}
+
+
+# //#GPT: fitted imports have arbitrary file names. Keep known legacy names and procedural metadata.
+def fitted_kind(glb: Path):
+    try:
+        fit = json.loads(glb.with_suffix(".fit.json").read_bytes())
+    except (OSError, ValueError):
+        fit = {}
+    kind = (fit.get("procedural") or {}).get("piece")
+    if kind:
+        return kind
+    name = kind_of(glb.stem)
+    if name in LAYER or name in WEAPONS or name in CLOTHES:
+        return name
+    part = (fit.get("state") or {}).get("part")
+    return PART_KIND.get(part, part or name)
+
+
+# //#GPT: an explicit layer still takes precedence.
 def layer_value(glb: Path):
     """A worn piece's layer: set by hand (its .fit.json), else by its kind; None for one not in the layers (a weapon)."""
     v = layer_of(glb.with_suffix(".fit.json"))
-    return v if v is not None else LAYER.get(kind_of(glb.stem))
+    return v if v is not None else LAYER.get(fitted_kind(glb))
 
 
 def layer_of(fit: Path):

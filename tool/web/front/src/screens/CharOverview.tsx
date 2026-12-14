@@ -19,10 +19,17 @@ export interface Overview {
   files: { name: string; when: string; kb: number }[]; height: number | null; unit_factor?: number | null;
 }
 
+//#GPT: discard overview data from the previously selected character.
 export function useOverview(id: string | null | undefined, again = 0) {
   const finished = useStore(live, (s) => s.finished);
   const [o, setO] = useState<Overview | null>(null);
-  useEffect(() => { if (!id) { setO(null); return; } get<Overview>(`/api/char/overview?id=${encodeURIComponent(id)}`).then(setO).catch(() => setO(null)); }, [id, finished, again]);
+  useEffect(() => { setO(null); }, [id]);
+  useEffect(() => {
+    let active = true;
+    if (id) get<Overview>(`/api/char/overview?id=${encodeURIComponent(id)}`)
+      .then(r => { if (active) setO(r); }).catch(() => { if (active) setO(null); });
+    return () => { active = false; };
+  }, [id, finished, again]);
   return o;
 }
 

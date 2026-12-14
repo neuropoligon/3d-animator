@@ -49,12 +49,15 @@ const pixelsOf = (src: CanvasImageSource, w: number, h: number) => {
 };
 const loadImg = (url: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
 
+//#GPT: expose failed attachments and retry them on request.
 export default function Viewer3D({ url, empty, onMeasured, person: personDefault = false, tint = null, extras }: Props) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<any>(null);
   const [busy, setBusy] = useState(false);
   const [pct, setPct] = useState<number | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
+  const [retry, setRetry] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [view, setView] = useState<View>('front');
   const [grid, setGrid] = useState(true);
@@ -209,7 +212,9 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
     for (const [u, o] of [...c.extraOf.entries()]) {
       if (!want.has(u)) { if (o) c.extra.remove(o); c.extraOf.delete(u); }
     }
+    setFailed(prev => prev.filter(u => want.has(u)));
     want.forEach((vis, u) => {
+      if (!vis && !c.extraOf.has(u)) return;
       if (c.extraOf.has(u)) { const o = c.extraOf.get(u); if (o) o.visible = vis; return; }
       c.extraOf.set(u, null);   // (loading)
       c.loader.load(u, (g: any) => {
@@ -221,9 +226,14 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
         const now = (extrasRef.current || []).find((x) => x.url === u);
         o.visible = now ? now.visible : vis;
         applyLook();
-      }, undefined, () => { /* a piece that does not load: the rest are shown */ });
+        setFailed(prev => prev.filter(x => x !== u));
+      }, undefined, () => {
+        if (ctx.current !== c || !c.extraOf.has(u)) return;
+        c.extraOf.delete(u);
+        setFailed(prev => [...new Set([...prev, u])]);
+      });
     });
-  }, [extrasKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [extrasKey, retry]); // eslint-disable-line react-hooks/exhaustive-deps
   const extrasRef = useRef(extras);
   extrasRef.current = extras;
 
@@ -344,6 +354,9 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
       )}
       {!url && empty && <Text className="viewer-empty">{empty}</Text>}
       {busy && <LoadingVeil text={t('web.loading_model')} pct={pct} />}
+      {failed.some(u => extras?.some(x => x.url === u && x.visible)) &&
+        <button type="button" className="vt" style={{position:'absolute', bottom:12, left:12, zIndex:3}}
+          onClick={() => setRetry(n => n + 1)}>{t('web.eq_retry')} · {failed.filter(u => extras?.some(x => x.url === u && x.visible)).map(u => u.split('/').pop()?.split('?')[0]).join(', ')}</button>}
       {err && <Text className="viewer-empty" c="rust.4">{t('web.v_failed', err)}</Text>}
     </div>
   );

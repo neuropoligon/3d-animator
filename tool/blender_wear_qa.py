@@ -7,11 +7,7 @@ job.json: {"character": the animated character GLB (the fitting room's: procedur
            "piece": the piece's GLB (skinned to the same skeleton), "mask": its mask JSON or null, "out": report JSON,
            "step": every how many frames (3)}
 
-The skin is checked where the piece covers it at rest (a ray along the skin's direction meets the piece near): in a
-frame it has come out when the piece is behind it and not in front (its outer side passed), a «poke». The body the
-mask takes away shows a «hole» when the piece is no longer in front of it. The report: per clip the worst frame and
-how much of the covered skin came out there, the holes, and the rest positions (glTF axes) of the skin that came out
-in any frame, for the editor to mark.
+Check the rest coverage, then track the pressed skin and hidden points over time.
 """
 import json
 import sys
@@ -58,15 +54,8 @@ for a in [a for a in bpy.data.actions if a not in actions]:   # the piece's own 
 if not pieces or not body:
     fail("no piece or no body")
 
-mask = set()
-if job.get("mask") and Path(job["mask"]).exists():
-    mask = {tuple(x) for x in json.loads(Path(job["mask"]).read_text(encoding="utf-8"))}
-key = lambda c: (round(c.x * 1000), round(c.z * 1000), round(-c.y * 1000))   # as body_mask.py
-
-
-def near_key(c):   # the next thousandth too, as the lookups do
-    k = key(c)
-    return k in mask or any((k[0] + dx, k[1] + dy, k[2] + dz) in mask for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1))
+import wear_qa_mask as masks
+mask, press, conflicts = masks.read_mask(job.get("mask"))
 
 
 def see_through(o):
@@ -84,7 +73,8 @@ def see_through(o):
 SEE = {o.name: see_through(o) for o in pieces}
 
 
-def snapshot():
+# //#GPT: read only sampled body vertices during animation. Use native BVH for one opaque world-space mesh.
+def snapshot(sample=None):
     """The body's vertices (world, normals) and the piece's tree in the current frame."""
     dg = bpy.context.evaluated_depsgraph_get()
     verts = []
@@ -92,8 +82,16 @@ def snapshot():
         ev = o.evaluated_get(dg)
         me = ev.to_mesh()
         W, N = ev.matrix_world, ev.matrix_world.to_3x3().inverted().transposed()
-        verts.append([(W @ v.co, (N @ v.normal).normalized()) for v in me.vertices])
+        if sample is None:
+            verts.append([(W @ v.co, (N @ v.normal).normalized()) for v in me.vertices])
+        else:
+            ids = sample[len(verts)]
+            verts.append({i: (W @ me.vertices[i].co, (N @ me.vertices[i].normal).normalized()) for i in ids})
         ev.to_mesh_clear()
+    if sample is not None and len(pieces) == 1 and not SEE[pieces[0].name]:
+        obj = pieces[0]
+        if obj.evaluated_get(dg).matrix_world == Matrix.Identity(4):
+            return verts, BVHTree.FromObject(obj, dg), []
     pv, pf = [], []
     for o in pieces:
         ev = o.evaluated_get(dg)
@@ -103,8 +101,6 @@ def snapshot():
         pf += [tuple(base + i for i in p.vertices) for p in me.polygons if p.material_index not in SEE[o.name]]
         ev.to_mesh_clear()
     return verts, BVHTree.FromPolygons(pv, pf), pv
-
-
 
 
 def set_clip(act):
@@ -240,7 +236,7 @@ def held_check():
         need_all.append(need)
         clips.append({"clip": act.name, "frames": [f0, f1], "worst_frame": worst[1], "through": worst[0],
                       "need": round(need, 4), "facing": facing})
-    report = {"held": True, "clips": clips, "need": round(max(need_all, default=0), 4),
+    report = {"inputs": job.get("inputs"), "held": True, "clips": clips, "need": round(max(need_all, default=0), 4),
               "points": [list(x) for x in sorted(out_pts)][:3000]}
     Path(job["out"]).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print("WEAR_QA_OK " + json.dumps({k: report[k] for k in ("clips", "need")}), flush=True)
@@ -274,14 +270,13 @@ for oi, (o, vs) in enumerate(zip(body, verts0)):
     for vi, (p, n) in enumerate(vs):
         if not all(lo[i] - far <= p[i] <= hi[i] + far for i in range(3)):
             continue
-        if mask and near_key(me.vertices[vi].co):
+        if mask and any(k in mask for k in masks.candidates(me.vertices[vi].co)):
             if tree0.ray_cast(p + n * e, n, far)[0] is not None:
                 hidden.append((oi, vi))
         elif tree0.ray_cast(p + n * e, n, reach)[0] is not None and not poked(tree0, p, n):
             covered.append((oi, vi))
 
-# the covered skin by the piece's edge (a few cm in from where it stops covering) apart from its middle: skin peeping out
-# at a cuff's rim as the joint bends is the edge's, a body through the middle of a plate is the real fault
+# Separate rim crossings from the centre of a plate.
 from mathutils.kdtree import KDTree
 free = [(oi, vi) for oi, vs in enumerate(verts0) for vi, (p, n) in enumerate(vs)
         if all(lo[i] - far <= p[i] <= hi[i] + far for i in range(3))]
@@ -294,15 +289,23 @@ kd.balance()
 edge_r = .025 * size
 edge = {x for x in covered if free and kd.find(verts0[x[0]][x[1]][0])[2] < edge_r}
 
-step = max(1, int(job.get("step", 3)))
+sample = [[] for _ in body]
+for oi, vi in cov_set:
+    sample[oi].append(vi)
+core = masks.supported(body, set(covered) - edge, job["motion"]) if job.get("motion") else set()
+original = masks.apply_press(body, press)
+print("QA_MASK", len(mask), len(original), conflicts, flush=True)
+step = max(1, int(job.get("step", 1)))
 clips, out_pts, worst_mid, hole_pts = [], set(), {}, set()
 for act in actions:
     f0, f1 = set_clip(act)
     worst = (0, f0, 0, 0)   # pokes in the middle, frame, holes, pokes by the edge
-    holes_max = 0
-    for f in range(f0, f1 + 1, step):
+    holes_max, hole_frame, edge_max, edge_frame = 0, f0, 0, f0
+    for f in sorted(set(range(f0, f1 + 1, step)) | {f1}):
         bpy.context.scene.frame_set(f)
-        verts, tree, _ = snapshot()
+        verts, tree, _ = snapshot(sample)
+        if core:
+            masks.retain(core, verts, tree, reach)
         pokes = []
         for oi, vi in covered:
             if poked(tree, *verts[oi][vi]):
@@ -313,79 +316,32 @@ for act in actions:
               and not poked(tree, *verts[oi][vi])]
         holes = len(hl)
         for oi, vi in hl:
-            c = body[oi].data.vertices[vi].co
+            c = original.get((oi, vi), body[oi].data.vertices[vi].co)
             hole_pts.add((round(c.x, 4), round(c.z, 4), round(-c.y, 4)))
-        holes_max = max(holes_max, holes)
+        if holes > holes_max:
+            holes_max, hole_frame = holes, f
         mid = [x for x in pokes if x not in edge]
+        if len(pokes) - len(mid) > edge_max:
+            edge_max, edge_frame = len(pokes) - len(mid), f
         if len(mid) > worst[0] or (worst[0] == 0 and len(pokes) - len(mid) > worst[3]):
             worst = (len(mid), f, holes, len(pokes) - len(mid))
             if mid:
                 worst_mid[act.name] = (f, [verts[oi][vi] for oi, vi in mid])
         for oi, vi in pokes:
-            c = body[oi].data.vertices[vi].co   # the rest position, glTF axes, mesh-local as the editor's
+            c = original.get((oi, vi), body[oi].data.vertices[vi].co)   # the rest position, glTF axes, mesh-local as the editor's
             out_pts.add((round(c.x, 4), round(c.z, 4), round(-c.y, 4)))
     n_mid = max(1, len(covered) - len(edge))
-    clips.append({"clip": act.name, "frames": [f0, f1], "worst_frame": worst[1], "pokes": worst[0], "edge_pokes": worst[3],
-                  "poke_share": round(worst[0] / n_mid, 4), "edge_share": round(worst[3] / max(1, len(edge)), 4),
+    clips.append({"clip": act.name, "frames": [f0, f1], "worst_frame": worst[1], "pokes": worst[0], "edge_pokes": edge_max,
+                  "edge_frame": edge_frame, "hole_frame": hole_frame,
+                  "poke_share": round(worst[0] / n_mid, 4), "edge_share": round(edge_max / max(1, len(edge)), 4),
                   "holes": holes_max, "hole_share": round(holes_max / max(1, len(hidden)), 4)})
-# the worst frames, pictured: the three clips with most skin through the piece's middle, at their worst frame, the
-# skin that came out marked red, the camera looking at it from outside
 shots = []
 if job.get("shots", True) and worst_mid:
-    import bmesh
-    sc = bpy.context.scene
-    try:
-        sc.render.engine = "BLENDER_WORKBENCH"
-        sc.display.shading.light = "STUDIO"
-        sc.display.shading.color_type = "MATERIAL"
-    except (TypeError, AttributeError):
-        pass
-    sc.render.resolution_x, sc.render.resolution_y = 420, 420
-    sc.world = bpy.data.worlds.new("qa_bg")
-    sc.world.color = (0.82, 0.8, 0.77)
-    for o, col in [(o, (0.72, 0.68, 0.62, 1)) for o in body] + [(o, (0.35, 0.45, 0.6, 1)) for o in pieces]:
-        m = bpy.data.materials.new("qa_" + o.name)
-        m.diffuse_color = col
-        o.data.materials.clear()
-        o.data.materials.append(m)
-    red = bpy.data.materials.new("qa_red")
-    red.diffuse_color = (0.9, 0.08, 0.05, 1)
-    cam = bpy.data.objects.new("qa_cam", bpy.data.cameras.new("qa_cam"))
-    sc.collection.objects.link(cam)
-    sc.camera = cam
-    cam.data.type = "ORTHO"
-    cam.data.clip_end = size * 100
-    by_clip = {c["clip"]: c for c in clips}
-    for name in sorted(worst_mid, key=lambda k: -by_clip[k]["pokes"])[:3]:
-        f, pts = worst_mid[name]
-        act = next(a for a in actions if a.name == name)
-        set_clip(act)
-        sc.frame_set(f)
-        mk = bpy.data.meshes.new("qa_marks")
-        bm = bmesh.new()
-        r = .011 * size
-        for p_, n_ in pts[:400]:
-            bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r, matrix=Matrix.Translation(p_ + n_ * r))
-        bm.to_mesh(mk)
-        bm.free()
-        mo = bpy.data.objects.new("qa_marks", mk)
-        mo.data.materials.append(red)
-        mo.show_in_front = True   # (seen through what is in front: an armpit's skin under the arm)
-        sc.collection.objects.link(mo)
-        c = sum((p_ for p_, _ in pts), Vector()) / len(pts)
-        nn = sum((n_ for _, n_ in pts), Vector())
-        d = nn.normalized() if nn.length > 1e-9 else Vector((0, -1, 0))
-        d = (d + Vector((0, 0, .25))).normalized()
-        span = max(max((p_ - c).length for p_, _ in pts) * 2.6, .25 * size)
-        cam.data.ortho_scale = span
-        cam.location = c + d * size * 4
-        cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
-        fn = str(Path(job["out"]).with_name("qa_" + "".join(ch if ch.isalnum() else "_" for ch in name)[:40] + ".png"))
-        sc.render.filepath = fn
-        bpy.ops.render.render(write_still=True)
-        shots.append([fn, f"{name} · {f}"])
-        bpy.data.objects.remove(mo, do_unlink=True)
-report = {"covered": len(covered), "edge": len(edge), "hidden": len(hidden), "clips": clips, "shots": shots,
+    import wear_qa_shots
+    shots = wear_qa_shots.render(job, worst_mid, clips, body, pieces, actions, set_clip, size)
+report = {"inputs": job.get("inputs"), "shifted": len(original), "conflicts": conflicts, "covered": len(covered), "edge": len(edge), "hidden": len(hidden), "clips": clips, "shots": shots,
           "points": [list(x) for x in sorted(out_pts)][:3000], "hole_points": [list(x) for x in sorted(hole_pts)][:3000]}
+if job.get("motion"):
+    report["interior"] = masks.interior(body, core, original)
 Path(job["out"]).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
 print("WEAR_QA_OK " + json.dumps({k: report[k] for k in ("covered", "hidden", "clips")}), flush=True)

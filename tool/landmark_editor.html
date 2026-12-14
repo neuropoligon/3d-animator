@@ -734,7 +734,9 @@ function thickZ(x, y) {
   for (let i = 0; i + 1 < z.length; i++) if (!best || z[i] - z[i + 1] > best[0] - best[1]) best = [z[i], z[i + 1]];
   return best ? (best[0] + best[1]) / 2 : depthAt(x, y, .5, false);
 }
+//#GPT: a fresh landmark pass starts a new automatic joint layout.
 function derive() {
+  S.manual_joints = []; S.anatomy_joints = {};
   const M = (id) => V(S.marks[id]);
   const P = {}; const ground = bbox.min.y, top = bbox.max.y;
   const chin = M('chin'), groin = M('groin');
@@ -1152,7 +1154,9 @@ function setPos(id, p) {
 }
 // a joint moved by hand: the eye's centre takes its cornea point along (the ball moves; moved alone the ball's radius
 // changed - the eye seemed to scale instead of moving)
+//#GPT: tell the fitter which joint positions the artist set explicitly.
 function moveJoint(id, p) {
+  S.manual_joints = [...new Set([...(S.manual_joints || []), id, ...(symOf(id) && partner(id) ? [partner(id)] : [])])];
   const m = /^eye_([LR])$/.exec(id);
   const to = p.isVector3 ? p.clone() : V(p);
   if (m && S.pos['eye_end_' + m[1]]) setPos('eye_end_' + m[1], V(S.pos['eye_end_' + m[1]]).add(to.clone().sub(V(S.pos[id]))));
@@ -1277,7 +1281,7 @@ function sync() {
     if (S.face && !(ovalMode && ovalMode.drag) && eyeRimOrder()) {   // not mid-drag: the point would jump under the mouse
       $('hint').hidden = false; $('hint').textContent = '{{js:ed.eye_rim_fixed}}'; refreshAll(); }
     const out = { version: 1, source: DATA.source, yaw: S.yaw, sym: S.sym, face_sym: S.face_sym !== false, height: +H.toFixed(4), center_x: +cx.toFixed(5),
-                  marks: S.marks, joints: S.pos, rot: S.rot, bend: S.bend, twist: S.twist, fist: S.fist, fistPose: S.fistPose, parents: Object.fromEntries(live().map((j) => [j.id, j.parent])),
+                  manual_joints: S.manual_joints || [], anatomy_joints: S.anatomy_joints || {}, marks: S.marks, joints: S.pos, rot: S.rot, bend: S.bend, twist: S.twist, fist: S.fist, fistPose: S.fistPose, parents: Object.fromEntries(live().map((j) => [j.id, j.parent])),
                   ends: live().filter((j) => j.end).map((j) => j.id), fmarks: S.fmarks, face: S.face, phal: S.phal || {} };
     const text = JSON.stringify(out);
     try {
@@ -6908,6 +6912,8 @@ function wearUnderList() {
     if (previewOn()) wearDraw();   // (the fit preview clears the pieces it goes over)
   };
 }
+//#GPT: open a saved fitting once, using the existing item list after loading the rig.
+let initialFit = new URLSearchParams(location.search).get('refit');
 async function wearMode(on) {
   if (on && !poseOn) { await setPose(true); if (!poseOn) return; }
   wearOn = on; document.body.classList.toggle('wear', on);
@@ -6921,6 +6927,11 @@ async function wearMode(on) {
   $('poseBar').hidden = on || !poseOn;
   hoverId = dragId = null; poseHighlight();
   if (!on) tcW.detach();
+  if (on && initialFit) {
+    const i = wearFits.findIndex(f => f.item === initialFit);
+    initialFit = null;
+    if (i >= 0) { $('wSaved').value = String(i); await $('wOpen').onclick(); }
+  }
   if (on) wearHistCommit(); mainUndoUi();   // (the footer's ↶ ↷ now the armour's, or back to the pose's)
 }
 function wearGizmo(mode, uniform = false) {   // uniform: «Масштаб» - any handle sizes the piece evenly
@@ -8046,7 +8057,7 @@ window.sf3dShape = { SH, shTab, shBefore, shClay, shStretch, shBonePreview, shSt
     gltf.scene.traverse((o) => { if (o.isMesh) { meshes.push(o); o.geometry.computeBoundsTree(); for (const mt of [].concat(o.material)) mt.side = THREE.DoubleSide; } });
     if (DATA.state && DATA.state.joints) {
       Object.assign(S, { phase: 'edit', yaw: DATA.state.yaw || 0, sym: DATA.state.sym !== false, face_sym: DATA.state.face_sym !== false, marks: DATA.state.marks || {},
-                         pos: DATA.state.joints, rot: DATA.state.rot || {}, bend: DATA.state.bend || {}, twist: DATA.state.twist || {}, fist: DATA.state.fist || {}, fistPose: DATA.state.fistPose || {}, fmarks: DATA.state.fmarks || {}, face: DATA.state.face || {}, phal: DATA.state.phal || {} });
+                         manual_joints: DATA.state.manual_joints || [], anatomy_joints: DATA.state.anatomy_joints || {}, pos: DATA.state.joints, rot: DATA.state.rot || {}, bend: DATA.state.bend || {}, twist: DATA.state.twist || {}, fist: DATA.state.fist || {}, fistPose: DATA.state.fistPose || {}, fmarks: DATA.state.fmarks || {}, face: DATA.state.face || {}, phal: DATA.state.phal || {} });
       cx = DATA.state.center_x || 0;
     }
     applyYaw(); $('msg').hidden = true; MARKUP0 = markupNow();

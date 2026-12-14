@@ -1392,13 +1392,19 @@ EXPRESS = float(job.get("face_expressivity", 1.6))
 EXPRESS_KEYS = ("brow", "cheekSquint", "noseSneer", "mouthFrown")
 
 
+# //#GPT: give raised brows and smile corners their own range without amplifying blink or jaw.
 def add_key(o, name, fn):
-    if EXPRESS != 1.0 and name.startswith(EXPRESS_KEYS):
+    gain = EXPRESS if name.startswith(EXPRESS_KEYS) else 1.0
+    if name.startswith("mouthSmile"):
+        gain *= 1.45
+    elif name.startswith(("browInner", "browOuter")):
+        gain *= 1.3
+    if gain != 1.0:
         fn0 = fn
 
         def fn(o_, v_, p_):
             q_ = fn0(o_, v_, p_)
-            return None if q_ is None else p_ + (q_ - p_) * EXPRESS
+            return None if q_ is None else p_ + (q_ - p_) * gain
     if o.data.shape_keys is None:
         o.shape_key_add(name="Basis")
     old = o.data.shape_keys.key_blocks.get(name)
@@ -1870,6 +1876,15 @@ if job.get("eye_L") and job.get("eye_R"):   # (not only on a rebuilt face: witho
     report["brow_keys"] = brow_keys()
 
 
+# //#GPT: fit the closed seam and the jaw independently before validating the dental arch.
+import face_lip_arc
+_lip_rim = face_lip_arc.lower_rim(face)
+report["lip_arc"] = {"rim": len(_lip_rim)}
+if _lip_rim and job.get("lip_arc", True):
+    for _pose in ("Basis", "jawOpen"):
+        report["lip_arc"][_pose] = face_lip_arc.shape(face, _lip_rim, M, W, _pose)
+    print("SF3D_LIP_ARC", report["lip_arc"], flush=True)
+
 # ------------------------------------------------------------------ 6. nothing of the mouth through the skin
 # The teeth, gums and tongue go with the jaw rigidly, the skin of the chin and the cheeks only partly (smoothed so
 # it does not fold): opening the jaw, the lower row and the cavity cup came out through the skin under the lower lip
@@ -1900,12 +1915,13 @@ _inner = [cav] + list(parts)
 _keys = ["Basis"] + [k.name for k in face.data.shape_keys.key_blocks[1:]]
 
 
-def through_skin():
+# //#GPT: allow a fast check of failed expressions before validating every shape key.
+def through_skin(keys=None):
     """[(object, vertex, how far out, its place, the way out)]: a vertex of the mouth's insides that is seen from
     outside (a ray from inside the head on through it meets no skin) with the outer skin right behind it, its outer
     side towards it. Teeth seen through the open mouth are not: behind them is the inside of the head."""
     out = []
-    for key in _keys:
+    for key in (_keys if keys is None else keys):
         fv = _posed(face, key)
         bvh = BVHTree.FromPolygons(fv, _tris)
         for o in _inner:
@@ -2028,6 +2044,15 @@ for _pass in range(6):
         _found = through_skin()
         check["stopped"] = "no_better"
         break
+if _found:
+    import face_expression
+    _found = face_expression.fit_smile(face, _found, through_skin, report)
+if _found and not manual:
+    from mouth_arch import fit_upper, settle_front
+    _found = settle_front(parts, W, _found, _shift, through_skin, _snap, _restore, check)
+    _found = fit_upper(parts, W, _found, _posed, _shift, through_skin, _snap, _restore, check)
+    if not _found:
+        check["translation_stop"] = check.pop("stopped", None)
 check["after"] = _count(_found)
 check["rows_moved"] = {k: round(v / W, 3) for k, v in _moved_rows.items()}
 report["through_skin"] = check
@@ -2057,6 +2082,12 @@ if _wa is not None and face.data.shape_keys:
             for i, ws in _anc.items():
                 kb.data[i].co = _b0[i].co + sum(((kb.data[a_].co - _b0[a_].co) * w for a_, w in ws), Vector())
         report["seam_upper_points_in_keys"] = len(_anc)
+
+# //#GPT: reserve the wider opening for expression clips, retaining normal speech and manual edits.
+if job.get("expressive_jaw", True) and job.get("skin_check", True) and JAW != HEAD:
+    import face_expression
+    report["jawExpress"] = face_expression.install(jaw_objs, face, M, hinge, W, through_skin,
+                                                   _lip_rim if job.get('lip_arc', True) else set())
 
 # ------------------------------------------------------------------ 6c. the check («Проверить рот» in the markup)
 # job "check": the face's triangles near the mouth that some key stretches (an edge over 0.12 W and 2.5 times its

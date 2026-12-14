@@ -323,13 +323,27 @@ def discard(cat: str, stem: str) -> dict:
     return {"ok": True, "log": _t("web.discarded", stem, dst)}
 
 
+# //#GPT: distinguish failed exports from drafts already present in export.
 def release_all() -> dict:
     """Every draft not in export yet released (one already there is left as a draft, to be replaced by hand)."""
-    done, kept = [], []
+    done, kept, failed = [], [], {}
     for d in drafts():
         if d["in_export"]:
             kept.append(f"{d['category']}/{d['stem']}")
             continue
-        r = release(d["category"], d["stem"])
-        (done if r.get("ok") else kept).append(f"{d['category']}/{d['stem']}")
-    return {"ok": True, "log": _t("web.released_all", len(done), ", ".join(kept) or "—"), "released": done, "kept": kept}
+        key = f"{d['category']}/{d['stem']}"
+        try:
+            r = release(d["category"], d["stem"])
+        except (OSError, ValueError) as exc:
+            failed[key] = str(exc)
+            continue
+        if r.get("ok"):
+            done.append(key)
+        elif r.get("exists"):
+            kept.append(key)
+        else:
+            failed[key] = r.get("log") or _t("ag.failed")
+    log = _t("web.released_all", len(done), ", ".join(kept) or "—")
+    if failed:
+        log += "\n" + "\n".join(f"{key} — {msg}" for key, msg in failed.items())
+    return {"ok": not failed, "log": log, "released": done, "failed": failed, "kept": kept}

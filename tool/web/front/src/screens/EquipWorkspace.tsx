@@ -6,7 +6,7 @@
 // catalogue come from it; the shell asks it to take a piece, to open one made before, to press its buttons. Its
 // requests reach the server through the hidden field and button below (the editor's own way to talk to its page).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Group, SegmentedControl, Text, useMantineColorScheme } from '@mantine/core';
+import { Button, Group, SegmentedControl, Stack, Text, useMantineColorScheme } from '@mantine/core';
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconPhoto } from '@tabler/icons-react';
@@ -26,6 +26,7 @@ const TABS: Tab[] = ['shape', 'fit', 'materials'];
 // a finished GLB put on (WearPanel), a procedural piece from the catalogue, armour cut off a dressed model (OutfitPanel)
 const PICK = ['ready', 'catalog', 'outfit'];
 
+//#GPT: keep requests and fitting selection scoped to the current rig.
 export default function EquipWorkspace({ step, info, bridge, wear, go }:
   { step: string; info?: Step; bridge: [string, string]; wear: string[]; go: (r: Route) => void }) {
   const { t, lang } = useI18n();
@@ -35,6 +36,8 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   const [tab, setTab] = useLocalStorage<Tab>({ key: 'sf3d.eq_tab', defaultValue: 'shape' });
   const [catalog, setCatalog] = useLocalStorage<CatBlock[]>({ key: 'sf3d.eq_catalog', defaultValue: [] });
   const [piece, setPiece] = useState<PieceOn | null>(null);
+  const [refit, setRefit] = useState<{ rig: string; item: string } | null>(null);
+  useEffect(() => { if (step !== 'ready') setRefit(null); }, [step]);
   const [made, setMade] = useState<Made | null>(null);
   const [shots, setShots] = useState<Shot[]>([]);
   const [showShots, setShowShots] = useState(false);
@@ -69,10 +72,16 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   useEffect(() => { setPiece(null); }, [rigged]);
   // (the hair and beards too, for the Fitting room: Release lists the armour alone)
   const [hairMade, setHairMade] = useState<Made | null>(null);
+  const generation = useRef(0);
+  const [loadError, setLoadError] = useState('');
   const loadMade = () => {
+    const current = ++generation.current;
+    setLoadError('');
     if (!rigged) return;
-    get<Made>(`/api/equip/made?rigged=${encodeURIComponent(rigged)}`).then(setMade).catch(() => setMade(null));
-    get<Made>(`/api/equip/made?rigged=${encodeURIComponent(rigged)}&hair=1`).then(setHairMade).catch(() => setHairMade(null));
+    const url = '/api/equip/made?rigged=' + encodeURIComponent(rigged);
+    Promise.all([get<Made>(url), get<Made>(url + '&hair=1')]).then(([clothes, hair]) => {
+      if (current === generation.current) { setMade(clothes); setHairMade(hair); }
+    }).catch(e => { if (current === generation.current) setLoadError(String(e)); });
   };
   useEffect(() => { setMade(null); setHairMade(null); setBrowse(false); setPicking(false); loadMade(); }, [rigged]); // eslint-disable-line react-hooks/exhaustive-deps
   const goStep = (s: string) => go({ section: 'equipment', step: s });
@@ -85,7 +94,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
       notifications.show({ color: 'patina', title: tk.title, message: (
         <Group gap="xs" justify="space-between"><Text size="sm">{t('web.eq_baked_next')}</Text>
           <Button size="compact-xs" onClick={() => goStep('check')}>{t('web.eq_to_check')}</Button></Group>) });
-  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [rigged, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // (a tile or a piece made: the editor in this step; from Release, Check or the Fitting room too)
   const pick = (p: string, style: string | null) => { toEditor({ type: 'sf3d-pick', piece: p, style }); setBrowse(false); setPicking(true); if (step !== 'catalog') goStep('catalog'); };
@@ -135,11 +144,12 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         {step === 'check' && rigged && <CheckPanel rigged={rigged} piece={piece} press={press} />}
         {src && cover && (
           <div className="eq-cover">
-            {step === 'ready' && <WearPanel ids={wear} />}
+            {step === 'ready' && <WearPanel ids={wear} item={refit && refit.rig === rigged ? refit.item : undefined} />}
             {step === 'outfit' && <OutfitPanel />}
             {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} back={() => setBrowse(false)} />}
             {step === 'release' && <ReleasePage made={made} reload={loadMade} open={open} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}
-            {step === 'fitting' && rigged && <FittingPage rigged={rigged} made={made} hair={hairMade} press={press} open={open} />}
+            {step === 'fitting' && rigged && (loadError ? <Stack p="md"><Text c="rust">{loadError}</Text><Button onClick={loadMade}>{t('web.eq_retry')}</Button></Stack>
+              : <FittingPage key={rigged} rigged={rigged} made={made} hair={hairMade} open={open} fit={item => { setRefit({rig: rigged, item}); goStep('ready'); }} />)}
           </div>)}
       </div>
       <div id={bridge[0]} hidden><textarea defaultValue="" /></div>

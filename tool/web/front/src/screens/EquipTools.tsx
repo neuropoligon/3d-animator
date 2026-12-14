@@ -14,13 +14,14 @@ import { ZoomImage } from '../components/Zoom';
 import ModelThumb, { objThumb, thumbOption } from '../components/ModelThumb';
 import { pickModel } from '../components/ModelPicker';
 
-export function WearPanel({ ids }: { ids: string[] }) {
+//#GPT: navigate to an existing fitting by item name within the current rig.
+export function WearPanel({ ids, item }: { ids: string[]; item?: string }) {
   const t = useT();
   const { colorScheme } = useMantineColorScheme();
   const cur = useCurrent();
   const id = asCharacter(cur) ? cur.id : undefined;
   if (!id) return <div className="placeholder"><Text c="ember.3">{t('web.need_character')}</Text></div>;
-  return <EditorFrame src={`/editor/wear?id=${encodeURIComponent(id)}&theme=${colorScheme}`} fields={[ids[0], ids[2]]} title={t('web.eq_ready_glb')}
+  return <EditorFrame src={`/editor/wear?id=${encodeURIComponent(id)}&theme=${colorScheme}&refit=${encodeURIComponent(item || '')}`} fields={[ids[0], ids[2]]} title={t('web.eq_ready_glb')}
     go={[{ id: ids[1], field: ids[0], onGo: (text) => post('/api/char/wear', JSON.parse(text)) }]} />;
 }
 

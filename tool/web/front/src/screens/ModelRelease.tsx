@@ -13,6 +13,7 @@ import { ZoomImage } from '../components/Zoom';
 
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 
+//#GPT: distinguish an unavailable release list from an empty one.
 export default function ModelRelease({ go }: { go: (r: Route) => void }) {
   const t = useT();
   const finished = useStore(live, (s) => s.finished);
@@ -21,7 +22,17 @@ export default function ModelRelease({ go }: { go: (r: Route) => void }) {
   const [sel, setSel] = useState<string | null>(() => stored('sf3d.release_sel'));
   const [drafts, setDrafts] = useState<ModelInfo[]>([]);
   const ticks = useState<Set<string>>(new Set());
-  useEffect(() => { get<ModelInfo[]>('/api/models/released').then(setItems); get<ModelInfo[]>('/api/models/drafts').then(setDrafts).catch(() => setDrafts([])); }, [finished]);
+  const [problem, setProblem] = useState('');
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setProblem('');
+    Promise.all([get<ModelInfo[]>('/api/models/released'), get<ModelInfo[]>('/api/models/drafts')])
+      .then(([released, pending]) => { if (active) { setItems(released); setDrafts(pending); } })
+      .catch(e => { if (active) setProblem(String(e)); });
+    return () => { active = false; };
+  }, [finished, again]);
+  if (problem) return <Alert color="red">{problem} <Button onClick={() => setAgain(n => n + 1)}>{t('web.eq_retry')}</Button></Alert>;
   const checking = stored('sf3d.check_sel');
   const draft = drafts.find((d) => `${d.category}/${d.stem}` === checking) ?? null;   // (the one worked on in Check, not released yet)
   const shown = items.filter((m) => cat === 'all' || m.category === cat);

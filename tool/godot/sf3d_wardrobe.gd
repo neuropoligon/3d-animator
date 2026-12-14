@@ -61,6 +61,7 @@ var _sun: DirectionalLight3D
 var _magic: Node   # the magic eyes' controller (sf3d_magic_eyes.gd), when the character has them
 
 
+# //#GPT: prepare body morphs before masks and cloth morphs after fitting the hem.
 func _ready() -> void:
 	_model = character.instantiate()
 	add_child(_model)
@@ -77,10 +78,33 @@ func _ready() -> void:
 	Equip.keep_flex = float(_args.get("keepflex", str(Equip.keep_flex)))   # (--keepflex=0: the elbow not bent)
 	Equip.keep_debug = _args.has("keepdebug")   # (the correction printed every frame; the shot not seeked: the clip played from its start)
 	Equip.springs = not _args.has("nosprings")   # (hair's spring bones off: the strands with the head, as made)
+	var kinds = JSON.parse_string(FileAccess.get_file_as_string("res://kinds.json")) if FileAccess.file_exists("res://kinds.json") else {}
 	var layers = JSON.parse_string(FileAccess.get_file_as_string("res://layers.json")) if FileAccess.file_exists("res://layers.json") else {}
+	var volume = null
+	if _args.has("lining") and not _args.has("novolume"):
+		volume = preload("res://sf3d_volume.gd").install(_model)
 	for p in pieces:   # (layers.json: the layers set by hand in the editor, by the piece's name)
 		var nm := p.resource_path.get_file().get_basename().trim_prefix("wear_")
-		_worn[nm] = Equip.wear(_model, p, "", float(layers.get(nm, -1.0)) if layers is Dictionary else -1.0)
+		_worn[nm] = Equip.wear(_model, p, "", float(layers.get(nm, -1.0)) if layers is Dictionary else -1.0, str(kinds.get(nm, "")) if kinds is Dictionary else "")
+	if _args.has("lining") and FileAccess.file_exists("res://lining.json"):
+		var lined = JSON.parse_string(FileAccess.get_file_as_string("res://lining.json"))
+		if lined is Array:
+			for nm in lined:
+				if _worn.has(nm) and not _worn[nm].is_empty():
+					_worn[nm][0].set_meta("sf3d_line_cut", true)
+					for mi in _worn[nm]:
+						preload("res://sf3d_lining.gd").fit_mail(mi, Equip.skeleton_of(_model))
+						preload("res://sf3d_shoulder.gd").attach(mi, Equip.skeleton_of(_model))
+			if volume:
+				for group in _worn.values():
+					for mi in group:
+						if mi.has_meta("sf3d_layer"):
+							volume.add_mesh(mi,true)
+				volume.drive()
+			if not _args.has("nojoints"):
+				preload("res://sf3d_joints.gd").install(_worn, Equip.skeleton_of(_model))
+			_model.set_meta("sf3d_lining", preload("res://sf3d_lining.gd").append_band)
+			Equip._hide_body(_model)
 	var under = JSON.parse_string(FileAccess.get_file_as_string("res://under.json")) if FileAccess.file_exists("res://under.json") else {}
 	if under is Dictionary:   # (the lower layers' parts out over the higher ones: hidden while those are shown)
 		for lo in under:
@@ -614,6 +638,7 @@ func _stage(box: AABB) -> void:
 	_cam.current = true
 
 
+# //#GPT: parent unused controls too so single-group previews free their popup on exit.
 func _ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -649,6 +674,10 @@ func _ui() -> void:
 		_status.custom_minimum_size = Vector2(230, 0)
 		_status.visible = false
 		box.add_child(_status)
+	else:
+		for unused in [_block, _bar, _status]:
+			unused.hide()
+			box.add_child(unused)
 	_list.custom_minimum_size = Vector2(230, 240)
 	_list.item_selected.connect(func(i): _play(_list.get_item_metadata(i)))
 	box.add_child(_list)

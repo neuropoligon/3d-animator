@@ -6,7 +6,7 @@
 ##     SF3DEquip.take_off(bracers)                                                      # take off
 ##     SF3DEquip.show(bracers, false)                                                   # hidden for a while
 ##
-## The character and the piece must come from the same rigged model (the same skeleton, the same rest pose).
+## A rebuild may move named joints. Character and garment must still share a body and rest surface.
 ## What of the body a piece hides (<piece>.mask.json next to its GLB, made with it: tool/body_mask.py) is taken away
 ## while the piece is on and shown: the skin under it (it would poke through in motion), cords and ears sticking out.
 ## A worn piece is drawn by its layer (LAYER, the armour editor's order): as if nearer the camera, its place on the
@@ -45,7 +45,8 @@ static func skeleton_of(node: Node) -> Skeleton3D:
 ## Puts the piece on the character: returns its meshes (now children of the character's Skeleton3D).
 ## mask: the body it hides (default: <piece>.mask.json beside the piece's file).
 ## layer: its layer set by hand (its .fit.json «layer»), else (-1) by its kind (LAYER).
-static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0) -> Array[MeshInstance3D]:
+# //#GPT: accept a fitted slot without renaming user assets.
+static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0, fitted_kind := "") -> Array[MeshInstance3D]:
 	var out: Array[MeshInstance3D] = []
 	var skel := skeleton_of(character)
 	if skel == null or piece == null:
@@ -106,7 +107,7 @@ static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0)
 				mi.set_meta("sf3d_point_v", Vector3(float(pt[0]), float(pt[1]), float(pt[2])) / 1000.0)
 				_grip(skel).point(hold.substr(0, 1), Vector3(float(pt[0]), float(pt[1]), float(pt[2])) / 1000.0, true)
 	inst.free()
-	var kind := piece.resource_path.get_file().get_basename().trim_prefix("wear_").trim_prefix("proc_").get_slice("_", 0)
+	var kind := fitted_kind if fitted_kind != "" else piece.resource_path.get_file().get_basename().trim_prefix("wear_").trim_prefix("proc_").get_slice("_", 0)
 	for mi in out:
 		mi.set_meta("sf3d_kind", kind)
 		mi.set_meta("sf3d_src", piece.resource_path)
@@ -1218,15 +1219,44 @@ static func _thickness(skel: Skeleton3D, segs: Array) -> Dictionary:
 # A piece made on an older build of the rig may name bones the character has no more (the lips of a face rig taken
 # out since): each such bind goes to its nearest parent the character has, with that parent's bind pose (a piece's
 # skin on them has no weight, or follows the head), so Godot does not report every one of them.
+# //#GPT: preserve the piece's rest surface when an existing named joint moved on rebuild.
 static func _rebind(mi: MeshInstance3D, own: Skeleton3D, skel: Skeleton3D) -> void:
 	var skin := mi.skin
 	var missing := []
 	for i in skin.get_bind_count():
-		if skin.get_bind_name(i) != StringName() and skel.find_bone(skin.get_bind_name(i)) < 0:
+		var name := skin.get_bind_name(i)
+		var numbered := name == StringName()
+		var src := skin.get_bind_bone(i) if numbered else (own.find_bone(name) if own else -1)
+		if numbered:
+			if not own or src < 0 or src >= own.get_bone_count():
+				continue
+			name = own.get_bone_name(src)
+		var dst := skel.find_bone(name)
+		if dst < 0:
 			missing.append(i)
+			if numbered:
+				if skin == mi.skin:
+					skin = skin.duplicate()
+				skin.set_bind_name(i, name)
+			continue
+		if src < 0:
+			continue
+		var prev := own.get_bone_global_rest(src)
+		var target := skel.get_bone_global_rest(dst)
+		if not numbered and prev.is_equal_approx(target):
+			continue
+		if is_zero_approx(target.basis.determinant()):
+			continue
+		if skin == mi.skin:
+			skin = skin.duplicate()
+		skin.set_bind_name(i, name)
+		skin.set_bind_pose(i, target.affine_inverse() * prev * skin.get_bind_pose(i))
 	if missing.is_empty():
+		if skin != mi.skin:
+			mi.skin = skin
 		return
-	skin = skin.duplicate()
+	if skin == mi.skin:
+		skin = skin.duplicate()
 	var index := {}
 	for i in skin.get_bind_count():
 		index[skin.get_bind_name(i)] = i
@@ -1446,7 +1476,13 @@ static func _press_cloth(skel: Node) -> void:
 ## in the piece's own axes, by vertex index). It is applied to the mesh the steps before made (pressed, hidden), kept
 ## aside as «sf3d_clearance_out», so a re-press or a re-hide starts from the same base and the offsets are not applied
 ## twice. No file: nothing happens (the pieces made before this stay as they were).
+# //#GPT: clearance belongs to a pair. Restore the pressed mesh when its outer layer comes off.
 static func _apply_clearance(skel: Node) -> void:
+	var visible_items := {}
+	for part in skel.get_children():
+		if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
+			var item := String(part.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_")
+			visible_items[item] = true
 	for node in skel.get_children():
 		if not (node is MeshInstance3D and node.has_meta("sf3d_src")):
 			continue
@@ -1467,6 +1503,11 @@ static func _apply_clearance(skel: Node) -> void:
 			mi.set_meta("sf3d_clearance_data", data)
 			mi.set_meta("sf3d_clearance_path", path)
 		if not (data is Dictionary):
+			continue
+		var outer := String(data.get("outer", ""))
+		if outer != "" and not visible_items.has(outer):
+			if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
+				mi.mesh = mi.get_meta("sf3d_clearance_base")
 			continue
 		var total := 0
 		for s in mi.mesh.get_surface_count():
@@ -1631,6 +1672,7 @@ static func _mask_keys(path: String) -> Dictionary:
 
 ## The body's vertices a piece moves while it is on (an ear laid against the head, under a helmet: body_mask.head_cover):
 ## the mask's entries of six - where the vertex is and how far it goes, thousandths of a unit.
+# //#GPT: resolve duplicate positions deterministically in the same order as wear_qa_mask.
 static func _mask_press(path: String) -> Dictionary:
 	var moved := {}
 	if not FileAccess.file_exists(path):
@@ -1639,7 +1681,13 @@ static func _mask_press(path: String) -> Dictionary:
 	if data is Array:
 		for p in data:
 			if p.size() >= 6:
-				moved[Vector3i(int(p[0]), int(p[1]), int(p[2]))] = Vector3(p[3], p[4], p[5]) * 0.001
+				var key := Vector3i(int(p[0]), int(p[1]), int(p[2]))
+				var delta := Vector3(p[3], p[4], p[5])
+				var prev: Vector3 = moved.get(key, Vector3.ZERO)
+				if not moved.has(key) or delta.length_squared() > prev.length_squared() or (delta.length_squared() == prev.length_squared() and delta > prev):
+					moved[key] = delta
+	for key in moved:
+		moved[key] *= 0.001
 	return moved
 
 
@@ -1799,19 +1847,69 @@ static func _press_at(moved: Dictionary, v: Vector3) -> Variant:   # (found as _
 	return null
 
 
+# //#GPT: shoulder and chest masks can hit a lowered chin. Protect neck and face by skin weights.
+static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, arrays: Array) -> PackedByteArray:
+	var tag := "sf3d_head_" + str(surface)
+	if mi.has_meta(tag):
+		return mi.get_meta(tag)
+	var result := PackedByteArray()
+	var bones = arrays[Mesh.ARRAY_BONES]
+	var weights = arrays[Mesh.ARRAY_WEIGHTS]
+	var count: int = arrays[Mesh.ARRAY_VERTEX].size()
+	if mi.skin == null or bones == null or weights == null or not count:
+		return result
+	var neck := _bone_named(skel, "neck")
+	var head := _bone_named(skel, "head")
+	var protected := {}
+	for i in mi.skin.get_bind_count():
+		var nm := mi.skin.get_bind_name(i)
+		var b := skel.find_bone(nm) if nm != &"" else mi.skin.get_bind_bone(i)
+		while b >= 0:
+			if b == neck or b == head:
+				protected[i] = true
+				break
+			b = skel.get_bone_parent(b)
+	if not protected.is_empty():
+		var stride: int = bones.size() / count
+		result.resize(count)
+		for i in count:
+			var total := 0.0
+			for j in range(i * stride, (i + 1) * stride):
+				if protected.has(bones[j]):
+					total += weights[j]
+			result[i] = 1 if total >= 0.4 else 0
+	mi.set_meta(tag, result)
+	return result
+
+
 ## The body's meshes without the triangles whose three corners every shown piece's mask hides (the full mesh is kept
 ## aside, so pieces can come off again).
+# //#GPT: separate mask sources so a helmet still works with a cuirass and pauldrons.
 static func _hide_body(character: Node) -> void:
 	var skel := skeleton_of(character)
 	if skel == null:
 		return
+	var lining := {}
+	var head_hide := {}
+	var head_press := {}
+	var head_weld := {}
+	var guard_head := false
+	var make_band: Callable = character.get_meta("sf3d_lining", Callable())
 	var hide := {}   # (and the pieces' parts out over shown higher ones: _hide_pieces, at the end)
 	var press := {}
 	var weld := {}
 	var cap := {}   # (the collarbones' cap: the shown pieces' tightest)
 	for node in skel.get_children():
 		if node is MeshInstance3D and node.has_meta("sf3d_mask") and node.visible:
+			if node.get_meta("sf3d_kind", "") in ["pauldron", "cuirass", "rerebrace", "hauberk"]:
+				guard_head = true
+			else:
+				head_hide.merge(node.get_meta("sf3d_mask"))
+				_merge_deeper(head_press, node.get_meta("sf3d_press", {}))
+				head_weld.merge(node.get_meta("sf3d_weld", {}))
 			hide.merge(node.get_meta("sf3d_mask"))
+			if make_band.is_valid() and node.has_meta("sf3d_line_cut"):
+				lining.merge(node.get_meta("sf3d_mask"))
 			_merge_deeper(press, node.get_meta("sf3d_press", {}))   # (under two pressing pieces: the deeper move)
 			weld.merge(node.get_meta("sf3d_weld", {}))
 			var c: Dictionary = node.get_meta("sf3d_shoulders", {})
@@ -1834,6 +1932,7 @@ static func _hide_body(character: Node) -> void:
 		if full is ArrayMesh:
 			am.blend_shape_mode = (full as ArrayMesh).blend_shape_mode
 		var taken := 0
+		var seams := []
 		var slots := _bind_slots(mi, skel) if not weld.is_empty() else {}
 		for s in full.get_surface_count():
 			var arrays := full.surface_get_arrays(s)
@@ -1843,15 +1942,22 @@ static func _hide_body(character: Node) -> void:
 				idx = PackedInt32Array(range(verts.size()))
 			var hid := PackedByteArray()
 			hid.resize(verts.size())
+			var head := _head_mask(mi, skel, s, arrays) if guard_head else PackedByteArray()
 			for i in verts.size():
-				hid[i] = 1 if _in_mask(hide, verts[i]) else 0
+				hid[i] = 1 if _in_mask(head_hide if not head.is_empty() and head[i] else hide, verts[i]) else 0
+			if not lining.is_empty() and hid.has(1):
+				var eligible := hid.duplicate()
+				for i in verts.size():
+					if hid[i] and not _in_mask(lining, verts[i]):
+						eligible[i] = 0
+				seams.append([s, idx, eligible])
 			if not weld.is_empty() and arrays[Mesh.ARRAY_BONES] != null and arrays[Mesh.ARRAY_WEIGHTS] != null:
 				var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]   # (welded to a plate: its weights there - at rest, before the moves)
 				var wgt: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
 				var per := bones.size() / maxi(verts.size(), 1)
 				if per >= 4:
 					for i in verts.size():
-						var e = _press_at(weld, verts[i])
+						var e = _press_at(head_weld if not head.is_empty() and head[i] else weld, verts[i])
 						if e == null:
 							continue
 						var bn: PackedStringArray = e[0]
@@ -1870,7 +1976,7 @@ static func _hide_body(character: Node) -> void:
 					arrays[Mesh.ARRAY_WEIGHTS] = wgt
 			if not press.is_empty():   # (after the look-ups: the masks are written for the places at rest)
 				for i in verts.size():
-					var d = _press_at(press, verts[i])
+					var d = _press_at(head_press if not head.is_empty() and head[i] else press, verts[i])
 					if d != null:
 						verts[i] += d
 						taken += 1
@@ -1881,9 +1987,13 @@ static func _hide_body(character: Node) -> void:
 					taken += 1
 					continue
 				keep.append(idx[t]); keep.append(idx[t + 1]); keep.append(idx[t + 2])
+			if keep.is_empty() and idx.size() >= 3:
+				keep = PackedInt32Array([idx[0], idx[0], idx[0]])
 			arrays[Mesh.ARRAY_INDEX] = keep
 			am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, _shapes_after(full, s, arrays[Mesh.ARRAY_VERTEX]))
 			am.surface_set_material(s, full.surface_get_material(s))
+		for seam in seams:
+			make_band.call(am, seam[0], seam[1], seam[2])
 		mi.mesh = am if taken > 0 else full
 	_hide_pieces(skel)
 

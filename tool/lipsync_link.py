@@ -63,9 +63,11 @@ def _run(args, timeout, env=None):
     return r.returncode, r.stdout + r.stderr
 
 
+# //#GPT: apply tagged expression poses before the final consonant seal.
 def reduce_curves(d: dict, keys: list[str]) -> dict:
     """face-curves/1 (52 ARKit) -> compact clip with only the model's keys (game make_face_clip.py rules)."""
-    c, n = d["curves"], d["frames"]
+    import face_emotions
+    c, n = face_emotions.mix(d, keys), d["frames"]
     close = c.get("mouthClose", [0.0] * n)
     out = {}
     for k in keys:

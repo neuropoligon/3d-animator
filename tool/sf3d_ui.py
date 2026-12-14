@@ -1213,6 +1213,7 @@ def _reapply_edits(dst: Path, log: list):
         log.append(_t("lm.face_edits_reapply_failed", e))
 
 
+# //#GPT: package the same Godot volume driver for successful humanoid auto-rigs.
 def rig_core(src, dst, name, cfg, naming_key, tries, log, emit, kind="humanoid"):
     """Skeleton + weights + standard names for one GLB. Shared by the rigging accordion, the generation flow
     and the batch. A generator (use `yield from`); returns the result dict, or None if it failed."""
@@ -1259,6 +1260,12 @@ def rig_core(src, dst, name, cfg, naming_key, tries, log, emit, kind="humanoid")
             json.dumps(dict(source=str(src), naming=naming_key, **result), indent=2, ensure_ascii=False),
             encoding="utf-8")
         _reapply_edits(dst, log)
+        scene = dst.with_suffix(".tscn")
+        try:
+            if not scene.exists() or 'path="sf3d_volume.gd"' in scene.read_text(encoding="utf-8"):
+                landmarks.godot_scene(dst, fitted=bool(info.get('anatomy_joints')))
+        except OSError as exc:
+            log.append(_t("ui.warning", str(exc)))
     except Exception as e:  # noqa: BLE001
         log.append(_t("ui.rigging_error", name, type(e).__name__, e))
         result = None

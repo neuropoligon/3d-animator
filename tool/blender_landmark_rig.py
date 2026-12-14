@@ -76,6 +76,27 @@ bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
 # ------------------------------------------------------------------ armature
 J = {k: list(v) for k, v in L["joints"].items()}
+# //#GPT: fit the rest joints before heat weighting. Preserve old explicit and new hand edits.
+import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rig_anatomy
+
+
+# //#GPT: bulk read after baking the source transform.
+def points(obj):
+    co = np.empty((len(obj.data.vertices), 3), dtype=np.float32)
+    obj.data.vertices.foreach_get("co", co.ravel())
+    return co[:, [0, 2, 1]] * [1, 1, -1]
+
+
+locks = set(L.get("manual_joints", []))
+solved = L.get("anatomy_joints", {})
+if solved:
+    locks.update(k for k in solved if k in J and not np.allclose(J[k], solved[k], atol=1e-5))
+aligned, widths = rig_anatomy.fit(np.concatenate([points(o) for o in meshes]), J,
+                                  L.get("marks") or {}, locks, L.get("bend"))
+J.update(aligned)
+print("SF3D_ANATOMY", aligned, widths, flush=True)
 # IK-friendly rest: a nearly straight elbow/knee gets a small bend toward its flex side (elbow joint a little behind
 # the shoulder-wrist line, knee a little in front of the hip-ankle line), so Godot's IK always bends it correctly.
 prebend = {}
@@ -90,7 +111,7 @@ for up, mid, low, flex in [(f"arm_{s}", f"forearm_{s}", f"hand_{s}", (0, 0, 1)) 
     fp.normalize()
     want = -(c - a).length * 0.5 * math.tan(math.radians(4))   # ~8 deg total bend
     off = (m - a).dot(fp)
-    if off > want:
+    if mid not in locks and off > want:
         J[mid] = list(m + fp * (want - off))
         prebend[mid] = round((want - off), 4)
 arm_data = bpy.data.armatures.new("Armature")
@@ -221,6 +242,19 @@ for o in meshes:
             w = [1.0 / max(x, 1e-4) ** 4 for x, _ in d]
             for (x, n), wi in zip(d, w):
                 o.vertex_groups[n].add([i], wi / sum(w), "REPLACE")
+    # //#GPT: apply joint-relative ramps after fallback and before the four-influence limit.
+    if widths:
+        indices = {k: o.vertex_groups[NAMES[k]].index for k in ("hips","spine","upleg_L","upleg_R","leg_L","leg_R","arm_L","arm_R","forearm_L","forearm_R")}
+        columns = {idx: col for col, idx in enumerate(indices.values())}
+        skin = np.zeros((len(o.data.vertices), len(indices)))
+        for v in o.data.vertices:
+            for g in v.groups:
+                if g.group in columns:
+                    skin[v.index, columns[g.group]] = g.weight
+        fixed = rig_anatomy.refine(points(o), skin, {k: columns[idx] for k,idx in indices.items()}, J, widths)
+        for col, idx in enumerate(indices.values()):
+            for i in np.flatnonzero(abs(skin[:,col]-fixed[:,col]) > 1e-6):
+                o.vertex_groups[idx].add([int(i)], float(fixed[i,col]), "REPLACE")
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)
     bpy.context.view_layer.objects.active = o
@@ -228,6 +262,8 @@ for o in meshes:
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     report["meshes"][o.name] = {"vertices": len(o.data.vertices), "fallback_vertices": len(missing)}
 report["fallback_vertices"] = sum(m["fallback_vertices"] for m in report["meshes"].values())
+report["anatomy_joints"] = {k:J[k] for k in set(aligned) | set(prebend)}
+report["joint_widths"] = widths
 report["vertices"] = sum(m["vertices"] for m in report["meshes"].values())
 
 # ---- face: the jaw takes the head weight below the mouth line (fading out before the hinge); eyes get weights

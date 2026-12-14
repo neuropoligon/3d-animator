@@ -3578,7 +3578,7 @@
  "web.eq_qa_go": "Check in motion",
  "web.eq_qa_none": "Not checked yet.",
  "web.eq_qa_running": "Checking over the clips…",
- "web.eq_qa_stale": "The piece was baked after this check: check it again.",
+ "web.eq_qa_stale": "Inputs or checker changed. Run the check again.",
  "web.eq_qa_good": "The skin hardly comes through, no holes.",
  "web.eq_qa_bad": "In some clips the skin comes through the piece or holes show.",
  "web.eq_qa_clip": "Clip",
@@ -5034,7 +5034,15 @@
  "web.step_eq_fitting": "Fitting room",
  "web.about_eq_fitting": "The character in every piece its model folder holds - procedural, finished GLBs, cut by the knife, hair; each can be hidden. And the same set in the Godot fitting room.",
  "web.eq_fit_title": "Pieces on the character: {}",
- "web.eq_fit_note": "Everything this character wears (its folder in export). The tick shows or hides a piece; «Open» edits a procedural one.",
+ "web.eq_fit_note": "Rest pose without masks. Select items for Godot. Your selection is saved for this character.",
  "web.eq_fit_all": "All pieces",
- "web.eq_back_to_piece": "Back to the piece: {}"
+ "web.eq_back_to_piece": "Back to the piece: {}",
+ "web.eq_retry": "Retry loading",
+ "web.motion_fit": "Motion fit · preview",
+ "web.motion_tip": "Soft panels bend around joints in Godot. Checking cuirass and closed footwear masks across all frames may take several minutes. Export stays unchanged.",
+ "web.motion_empty": "Select clothing, arm or leg armour, a cuirass or closed footwear. Use at most one cuirass and one pair of shoes.",
+ "web.motion_no_clips": "No animations available for this check.",
+ "web.motion_done": "Additional mask points after the check — {}.",
+ "web.motion_running": "Checking animations. Track this task in the queue.",
+ "web.eq_refit": "Refit"
 }

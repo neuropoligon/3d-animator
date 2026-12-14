@@ -97,8 +97,10 @@ export default function ModelCheck({ go }: { go: (r: Route) => void }) {
   const m = items.find((x) => `${x.category}/${x.stem}` === sel);
   const pick = (x: ModelInfo) => { const id = `${x.category}/${x.stem}`; setSel(id); localStorage.setItem('sf3d.check_sel', id); };
 
+  //#GPT: reject a stale confirmation when a refresh changed the selected draft.
   const release = async (replace: boolean) => {
-    if (!m) return;
+    if (busy) return;
+    if (!m || (replace && ask !== m.category + '/' + m.stem)) { setAsk(null); return; }
     setBusy(true);
     try {
       const r = await post<{ ok: boolean; exists?: boolean; log: string }>('/api/models/release', { category: m.category, stem: m.stem, replace });
@@ -106,7 +108,21 @@ export default function ModelCheck({ go }: { go: (r: Route) => void }) {
       setAsk(null);
       notifications.show({ color: r.ok ? 'teal' : 'red', message: r.log });
       if (r.ok) { try { localStorage.setItem('sf3d.release_sel', `${m.category}/${m.stem}`); } catch { /* */ } load(); }   // (Release opens on it)
-    } finally { setBusy(false); }
+    } catch (e) { notifications.show({ color: 'red', message: String(e) }); }
+    finally { setBusy(false); }
+  };
+
+  //#GPT: keep partial failures visible and prevent repeat submissions.
+  const releaseAll = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await post<{ ok: boolean; log: string }>('/api/models/release_all');
+      setAskAll(false);
+      notifications.show({ color: r.ok ? 'patina' : 'red', message: r.log, autoClose: r.ok ? 4000 : false });
+      await load();
+    } catch (e) { notifications.show({ color: 'red', message: String(e) }); }
+    finally { setBusy(false); }
   };
 
   return (
@@ -143,7 +159,7 @@ export default function ModelCheck({ go }: { go: (r: Route) => void }) {
           <Text size="sm">{t('web.release_all_text', items.filter((x) => !x.in_export).length)}</Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAskAll(false)}>{t('web.cancel')}</Button>
-            <Button onClick={async () => { const r = await post<{ log: string }>('/api/models/release_all'); setAskAll(false); notifications.show({ color: 'patina', message: r.log }); load(); }}>{t('web.release_all')}</Button>
+            <Button onClick={releaseAll} loading={busy}>{t('web.release_all')}</Button>
           </Group>
         </Stack>
       </Modal>
@@ -152,7 +168,7 @@ export default function ModelCheck({ go }: { go: (r: Route) => void }) {
           <Text size="sm">{ask ? t('web.replace_text', `export/${ask}`) : ''}</Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsk(null)}>{t('web.cancel')}</Button>
-            <Button color="yellow" onClick={() => release(true)} loading={busy}>{t('web.replace_btn')}</Button>
+            <Button color="yellow" disabled={!m || ask !== m.category + '/' + m.stem} onClick={() => release(true)} loading={busy}>{t('web.replace_btn')}</Button>
           </Group>
         </Stack>
       </Modal>

@@ -7732,8 +7732,18 @@ function buildPiece(kind, sides, p) {
     if (p.mail_under) {   // the mail shirt: under the plates, its skirt hanging below them to the body, over the shoulders
       // its armholes are its own, close round the arms (the plates' wide ones would leave the shoulders' tops bare and
       // a sleeve hanging on its own below them)
-      const LOm = blur([armTop], 5)[0], maxLOm = Math.max(...LOm, 1e-6), capLoM = at1(LOm);
-      const pitHiM = (a) => tPit - .14 * (capLoM(a) / maxLOm) ** .7;
+      //#GPT: End the opening before the blurred tail becomes a slit. Both rims meet at
+      // the same column with a steep tangent, leaving the rigid plate profile unchanged.
+      const soft = blur([armTop], 5)[0], peak = Math.max(...soft, 1e-6);
+      const heightAt = at1(soft), limitAt = at1(HI);
+      // Sample first. Interpolating a clipped profile reintroduces hairline slits
+      // whenever the mesh columns fall between the profile samples.
+      const opening = (a) => {
+        const v = (heightAt(a) / peak - .12) / .88;
+        return v <= 0 ? 0 : Math.sqrt(.04 + .96 * v);
+      };
+      const capLoM = (a) => Math.min(opening(a) * peak, Math.max(0, limitAt(a) - D(8)));
+      const pitHiM = (a) => tPit - .14 * opening(a);
       const r = (t, a) => { const k = smooth(lo(a) - .06, lo(a), t); return P.rIn(t, a) * (1 - k) + base(t, a) * k; };
       surface(acc, ringShell({ ta: p.t0, tb: tPit, lo: (a) => lo(a) - p.hem, hi: pitHiM, arcs: arcsOf(mid, 360, 0), r, open: { b: true } }), { ...p, surface: 'mail' });
       // over the shoulders it lies on the arms' tops too (the plates' cap looks past them: the deltoids would show through)

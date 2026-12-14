@@ -19,6 +19,7 @@ interface ClipFile { path: string; when: number; clips: string[] }
 interface Rec { path: string; name: string; frames: number; seconds: number; fps: number; when: number; single_camera?: boolean }
 type Row = [string, string, boolean, number, boolean, string];
 
+//#GPT: ignore late animation responses after switching characters.
 export default function CharAnims() {
   const t = useT();
   const { colorScheme } = useMantineColorScheme();
@@ -57,7 +58,12 @@ export default function CharAnims() {
   const [groups, setGroups] = useState<{ key: string; label: string; clips: number; made: boolean; fresh: boolean; fixed: number }[]>([]);
 
   useEffect(() => { get<Opts>('/api/anim/options').then((o) => { setOpt(o); setFolder((f) => f || o.fbx_dir); setWeapon((w) => w ?? o.weapons[0]); }); }, []);
-  useEffect(() => { if (id) get<typeof st>(`/api/anim/state?id=${encodeURIComponent(id)}`).then(setSt).catch(() => setSt(null)); }, [id, finished]);
+  useEffect(() => {
+    let active = true;
+    if (id) get<typeof st>(`/api/anim/state?id=${encodeURIComponent(id)}`).then(r => { if (active) setSt(r); }).catch(() => { if (active) setSt(null); });
+    return () => { active = false; };
+  }, [id, finished]);
+  useEffect(() => { setSt(null); setFixed({}); setGroups([]); }, [id]);
   useEffect(() => { setShots([]); setCheck(''); setPlaying(''); }, [id]);
   useEffect(() => {
     const h = (e: MessageEvent) => {
@@ -69,8 +75,14 @@ export default function CharAnims() {
     return () => removeEventListener('message', h);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (mode === 'fix' && openClip === null) setOpenClip(fixClip || ''); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (id) get<typeof fixed>(`/api/animfix/state?id=${encodeURIComponent(id)}`).then(setFixed).catch(() => setFixed({})); }, [id, finished, mode]);
-  useEffect(() => { if (id && mode === 'fix') get<{ groups: typeof groups }>(`/api/animfix/gallery?id=${encodeURIComponent(id)}`).then((r) => setGroups(r.groups)).catch(() => setGroups([])); }, [id, finished, mode]);
+  useEffect(() => {
+    let active = true;
+    if (id) get<typeof fixed>(`/api/animfix/state?id=${encodeURIComponent(id)}`)
+      .then(r => { if (active) setFixed(r); }).catch(() => { if (active) setFixed({}); });
+    if (id && mode === 'fix') get<{ groups: typeof groups }>(`/api/animfix/gallery?id=${encodeURIComponent(id)}`)
+      .then(r => { if (active) setGroups(r.groups); }).catch(() => { if (active) setGroups([]); });
+    return () => { active = false; };
+  }, [id, finished, mode]);
   useEffect(() => onTaskFinished((tk) => {
     if (tk.kind !== 'char' || tk.meta?.char !== id) return;
     if (tk.status === 'error') { notifications.show({ color: 'rust', title: tk.title, message: tk.error || '' }); return; }

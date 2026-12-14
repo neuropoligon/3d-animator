@@ -269,6 +269,7 @@ def _name_fingers(chains, hand_pos, forearm_dir, pos):
     return {FINGERS[k]: chains[i] for k, i in enumerate(seq)}
 
 
+# //#GPT: apply the same calibrated joint sections to named humanoid UniRig outputs.
 def rename_bones(src, dst, naming="mixamo"):
     """Rewrite a rigged GLB so the joint nodes carry standard humanoid names. Returns ({old: new}, info)."""
     cfg = NAMINGS[naming]
@@ -321,6 +322,18 @@ def rename_bones(src, dst, naming="mixamo"):
                 named_fingers += 1
     info = {k: v for k, v in info.items() if k != "finger_chains"}
     info["named_fingers"] = named_fingers
+    try:
+        from rig_anatomy_glb import apply
+        labels = {key: cfg["prefix"]+cfg[key] for key in ("hips","neck")}
+        labels.update({key: cfg["prefix"]+value for key,value in zip(("spine","spine1","spine2"),cfg["spine"])})
+        for side in ("Left","Right"):
+            for key in ("shoulder","arm","forearm","hand","upleg","leg","foot"):
+                labels[key+"_"+side[0]] = cfg["prefix"]+cfg[key].replace("{S}",side)
+        j,rest,adjusted = apply(j,rest,labels,_local)
+        info["anatomy_joints"] = adjusted
+        print("SF3D_ANATOMY", adjusted)
+    except (ValueError, KeyError, IndexError, np.linalg.LinAlgError) as exc:
+        print("SF3D_ANATOMY_SKIP", exc)
     _write_glb(dst, j, rest)
     return mapping, info
 
