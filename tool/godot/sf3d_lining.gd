@@ -74,7 +74,7 @@ static func fit_mail(mi: MeshInstance3D, sk: Skeleton3D) -> void:
 		print("SF3D_MAIL_FIT ", count, " coupled waist ", linked)
 		mi.mesh = dst
 
-# //#GPT: append lining after all original surfaces so their material indices remain unchanged.
+# //#GPT: also seed lining where two hidden masks meet, even without any exposed skin edge.
 static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Array, eligible: PackedByteArray) -> void:
 	var arrays := mesh.surface_get_arrays(surface)
 	if arrays[Mesh.ARRAY_NORMAL] == null or mesh.get_surface_count() >= 256:
@@ -89,6 +89,11 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 		var c := original[t+2]
 		if eligible[a] and eligible[b] and eligible[c]:
 			cut.append(t)
+			# Bits 2 and 4 identify a boot/greave contact across or inside a triangle.
+			if ((eligible[a] | eligible[b] | eligible[c]) & 6) == 6:
+				for i in [a,b,c]:
+					if (eligible[i] & 6) != 0 and not rim.has(verts[i]):
+						rim[verts[i]] = 1
 		elif eligible[a] or eligible[b] or eligible[c]:
 			for i in [a,b,c]:
 				if eligible[i]:

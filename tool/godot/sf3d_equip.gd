@@ -1884,12 +1884,14 @@ static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, array
 
 ## The body's meshes without the triangles whose three corners every shown piece's mask hides (the full mesh is kept
 ## aside, so pieces can come off again).
-# //#GPT: separate mask sources so a helmet still works with a cuirass and pauldrons.
+# //#GPT: track visible boot and greave cuts separately so their shared seam survives mask union.
 static func _hide_body(character: Node) -> void:
 	var skel := skeleton_of(character)
 	if skel == null:
 		return
 	var lining := {}
+	var boots := {}
+	var greaves := {}
 	var head_hide := {}
 	var head_press := {}
 	var head_weld := {}
@@ -1908,8 +1910,15 @@ static func _hide_body(character: Node) -> void:
 				_merge_deeper(head_press, node.get_meta("sf3d_press", {}))
 				head_weld.merge(node.get_meta("sf3d_weld", {}))
 			hide.merge(node.get_meta("sf3d_mask"))
-			if make_band.is_valid() and node.has_meta("sf3d_line_cut"):
-				lining.merge(node.get_meta("sf3d_mask"))
+			if make_band.is_valid():
+				var kind := str(node.get_meta("sf3d_kind", ""))
+				var marked := node.has_meta("sf3d_line_cut")
+				if marked or kind in ["greave", "pauldron"]:
+					lining.merge(node.get_meta("sf3d_mask"))
+				if marked and kind == "footwear":
+					boots.merge(node.get_meta("sf3d_mask"))
+				elif kind == "greave":
+					greaves.merge(node.get_meta("sf3d_mask"))
 			_merge_deeper(press, node.get_meta("sf3d_press", {}))   # (under two pressing pieces: the deeper move)
 			weld.merge(node.get_meta("sf3d_weld", {}))
 			var c: Dictionary = node.get_meta("sf3d_shoulders", {})
@@ -1947,9 +1956,17 @@ static func _hide_body(character: Node) -> void:
 				hid[i] = 1 if _in_mask(head_hide if not head.is_empty() and head[i] else hide, verts[i]) else 0
 			if not lining.is_empty() and hid.has(1):
 				var eligible := hid.duplicate()
+				var paired := not boots.is_empty() and not greaves.is_empty()
 				for i in verts.size():
-					if hid[i] and not _in_mask(lining, verts[i]):
+					if not hid[i]:
+						continue
+					if not _in_mask(lining, verts[i]):
 						eligible[i] = 0
+					elif paired:
+						if _in_mask(boots, verts[i]):
+							eligible[i] |= 2
+						if _in_mask(greaves, verts[i]):
+							eligible[i] |= 4
 				seams.append([s, idx, eligible])
 			if not weld.is_empty() and arrays[Mesh.ARRAY_BONES] != null and arrays[Mesh.ARRAY_WEIGHTS] != null:
 				var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]   # (welded to a plate: its weights there - at rest, before the moves)
