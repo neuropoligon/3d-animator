@@ -1,0 +1,169 @@
+"""Visible layer intrusions in an isolated SF3D motion preview."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory, mkdtemp
+
+import cv2
+import numpy as np
+from i18n import t
+
+ROOT = Path(__file__).parent
+SKIN = 8
+
+
+# //#GPT: Enclosed islands only. Exposed hems and unconnected single pixels are not evidence.
+def islands(ids, palette):
+    for outer, info in palette.items():
+        mask = (ids == outer).astype(np.uint8)
+        x,y,w,h = cv2.boundingRect(mask)
+        if not w:
+            continue
+        crop = np.pad(mask[y:y+h,x:x+w],1)
+        cv2.floodFill(crop,None,(0,0),2,flags=8)
+        inside = crop[1:-1,1:-1] == 0
+        block = ids[y:y+h,x:x+w]
+        for inner in np.unique(block[inside]):
+            if inner != SKIN and (inner not in palette or palette[inner]["layer"] >= info["layer"]):
+                continue
+            patch = (inside & (block==inner)).astype(np.uint8)
+            stats = cv2.connectedComponentsWithStats(patch,connectivity=8)[2][1:]
+            left,top,width,height,size = map(int,max(stats,key=lambda row:row[4]))
+            if size >= 4:
+                yield {"outer":info["item"],"inner":None if inner==SKIN else palette[inner]["item"],
+                       "pixels":size,"box":[x+left,y+top,width,height]}
+
+
+# //#GPT: Reject unreadable frames rather than silently reporting zero hits.
+def read_image(path):
+    img = cv2.imdecode(np.fromfile(path,dtype=np.uint8),cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError(str(path))
+    return img
+
+
+def decode(img):
+    levels = ((img.astype(np.uint16)+64)//128).astype(np.uint8)
+    b,g,r = cv2.split(levels)
+    return r*9+g*3+b
+
+
+# //#GPT: Save an annotated view and a magnified crop for the strongest example of each pair.
+def annotate(folder, out, hit):
+    image = read_image(folder / ("%03d.png" % hit.pop("index")))
+    x,y,w,h = hit["box"]
+    radius = max(55,w,h)
+    cx,cy = x+w//2,y+h//2
+    crop = image[max(0,cy-radius):cy+radius,max(0,cx-radius):cx+radius].copy()
+    cv2.rectangle(image,(x-6,y-6),(x+w+5,y+h+5),(0,0,0),5)
+    cv2.rectangle(image,(x-6,y-6),(x+w+5,y+h+5),(0,170,255),2)
+    for key,mat in (("view",image),("crop",crop)):
+        path = out.with_name(out.name+"_"+key+".png")
+        cv2.imencode(".png",mat)[1].tofile(path)
+        hit[key] = str(path)
+
+
+def summarize(folder, out, selected):
+    data = json.loads((folder/"scan.json").read_bytes())
+    palette = {int(k):v for k,v in data["palette"].items()}
+    frames = data["frames"]
+    if not frames or {v["item"] for v in palette.values()} != set(selected):
+        raise ValueError(t("web.scan_incomplete"))
+    best, visible, counts = {}, set(), {}
+    cropped = flagged = 0
+    for i,frame in enumerate(frames):
+        ids = decode(read_image(folder/f"{i:03d}_id.png"))
+        found = set(np.unique(ids)) & palette.keys()
+        if not found or not (folder/f"{i:03d}.png").is_file():
+            raise ValueError(t("web.scan_incomplete"))
+        visible.update(palette[k]["item"] for k in found)
+        cropped += int(bool(ids[[0,-1]].any() or ids[:,[0,-1]].any()))
+        hits = list(islands(ids,palette))
+        flagged += int(bool(hits))
+        for hit in hits:
+            key = hit["outer"],hit["inner"]
+            counts[key] = counts.get(key,0)+1
+            if key not in best or hit["pixels"]>best[key]["pixels"]:
+                best[key] = dict(hit,**frame,index=i)
+    # //#GPT: Preserve the actual runtime layer order and count repeated views separately.
+    layers = {v["item"]:v["layer"] for v in palette.values()}
+    for key,hit in best.items():
+        hit.update(count=counts[key],outerLayer=layers[key[0]],innerLayer=layers.get(key[1]))
+    hits = sorted(best.values(),key=lambda h:(h["inner"] is None,-h["pixels"]))
+    for i,hit in enumerate(hits):
+        annotate(folder,out/str(i),hit)
+    result = dict(layers=layers,views=len(frames),clips=len({r["clip"] for r in frames}),cropped=cropped,
+                  flagged=flagged,hits=hits,selected=sorted(selected),unseen=sorted(set(selected)-visible))
+    (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
+    return result
+
+
+# //#GPT: Reuse the motion adjustments. Scratch renders never enter the exported character folder.
+def capture(cfg, preview, selected, root, extra=(), example=None):
+    project = Path(preview["project"])
+    with TemporaryDirectory(dir=root) as tmp:
+        args = [cfg["godot_exe"],"--path",str(project),"--resolution","840x840","--position","-2200,-2200",
+                "--audio-driver","Dummy","--script","res://sf3d_layer_scan.gd","--",tmp,*preview["flags"],*extra]
+        proc = subprocess.run(args,capture_output=True,timeout=420,encoding="utf-8",errors="replace",
+                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        if proc.returncode or "LAYER_SCAN_OK" not in proc.stdout:
+            raise RuntimeError(t("web.scan_incomplete")+" "+proc.stderr[-400:])
+        folder = Path(tmp)
+        frames = json.loads((folder/"scan.json").read_bytes())["frames"]
+        out = Path(mkdtemp(dir=root,prefix="outfit_"))
+        result = summarize(folder,out,selected)
+        if example:
+            index = next(i for i,f in enumerate(frames) if all(f[k]==example[k] for k in ("clip","frame","yaw")))
+            shutil.copyfile(folder/f"{index:03d}.png",out/"after.png")
+            result["after"] = str(out/"after.png")
+        return out, result, frames
+
+
+# //#GPT: Compare the same sampled poses, changing only a single layer in the second process.
+def run(cfg, req):
+    import wear_motion
+    import wear_files as wf
+    selected = req.get("selected")
+    if not isinstance(selected,list) or not 2 <= len(selected) <= 24:
+        raise ValueError(t("web.scan_count"))
+    import wear_layer_advice as advice
+    import logging
+    rigged = Path(req["rigged"])
+    try:
+        initial = advice.sources(rigged,selected)[2]
+    except (OSError,ValueError,TypeError):
+        initial = None
+    preview = wear_motion.preview(cfg,req,open_window=False)
+    project = Path(preview["project"])
+    for name in ("sf3d_qa_probe.gd","sf3d_layer_scan.gd"):
+        shutil.copy2(ROOT/"godot"/name,project/name)
+    root = Path(cfg["work_dir"]).resolve()/"layer_scans"
+    root.mkdir(exist_ok=True,parents=True)
+    out,result,frames = capture(cfg,preview,selected,root)
+    kinds = json.loads((project/"kinds.json").read_bytes())
+    trial = advice.candidate(result,kinds)
+    if trial:
+        hit,level = trial
+        flags = ["--scan-item="+hit["inner"],"--scan-layer="+str(level)]
+        try:
+            _,other,replay = capture(cfg,preview,selected,root,flags,hit)
+            if frames != replay:
+                raise ValueError("Mismatched frames")
+            result["advice"] = advice.compare(result,other,hit,level)
+        except (ValueError,OSError,RuntimeError,StopIteration,subprocess.TimeoutExpired) as exc:
+            logging.warning("SF3D layer trial skipped: %s",exc)
+            result["trialFailed"] = True
+    if result.get("advice",{}).get("improved"):
+        try:
+            fit,doc,stamp = advice.sources(rigged,selected,hit["inner"])
+            if stamp==initial and wf.layer_value(fit.with_suffix("").with_suffix(".glb")) == hit["innerLayer"]:
+                updated = dict(doc,layer=level)
+                undo = advice.sources(rigged,selected,hit["inner"],updated)[2]
+                result.update(report=out.name,stamp=stamp,undoStamp=undo,manual=doc.get("layer"))
+        except (OSError,ValueError,TypeError):
+            pass
+    result["strength"] = req.get("strap_strength",100)
+    result["log"] = t("web.scan_summary",result["views"],result["flagged"])
+    (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
+    return result

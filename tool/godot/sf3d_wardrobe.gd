@@ -81,6 +81,9 @@ func _ready() -> void:
 	Equip.springs = not _args.has("nosprings")   # (hair's spring bones off: the strands with the head, as made)
 	var kinds = JSON.parse_string(FileAccess.get_file_as_string("res://kinds.json")) if FileAccess.file_exists("res://kinds.json") else {}
 	var layers = JSON.parse_string(FileAccess.get_file_as_string("res://layers.json")) if FileAccess.file_exists("res://layers.json") else {}
+	# //#GPT: The diagnostic replay can override one layer in memory before equipment is attached.
+	if _args.has("scan-item") and _args.has("scan-layer") and layers is Dictionary:
+		layers[_args["scan-item"]] = float(_args["scan-layer"])
 	if FileAccess.file_exists("res://buckles.json"):
 		var arcs = JSON.parse_string(FileAccess.get_file_as_string("res://buckles.json"))
 		if arcs is Dictionary:

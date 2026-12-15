@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Checkbox, Group, Progress, ScrollArea, Slider, St
 import { IconFolder, IconRefresh } from '@tabler/icons-react';
 import { fileUrl, get, live, post, useStore, type TaskSummary } from '../api';
 import { useI18n } from '../i18n';
+import LayerScan from './LayerScan';
 import PieceIcon from '../components/PieceIcon';
 import LoadingVeil from '../components/LoadingVeil';
 import { ZoomImage } from '../components/Zoom';
@@ -83,8 +84,8 @@ export function CatalogPage({ catalog, made, current, pick, open, back }:
 // same set in the Godot fitting room - the editor's own «room» button (Check and Release press it too).
 //#GPT: persist selection per rig and bypass the hidden editor draft.
 //#GPT: enable painting for imported or generated items, including open footwear.
-export function FittingPage({ rigged, made, hair, open, fit }:
-  { rigged: string; made: Made | null; hair: Made | null; fit: (item: string) => void; open: (item: string) => void }) {
+export function FittingPage({ rigged, made, hair, open, fit, reload }:
+  { rigged: string; made: Made | null; hair: Made | null; reload: () => void; fit: (item: string) => void; open: (item: string) => void }) {
   const { t } = useI18n();
   const rows = [...(made?.rows ?? []), ...(hair?.rows ?? [])];
   const storage = 'sf3d.outfit.' + rigged;
@@ -99,6 +100,9 @@ export function FittingPage({ rigged, made, hair, open, fit }:
   const selected = rows.filter(r => !off[r.item]).map(r => r.item);
   const tasks = useStore(live, s => s.tasks);
   const motion = latest(tasks, rigged, '', 'motion_fit');
+  //#GPT: Serialize preview and layer scan actions for the currently selected outfit.
+  const scan = latest(tasks, rigged, '', 'layer_scan');
+  const scanning = scan?.status === 'queued' || scan?.status === 'running';
   const pending = motion?.status === 'queued' || motion?.status === 'running';
   const shells = rows.filter(r => !off[r.item] && !r.openShoe && ['cuirass', 'footwear'].includes(r.piece || ''));
   const flexible = rows.some(r => !off[r.item] && ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn","pauldron","footwear"].includes(r.piece || ''));
@@ -136,11 +140,13 @@ export function FittingPage({ rigged, made, hair, open, fit }:
               <Text size="xs" c="dimmed">{t('web.strap_hint')}</Text>
             </Stack>
           )}
-          <Button size="xs" variant="light" disabled={!made || !hair || !valid || opening} loading={pending}
+          <Button size="xs" variant="light" disabled={!made || !hair || !valid || opening || scanning} loading={pending}
             onClick={() => room(true)}>{t('web.motion_fit')}</Button>
           <Text size="xs" c="dimmed">{t(pending ? 'web.motion_running' : valid ? 'web.motion_tip' : 'web.motion_empty')}</Text>
           {motion?.status === 'done' && <Text size="xs">{motion.result?.log}</Text>}
           {motion?.status === 'error' && <Text size="xs" c="rust">{motion.error}</Text>}
+          <LayerScan rigged={rigged} rows={rows} reload={reload} selected={selected} strength={strapStrength} task={scan}
+            disabled={!made || !hair || opening || pending} valid={valid} />
           {!made && <Text c="dimmed" size="sm">{t('web.eq_catalog_loading')}</Text>}
           {made && !rows.length && <Text size="sm">{t('web.eq_rel_empty')}</Text>}
           {rows.length > 1 && <Checkbox size="xs" label={t('web.eq_fit_all')} checked={all} indeterminate={!all && rows.some((r) => !off[r.item])}

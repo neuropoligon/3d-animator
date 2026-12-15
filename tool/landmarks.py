@@ -945,8 +945,6 @@ pieces = Array[PackedScene]([{", ".join(f'ExtResource("{i + 3}")' for i in range
                        encoding="utf-8", errors="replace", timeout=600, creationflags=flags)
     if not (proj / ".godot" / "imported").exists():
         raise RuntimeError(_t("lm.godot_did_not_import_the_models") + (r.stdout + r.stderr)[-600:])
-    if not open_window:
-        return {"ok": True, "project": str(proj), "log": ""}
     gui = Path(godot).with_name(Path(godot).name.replace("_console", ""))   # the window build, without a console
     say = ["--", f"--face={face}"] if face and any(c["name"] == face for c in lines) else []
     if interior is not None:
@@ -958,6 +956,9 @@ pieces = Array[PackedScene]([{", ".join(f'ExtResource("{i + 3}")' for i in range
         off = [p.stem for p in pieces if p.stem not in selected]
         if off:
             say = (say or ["--"]) + ["--off=" + ",".join(off)]
+    # //#GPT: Use the identical selection and motion flags for the offscreen scan.
+    if not open_window:
+        return {"ok": True, "project": str(proj), "log": "", "flags": say[1:]}
     subprocess.Popen([str(gui if gui.exists() else godot), "--path", str(proj), *say], cwd=str(proj))
     return {"ok": True, "log": _t("lm.the_fitting_room_is_open_in_godot", len(names), model.name, proj) + note
             + (_t("lm.face_lines_in_fitting_room", len(lines)) if lines else "")}

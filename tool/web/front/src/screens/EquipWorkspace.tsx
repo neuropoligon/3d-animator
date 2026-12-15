@@ -149,7 +149,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
             {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} back={() => setBrowse(false)} />}
             {step === 'release' && <ReleasePage rigged={rigged} made={made} reload={loadMade} open={open} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}
             {step === 'fitting' && rigged && (loadError ? <Stack p="md"><Text c="rust">{loadError}</Text><Button onClick={loadMade}>{t('web.eq_retry')}</Button></Stack>
-              : <FittingPage key={rigged} rigged={rigged} made={made} hair={hairMade} open={open} fit={item => { setRefit({rig: rigged, item}); goStep('ready'); }} />)}
+              : <FittingPage key={rigged} reload={loadMade} rigged={rigged} made={made} hair={hairMade} open={open} fit={item => { setRefit({rig: rigged, item}); goStep('ready'); }} />)}
           </div>)}
       </div>
       <div id={bridge[0]} hidden><textarea defaultValue="" /></div>
