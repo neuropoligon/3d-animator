@@ -328,6 +328,8 @@ async function loadCharacter() {
   const isPart = (o) => PARTS.some((p) => o.name.startsWith(p) || (o.parent && o.parent.name.startsWith(p)));
   charRoot.traverse((o) => {
     if (o.isBone) { byName[o.name] = o; REST.set(o, o.quaternion.clone()); RESTP.set(o, o.position.clone()); boneNames.push(o.name); }   // every bone, an index each
+    //#GPT: Small animated face meshes can move into view after their rest bounds leave the frame.
+    if (o.isSkinnedMesh && isPart(o)) o.frustumCulled = false;
     if (o.isMesh) { ORIG.set(o, o.material); fixWinding(o.geometry); if (o.geometry.index) o.userData.fullIndex = o.geometry.index.array.slice(); }
     if (o.isSkinnedMesh && !isPart(o) && o.geometry.attributes.skinIndex) charMeshes.push(o);
   });
@@ -907,7 +909,8 @@ class Profile {   // the skin around an axis: distances from it, rows along, the
         }
         let h = cast(org2, d, 3 * limb.len);
         if (h) for (const [k, words] of Object.entries(o.tags || {})) if (skinOf(h, words) > .5) this.tag[k][i][j] = 1;
-        if (h && o.reach) {   // the outermost layer: out through the surfaces lying on one another, stopping at air (an arm beside the body)
+        if (o.torsoOutside && !o.reach) h = torsoOutside(org2, d, h, o.foreign);
+        else if (h && o.reach) {   // the outermost layer: out through the surfaces lying on one another, stopping at air (an arm beside the body)
           let lastOut = null, best = null;
           for (const x of castAll(org2, d, o.reach)) {
             if (skinOf(x, o.foreign) > .5) break;
@@ -1153,6 +1156,7 @@ function limbOf(kind, side) {   // the part's axis: a limb's through the middle 
   const a = joint(ja + sfx), b = joint(jb + sfx);
   if (!a || !b) throw new Error('{{js:ag.the_character_has_no_joints_for}}'.replace('{0}', LABEL[kind]));
   let limb = new Limb(a, b);
+  if (torso && kind === 'cuirass') limb = cuirassAxis(limb);
   const arms = [];
   if (torso) {   // the sides towards the arms end short of the shoulder joints
     for (const s of 'LR') {
@@ -3085,6 +3089,7 @@ function ownR(o, d, far = .6 * HEIGHT) {
 // went through the shirt, both to the band), and the belt out over them where they are thicker than its room (made
 // over one layer, worn over three: it was hidden in them)
 /*@@BELT_SEAT@@*/
+/*@@CUIRASS_FIT@@*/
 /*@@BUCKLE_UI@@*/
 //#GPT: refit existing belts before pressing soft layers against their new walls.
 //#GPT: respect a custom belt layer while editing it as well as after saving.
@@ -7680,7 +7685,7 @@ function buildPiece(kind, sides, p) {
     // over pieces worn under it (a skirt's top, its belt): the outermost of the layers lying on one another
     const layered = [...WORN.values()].some((w) => w.on && layerOf(w) && !isOuter(w));
     const hip = Math.max(...[1, -1].map((x) => { const h = cast(limb.a, new V3(x, 0, 0), limb.len); return h ? h.distance : .3 * limb.len; }));
-    const P = profile('cuirass', limb, tLow, tPit, { foreign: P0.foreign, arms, over: 1.15, ...(layered ? { reach: 2 * hip, gapMax: .2 * hip } : {}) });
+    const P = profile('cuirass', limb, tLow, tPit, { foreign: P0.foreign, arms, torsoOutside: !p.garment, over: 1.15, ...(layered ? { reach: 2 * hip, gapMax: .2 * hip } : {}) });
     P.shell(p.gap, p.relief);
     const acc = new Acc(); acc.w = weigher(fam, PB.spine1, p.rigidity);
     const mid = look(limb, 'C'), mus = muscles(limb, P, mid, p.anatomy), thick = p.thickness * P.R;
@@ -7712,11 +7717,19 @@ function buildPiece(kind, sides, p) {
       const support = Math.min(hit.distance + p.gap * P.R, limit);
       return radius + weight * Math.max(0, support - radius);
     };
+    //#GPT: Smooth abrupt changes at a skirt waistband over several rows without shrinking the floor.
+    if (backFit && p.surface === 'plates') {
+      const soft = blur(shape, 3);
+      for (let i=0; i<Math.min(6,shape.length); i++) {
+        const w = 1 - smooth(0, 6, i);
+        shape[i] = shape[i].map((r,j) => r + w * Math.max(0, soft[i][j] - r));
+      }
+    }
     const oldTop = shape[shape.length - 1].slice();
     if (backFit) {
       const measured = shape.map((row,i) => {
         const org = limb.axis(P.ts[i]);
-        return row.map((r,j) => P.ts[i] < tPit - .32 ? r : backRadius(org, colA(j), r));
+        return row.map((r,j) => P.ts[i] < tPit - .32 ? r : r + smooth(tPit - .32, tPit - .22, P.ts[i]) * (backRadius(org, colA(j), r) - r));
       });
       const soft = blur(measured, 2);
       measured.forEach((row,i) => row.forEach((r,j) => { if (r > shape[i][j]) shape[i][j] = Math.max(soft[i][j], r - .01 * P.R, shape[i][j]); }));
@@ -7839,13 +7852,15 @@ function buildPiece(kind, sides, p) {
     // a round plate is one piece (2026-12-02, the user: «make it one object - now it splits into a top and a bottom»): the
     // cap's columns are the ring's (and its arcs' ends), so along their meeting line the cap's lowest row is the ring's top
     // row point for point - welded there, one surface: its shading goes on over the line, no seam across the chest and back
-    if (kRound) capS.cols = ([a0, a1]) => {
+    //#GPT: Share seam topology and weights on relief plates as well as rounded plates.
+    const joinPlate = kRound || (!p.garment && p.surface === 'plates' && p.plates <= 2);
+    if (joinPlate) capS.cols = ([a0, a1]) => {
       const cs = [a0, a1];
       for (const arc of upArcs) for (const c of colsOf(arc)) { const k = c + TAU * Math.ceil((a0 - c) / TAU); if (k > a0 + 1e-6 && k < a1 - 1e-6) cs.push(k); }
       return cs.sort((x, y) => x - y);
     };
     surface(acc, capS, { ...pUp, plates: 1 });
-    if (kRound) {   // the cap's points on the ring's: one vertex
+    if (joinPlate) {   // the cap's points on the ring's: one vertex
       const q = MM(.05), key = (i) => [0, 1, 2].map((c) => Math.round(acc.v[3 * i + c] / q)).join(), ring = new Map(), map = new Map();
       for (let i = nvUp; i < nvCap; i++) ring.set(key(i), i);
       for (let i = nvCap; i < acc.v.length / 3; i++) { const j = ring.get(key(i)); if (j !== undefined) map.set(i, j); }
@@ -7899,7 +7914,7 @@ function buildPiece(kind, sides, p) {
       // with it), its ends on the plates the plate's own (the rivets do not slide on it)
       const onPlate = (f, a) => 1 - smooth(plateHi(a) - D(3), plateHi(a) + D(3), f);
       const capPt = (f, a, extra) => { const [o, dd] = capRay(f, a); return o.clone().addScaledVector(dd, capBase(f, a) - hug(f, a) * onPlate(f, a) + lift + upLift + extra); };
-      const st = MM(STRAP_T), w = Math.max(.08, p.strap_width * .5) * P.R, N = 25, gapS = MM(1), plateG = accGeo([acc]), plateW = weigher(fam, PB.spine1, p.rigidity);
+      const st = MM(STRAP_T), w = Math.max(.08, p.strap_width * .5) * P.R, N = 25, gapS = MM(1.8), plateG = accGeo([acc]), plateW = weigher(fam, PB.spine1, p.rigidity);
       const outerAt = (X, Nn) => {   // the outermost of the plate and the body along -Nn from over X
         const o = X.clone().addScaledVector(Nn, MM(60)), d = Nn.clone().negate(), hp = castOn(plateG, o, d, MM(140)), hb = castOn(bodyGeo, o, d, MM(140));
         if (hp && (!hb || hp.distance <= hb.distance)) return { P: hp.point.clone(), plate: true, face: hb ? hb.faceIndex : -1 };
@@ -7920,8 +7935,17 @@ function buildPiece(kind, sides, p) {
         }
         // each edge and the middle: how far out along N from the plate's hull line it lies (the outermost under it, the gap
         // out), notches between rays filled; then the band's two edges and its way out from them
-        const lay = [-1, 0, 1].map((e) => rows.map((q) => { const h = outerAt(q.c0.clone().addScaledVector(q.B, e * w), q.N); return { off: h ? h.P.clone().sub(q.c0).dot(q.N) + gapS : 0, h }; }));
+        const lay = [-1, 0, 1, -.5, .5].map((e) => rows.map((q) => { const h = outerAt(q.c0.clone().addScaledVector(q.B, e * w), q.N); return { off: h ? h.P.clone().sub(q.c0).dot(q.N) + gapS : 0, h }; }));
         for (const L of lay) for (let it = 0; it < 3; it++) for (let i = 1; i < N - 1; i++) L[i].off = Math.max(L[i].off, .5 * (L[i - 1].off + L[i + 1].off));
+        //#GPT: The centre of a curved shoulder can sit above the line between the two edge hits.
+        // Raise the band as a whole so the buckle and rivets use the same contact plane.
+        for (let i=0; i<N; i++) {
+          const line = t => lay[0][i].off*(1-t) + lay[2][i].off*t;
+          const crown = Math.max(0, lay[1][i].off - line(.5), lay[3][i].off - line(.25), lay[4][i].off - line(.75));
+          const lift = crown + MM(2.5)*smooth(1,5,Math.min(i,N-1-i));
+          lay[0][i].off += lift;
+          lay[2][i].off += lift;
+        }
         const E = rows.map((q, i) => {
           const Lp = q.c0.clone().addScaledVector(q.B, -w).addScaledVector(q.N, lay[0][i].off), Rp = q.c0.clone().addScaledVector(q.B, w).addScaledVector(q.N, lay[2][i].off);
           let nn = q.T.clone().cross(Rp.clone().sub(Lp)).normalize(); if (nn.dot(q.N) < 0) nn.negate();
@@ -7941,6 +7965,7 @@ function buildPiece(kind, sides, p) {
       }
       acc.w = weigher(fam, PB.spine1, p.rigidity);
     }
+    acc.cuirassEnd = acc.v.length / 3;
     if (p.spaulders > 0) for (const s of 'LR') pauldron(acc, p, s, { t0: -p.sp_start, t1: p.sp_reach, span: p.sp_span, n: p.spaulders, cap: p.cap,
       under: mailT, share: p.arm_share, surface: 'plates' });
     // ring, body: what goes on from it (a garment's skirt hangs on from its bottom, points tie on at its hem)
@@ -9450,10 +9475,14 @@ function prepareCuirass(parts) {
       }
       if (centre && !(flags[i]&1)) {
         const x = p.x-centre.x;
-        const f = .85*smooth(-.032,.030,(p.y-arm.y)/h)*smooth(.018,.072,Math.abs(x)/h);
+        // Keep strap ends seated on the plate and let its crown follow the clavicle.
+        const f = S.p.shoulders === 'straps' && flags[i] === 4
+          ? .93*smooth(-.018,.021,(p.y-arm.y)/h)*smooth(.018,.068,Math.abs(x)/h)
+          : .85*smooth(-.032,.030,(p.y-arm.y)/h)*smooth(.018,.072,Math.abs(x)/h);
         if (f >= .001) mix(i,f,[shoulders[x*(arm.x-centre.x)>0 ? 0 : 1]],[1]);
       }
     }
+    if (acc.cuirassEnd && S.p.surface === 'plates') fitShoulderEdges(acc,flags.subarray(0,acc.cuirassEnd),mix);
   }
 }
 
@@ -10003,6 +10032,32 @@ function aimHeld(s, D, restQ, h) {   // the weapon in this hand pointed along D,
 // the stances: «guard» - the shield before the chest, the sword over it pointing forward; «guard_high» - the same
 // shield, the sword raised over the shoulder to strike; «two» - a weapon in both hands before the belly, its point
 // forward and up; «two_high» - the hilt by the shoulder, the blade up and back (vom Tag)
+//#GPT: Empty hands have no fixed grip frame. Keep the wrist in line with its forearm,
+// and bend the elbow down and away from the ribs instead of preserving the T-pose pole.
+function previewArm(s, target, outward, across) {
+  const upper = PB['arm_'+s], fore = PB['forearm_'+s], hand = PB['hand_'+s];
+  const shoulder = joint('arm_'+s), elbow = joint('forearm_'+s), wrist = joint('hand_'+s);
+  const a = shoulder.distanceTo(elbow), b = elbow.distanceTo(wrist);
+  if (!a || !b) return;
+  const dir = target.clone().sub(shoulder);
+  const d = THREE.MathUtils.clamp(dir.length(),Math.max(Math.abs(a-b)+1e-6,.38*(a+b)),.998*(a+b));
+  dir.normalize();
+  const along = (a*a-b*b+d*d)/(2*d);
+  const pole = outward.clone().multiplyScalar(1.3).addScaledVector(UP,-1).addScaledVector(FRONT,.65);
+  pole.addScaledVector(dir,-pole.dot(dir)).normalize();
+  const bend = dir.clone().multiplyScalar(along).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-along*along)));
+  aimWorld(upper,elbow.sub(shoulder),bend);
+  const axis = dir.multiplyScalar(d).sub(bend).normalize();
+  aimWorld(fore,joint('hand_'+s).sub(joint('forearm_'+s)),axis);
+  hand.quaternion.copy(REST.get(hand)); hand.updateMatrixWorld(true);
+  const palm = palmOf(s);
+  if (!palm) return;
+  const project = v => v.clone().addScaledVector(axis,-v.dot(axis)).normalize();
+  const from = project(palm.across), to = project(across);
+  const roll = Math.atan2(axis.dot(from.clone().cross(to)),from.dot(to))*180/Math.PI;
+  turn(fore,axis,THREE.MathUtils.clamp(roll*.45,-42,42));
+  turn(hand,axis,THREE.MathUtils.clamp(roll*.25,-20,20));
+}
 function stancePose(kind) {
   if (!['L', 'R'].every((s) => PB['arm_' + s] && PB['forearm_' + s] && PB['hand_' + s] && joint('arm_' + s))) return;
   const hs = heldSides(), restQ = {}, axes = {}, two0 = {};
@@ -10016,11 +10071,18 @@ function stancePose(kind) {
     const o = ws === 'L' ? 'R' : 'L', l = armLen(ws), Sh = joint('arm_' + ws), mid0 = joint('arm_L').add(joint('arm_R')).multiplyScalar(.5);
     const D = kind === 'two_high' ? UP.clone().multiplyScalar(.85).addScaledVector(FRONT, -.35).addScaledVector(side(ws), .2).normalize()
       : FRONT.clone().addScaledVector(UP, .45).normalize();
-    const mid = kind === 'two_high' ? Sh.clone().addScaledVector(UP, .3 * l).addScaledVector(fwd, .22 * l).addScaledVector(side(ws), -.05 * l)
-      : mid0.clone().addScaledVector(UP, -.45 * l).addScaledVector(fwd, .45 * l);
+    //#GPT: Keep the shared high grip outside the chest on broad torsos, preserving both hand targets.
+    const clearance = .56 * l;
+    const mid = kind === 'two_high' ? Sh.clone().addScaledVector(UP, .3 * l).addScaledVector(fwd, clearance).addScaledVector(side(ws), -.05 * l)
+      : mid0.clone().addScaledVector(UP, .02 * l).addScaledVector(fwd, .68 * l);
     if (t) { readyStance(t, D, mid); reach(t); twistForearm(t.side, .5); handClose(t.from); handClose(t.side); return; }
-    handTo(ws, mid, D, side(o)); twistForearm(ws, .5);
-    handTo(o, mid.clone().addScaledVector(D, -.2 * l).addScaledVector(side(o), .04 * l), D, side(ws)); twistForearm(o, .5);
+    // With no held mesh, keep the target between the shoulders and in reach of both hands.
+    if (kind === 'two_high') mid.addScaledVector(mid0.clone().sub(Sh),.55);
+    else mid.addScaledVector(fwd,.15*l);
+    // The target describes the space between the palms, not both wrist joints.
+    const inset = .16*l;
+    previewArm(ws,mid.clone().addScaledVector(side(ws),inset),side(ws),D);
+    previewArm(o,mid.clone().addScaledVector(D,-.2*l).addScaledVector(side(o),inset),side(o),D);
     handClose(ws); handClose(o);
     return;
   }
@@ -10030,15 +10092,20 @@ function stancePose(kind) {
   const El = joint('arm_' + sh).addScaledVector(UP, -.62 * l1).addScaledVector(fwd, .7 * l1).addScaledVector(side(sh), .15 * l1);
   const fd = side(sh).negate().multiplyScalar(.75).addScaledVector(fwd, .55).addScaledVector(UP, .25).normalize();
   const Ws = El.addScaledVector(fd, l2);
-  armTo(sh, Ws, new Q());
-  handTo(sh, Ws, UP, fd); twistForearm(sh, 1);
+  if (S.piece === 'shield' || [...WORN.values()].some(e=>e.on && e.piece==='shield')) {
+    armTo(sh, Ws, new Q());
+    handTo(sh, Ws, UP, fd); twistForearm(sh, 1);
+  } else previewArm(sh,Ws.addScaledVector(fwd,.08*ls),side(sh),UP);
   const Shw = joint('arm_' + w);
   const D = kind === 'guard_high' ? UP.clone().multiplyScalar(.6).addScaledVector(FRONT, -.55).addScaledVector(side(w), .4).normalize()
     : FRONT.clone().addScaledVector(UP, .08).addScaledVector(side(sh), .2).normalize();   // (over the shield's top)
   const Ww = kind === 'guard_high' ? Shw.clone().addScaledVector(UP, .38 * lw).addScaledVector(side(w), .22 * lw).addScaledVector(fwd, .02 * lw)
-    : Shw.clone().addScaledVector(UP, -.08 * lw).addScaledVector(fwd, .5 * lw).addScaledVector(side(w), .02 * lw);
-  armTo(w, Ww, new Q());
-  handTo(w, Ww, D, null); twistForearm(w, .5); aimHeld(w, D, restQ[w], axes[w]);
+    : Shw.clone().addScaledVector(UP, -.08 * lw).addScaledVector(fwd, .74 * lw).addScaledVector(side(w), .02 * lw);
+  // Saved wrist edits are local deltas authored against the original guard frame.
+  if (axes[w] || POSE_EDITS[kind]?.[PB['hand_'+w].name]) {
+    armTo(w, Ww, new Q());
+    handTo(w, Ww, D, null); twistForearm(w, .5); aimHeld(w, D, restQ[w], axes[w]);
+  } else previewArm(w,Ww,side(w),D);
   handClose(sh); handClose(w);
 }
 function applyPose() {
@@ -11155,6 +11222,18 @@ async function make() {
   if (WORN.get(item) && WORN.get(item).on) { await wearPiece(DATA.worn.find((w) => w.item === item), false); listWorn(); }   // not over itself
   let js = null;
   try {
+    //#GPT: Check motion on generation only, never on a slider move. Keep export non-blocking.
+    if (S.piece === 'cuirass' && S.p.surface === 'plates') {
+      let collisions = [];
+      try { collisions = cuirassContacts(); }
+      catch (err) { console.warn('[cuirass] motion check failed', err); }
+      console.info('[cuirass] forearm/hand contacts', collisions);
+      if (collisions.length) {
+        const labels = collisions.map(k => $('poses').querySelector('[data-p="' + k + '"]')?.textContent || k);
+        $('warn').textContent = '{{js:ag.cuirass_contacts}}'.replace('{0}', labels.join(', '));
+        $('warn').hidden = false;
+      }
+    }
     js = await send('generate', { item, piece: S.piece, replace, style: S.style, sides: lastBuild.sides.filter((s) => s !== 'C'),
       params: { ...S.p, ...(isMade() && madeSpecs() ? { made_look: madeSpecs() } : {}) }, two: S.piece === 'weapon' ? twoCode() : '', two_pose: S.piece === 'weapon' ? twoPose() : null, point: S.piece === 'weapon' ? spearPoint : '', grasp: S.piece === 'weapon' && grasp ? grasp.code : '', mesh: isMade() ? null : payload(), under: [...WORN.entries()].filter(([, w]) => w.on && layerOf(w)).map(([k]) => k) }, '{{js:ag.working}}', '_wear_' + item);
   } catch (e) { $('status').textContent = '{{js:ed.could_not_send_to_sf3d}}' + e.message; console.error(e); }

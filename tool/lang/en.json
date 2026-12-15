@@ -107,6 +107,7 @@
  "ag.opening_none": "none",
  "ag.opening_right": "right",
  "ag.opening_room": "Building the Godot fitting room…",
+ "ag.cuirass_contacts": "Check forearm or hand intersections with plates in these poses {0}.",
  "ag.over_clothes": "Note: the limb here is much thicker than usual: it looks like clothes (a skirt, a wide sleeve), and the piece went on over them.",
  "ag.overlap": "Row overlap",
  "ag.overwrite_other": "«{0}» is already another piece — {1}. «Generate» again makes the {2} over it; to keep both, type another name.",
