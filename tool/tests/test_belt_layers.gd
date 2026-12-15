@@ -1,0 +1,65 @@
+extends SceneTree
+const E = preload("res://sf3d_equip.gd")
+
+func _initialize():
+	call_deferred("test")
+
+# //#GPT: compare the belt vertices with the same item on both sides of the layer boundary.
+func sample(belt):
+	var points := PackedVector3Array()
+	for mi in belt:
+		for i in mi.mesh.get_surface_count():
+			points.append_array(mi.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
+	return points
+
+func distance(a,b):
+	var result := 0.0
+	for i in a.size():
+		result = maxf(result,a[i].distance_to(b[i]))
+	return result
+
+func test():
+	var room = load("res://wardrobe.tscn").instantiate()
+	root.add_child(room)
+	await process_frame
+	var belt = room._worn.belt_knight3
+	var chest = room._worn.cuirass_plate_mail
+	for mi in belt:
+		mi.set_meta("sf3d_layer0",2.9)
+		mi.set_meta("sf3d_layer",2.9)
+	E.show(chest,true)
+	var initial = sample(belt)
+	print("BELT initial ",initial.size()," ",belt[0].get_meta("sf3d_layer")," chest ",chest[0].get_meta("sf3d_layer"))
+	E.show(chest,false)
+	var bare = sample(belt)
+	E.show(chest,true)
+	var below = sample(belt)
+	print("BELOW ",distance(bare,below)," repeat ",distance(initial,below)," layer ",belt[0].get_meta("sf3d_layer"))
+	for mi in belt:
+		mi.set_meta("sf3d_layer0",4.8)
+		mi.set_meta("sf3d_layer",4.8)
+	E.show(chest,false)
+	var bare2 = sample(belt)
+	E.show(chest,true)
+	var above = sample(belt)
+	print("ABOVE ",distance(bare2,above)," layers ",distance(above,below))
+	E.show(chest,false)
+	var restored = sample(belt)
+	var ok = initial.size() > 0 and distance(bare,below) < 1e-6 and distance(initial,below) < 1e-6
+	ok = ok and distance(bare2,above) > 1e-5 and distance(bare2,restored) < 1e-6
+	if belt[0].has_meta("sf3d_buckle"):
+		var arc = belt[0].get_meta("sf3d_buckle")
+		var base = belt[0].get_meta("sf3d_cinch_base").surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var shifts := PackedVector3Array()
+		for i in base.size():
+			var p = base[i]
+			var a = atan2(p.x-arc.cx,p.z-arc.cz)
+			if absf(rad_to_deg(angle_difference(deg_to_rad(arc.angle),a))) <= arc.width/2:
+				shifts.append(above[i]-bare2[i])
+		var spread := 0.0
+		for delta in shifts:
+			spread = maxf(spread,delta.distance_to(shifts[0]))
+		print("BUCKLE ",shifts.size()," spread ",spread," shift ",shifts[0])
+		ok = ok and shifts.size()>10 and spread<1e-6 and shifts[0].length()>1e-6
+	print("RESTORE ",distance(bare2,restored)," ok ",ok)
+	quit(0 if ok else 1)

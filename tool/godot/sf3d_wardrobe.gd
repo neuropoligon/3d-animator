@@ -62,6 +62,7 @@ var _magic: Node   # the magic eyes' controller (sf3d_magic_eyes.gd), when the c
 
 
 # //#GPT: assemble the initial mask once after applying the selection and pose drivers.
+# //#GPT: load the arc prepared by SF3D before the first outfit fit.
 func _ready() -> void:
 	_model = character.instantiate()
 	add_child(_model)
@@ -80,6 +81,10 @@ func _ready() -> void:
 	Equip.springs = not _args.has("nosprings")   # (hair's spring bones off: the strands with the head, as made)
 	var kinds = JSON.parse_string(FileAccess.get_file_as_string("res://kinds.json")) if FileAccess.file_exists("res://kinds.json") else {}
 	var layers = JSON.parse_string(FileAccess.get_file_as_string("res://layers.json")) if FileAccess.file_exists("res://layers.json") else {}
+	if FileAccess.file_exists("res://buckles.json"):
+		var arcs = JSON.parse_string(FileAccess.get_file_as_string("res://buckles.json"))
+		if arcs is Dictionary:
+			_model.set_meta("sf3d_buckles", arcs)
 	var cache := preload("res://sf3d_outfit_cache.gd").new()
 	_model.set_meta("sf3d_outfit_cache", cache)
 	var volume = null
@@ -119,6 +124,12 @@ func _ready() -> void:
 	var players := _model.find_children("*", "AnimationPlayer", true, false)
 	if players.size() > 0:
 		_player = players[0]
+		if _args.has("lining") and not _args.has("noarmfit"):
+			var tracks = preload("res://sf3d_arm_tracks.gd").new()
+			_model.set_meta("sf3d_arm_tracks", tracks)
+			tracks.install(_player, _worn)
+		if _args.has("lining") and not _args.has("noheadfit"):
+			preload("res://sf3d_head_clearance.gd").attach(self,_player,_worn)
 		_player.animation_finished.connect(func(n): if _repeat: _player.play(n))
 	_gallery()
 	_faces = _face_lines()

@@ -381,15 +381,16 @@ let outerGeo = null, bodyFor = null, SKIN_TRIS = Infinity, SKIN_VERTS = Infinity
 // render_set.py: a shirt is made as it is, the belt draws it in whatever was made with what. VERT_KIND: [first
 // vertex, kind] of each worn piece in bodyGeo (by a hit's vertex: the BVH sorts the triangles, a face's index is not
 // its piece's - a belt read the skin as a shirt and went in to the bones)
-const SOFT_KINDS = ['undercloth', 'trousers', 'tunic', 'vest'], CINCHERS = ['belt'];
+const SOFT_KINDS = ['undercloth', 'trousers', 'tunic', 'vest', 'hauberk', 'gambeson', 'apron', 'skirt'], CINCHERS = ['belt'];
 const CINCH_LAYER = 2.5, CINCH_SLOPE = .6, CINCH_TAPER = 30;   // mm a layer of cloth pressed under a belt; how fast it comes out of it above and below (across per along), mm how far (past that, free: breeches' legs, a skirt's flare)
 const CINCH_GATHER = 7, CINCH_REACH = 75, CINCH_FOLDS = 9;   // (more were finer than the cloth's own triangles there: lost between them)   // mm the folds gathered by a belt stand out at its edges, mm they reach up and down; how many round
 let VERT_KIND = [];
 const kindOfHit = (h) => { const v = h.face.a; let k = null; for (const [from, kind] of VERT_KIND) { if (v >= from) k = kind; else break; } return k; };
 // a worn belt's band (and buckle): its triangles about its height (bl_at, bl_width), in the world at rest
+//#GPT: fall back to the actual circumference for imported belts without generation parameters.
 function beltBand(w, meshes) {
   const sv = DATA.saved.find((y) => y.item === w.item), pr = (sv && sv.params) || {}, { limb } = limbOf('cuirass', 'C');
-  const tw = (pr.bl_at ?? 22) / 100, hw = 1.3 * .012 * HEIGHT * (pr.bl_width ?? 100) / 100 / limb.len, out = [], v = new V3();   // (the band's half width and its buckle's: a pouch below it is not a wall)
+  const [tw,hw] = beltBounds(pr,meshes,limb), out = [], v = new V3();   // (the band's half width and its buckle's: a pouch below it is not a wall)
   for (const o of meshes) {
     o.updateMatrixWorld(true);
     const P = o.geometry.attributes.position, idx = o.userData.pieceIndex || (o.geometry.index ? o.geometry.index.array : null); if (!idx) continue;
@@ -401,10 +402,13 @@ function beltBand(w, meshes) {
   }
   return out;
 }
+//#GPT: rebuild the support surface from the saved geometry before re-seating the displayed outfit.
+const bodyLayerKey = () => S.piece + '|' + (layerMine() ?? kindLayer());
+//#GPT: a new belt ignores equal layers and unrelated limbs just like a saved belt.
 function buildBody() {
   const pos = [], idx = [], vb = [], vw = [], id = new Map(boneNames.map((n, i) => [n, i])), v = new V3();
-  const on = [...WORN.values()].filter((w) => w.on && layerOf(w)), meshes = [...charMeshes, ...on.filter((w) => !isOuter(w)).flatMap((w) => w.meshes)];   // (a cloth one over it: neither)
-  bodyFor = S.piece + '|' + kindLayer();   // (a style on another layer - forearm wraps over the sleeves: what is under it changes too)
+  const on = [...WORN.values()].filter((w) => w.on && layerOf(w)), meshes = [...charMeshes, ...on.filter((w) => S.piece === 'belt' ? supportsBelt(w,layerMine() ?? LAYER.belt) : !isOuter(w)).flatMap((w) => w.meshes)];   // (a cloth one over it: neither)
+  bodyFor = bodyLayerKey();   // (a style on another layer - forearm wraps over the sleeves: what is under it changes too)
   const op = [];
   for (const o of on.filter((w) => isOuter(w) && !CLOTH_KINDS.includes(w.piece)).flatMap((w) => w.meshes)) {
     o.updateMatrixWorld(true);
@@ -423,7 +427,8 @@ function buildBody() {
     const g = o.geometry, P = g.attributes.position, [si, sw] = ownSkin(o);
     const bmap = o.skeleton.bones.map((b) => id.get(b.name) ?? 0), base = pos.length / 3;
     for (let i = 0; i < P.count; i++) {   // the rest pose: the raw positions in the world (as Blender's REST)
-      v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z);
+      if (o.userData.cinch0) v.fromArray(o.userData.cinch0, 3*i); else v.fromBufferAttribute(P, i);
+      v.applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z);
       for (let k = 0; k < 4; k++) { vb.push(bmap[si.getComponent(i, k)]); vw.push(sw.getComponent(i, k)); }
     }
     const full = o.userData.fullIndex || (g.index && g.index.array);   // the whole body, whatever is hidden on screen
@@ -441,6 +446,7 @@ function buildBody() {
 function softCut(mt) { if (mt.alphaTest > 0 && /^hair_/.test(mt.name || '')) { mt.alphaHash = true; mt.alphaTest = 0; mt.needsUpdate = true; } }
 // pieces already put on: shown on the character's own bones; ticked ones the new piece is fitted over
 const WORN = new Map();
+//#GPT: keep the saved layer on the loaded mesh group for belt support selection.
 async function wearPiece(w, on) {
   let e = WORN.get(w.item);
   if (!e) {
@@ -452,7 +458,7 @@ async function wearPiece(w, on) {
       if (o.isMesh) for (const mt of [].concat(o.material)) { mt.side = THREE.DoubleSide; softCut(mt); }
     });
     scene.add(gltf.scene); gltf.scene.updateMatrixWorld(true);
-    e = { root: gltf.scene, meshes, on: false, piece: w.piece, mask }; WORN.set(w.item, e);
+    e = { root: gltf.scene, meshes, on: false, piece: w.piece, layer: w.layer, mask }; WORN.set(w.item, e);
   }
   e.on = on; e.root.visible = on;
   restPose(); buildBody(); hideBody(); applyPose(); changed('worn');   // (the pose back at once: not a frame of T-pose)
@@ -3078,11 +3084,16 @@ function ownR(o, d, far = .6 * HEIGHT) {
 // made, as SF3DEquip._cinch does when they are worn together: inside first, each over those pressed before it (a vest
 // went through the shirt, both to the band), and the belt out over them where they are thicker than its room (made
 // over one layer, worn over three: it was hidden in them)
+/*@@BELT_SEAT@@*/
+/*@@BUCKLE_UI@@*/
+//#GPT: refit existing belts before pressing soft layers against their new walls.
+//#GPT: respect a custom belt layer while editing it as well as after saving.
 function cinchShown() {
   for (const o of [...[...WORN.values()].flatMap((e) => e.meshes), ...pieceGroup.children]) if (o.userData.cinch0) { o.geometry.attributes.position.array.set(o.userData.cinch0); o.geometry.attributes.position.needsUpdate = true; o.userData.cinch0 = null; o.geometry.computeBoundingSphere(); }
   const on = DATA.worn.filter((w) => { const e = WORN.get(w.item); return e && e.on; });
-  const walls = on.filter((w) => CINCHERS.includes(w.piece)).map((w) => ({ L: layerOfW(w), pts: beltBand(w, WORN.get(w.item).meshes), meshes: WORN.get(w.item).meshes }));
-  if (!S.idle && CINCHERS.includes(S.piece) && !showResult && parts.length && parts[0].cinch) walls.push({ L: LAYER[S.piece], pts: Array.from(accGeo([parts[0].acc]).toNonIndexed().attributes.position.array), meshes: pieceGroup.children.filter((o) => o.isMesh) });
+  const walls = on.filter((w) => CINCHERS.includes(w.piece)).map((w) => ({ item: w, L: layerOfW(w), pts: beltBand(w, WORN.get(w.item).meshes), meshes: WORN.get(w.item).meshes }));
+  if (!S.idle && CINCHERS.includes(S.piece) && !showResult && parts.length && parts[0].cinch) walls.push({ L: layerMine() ?? LAYER[S.piece], pts: Array.from(accGeo([parts[0].acc]).toNonIndexed().attributes.position.array), meshes: pieceGroup.children.filter((o) => o.isMesh) });
+  for (const wall of walls) if (wall.item) seatSavedBelt(wall, on);
   const walled = walls.filter((x) => x.pts.length);
   if (!walled.length) return;
   const low = Math.min(...walled.map((x) => x.L));
@@ -3205,6 +3216,7 @@ function snugRow(row, k = 3) {
   for (let it = 0; it < 2; it++) r = r.map((x, j) => { let m = 0; for (let d = -k; d <= k; d++) m += r[(j + d + n) % n]; return Math.max(row[j], m / (2 * k + 1)); });
   return r;
 }
+//#GPT: preserve the contact face of each row for flexible band weights.
 function waistRing(limb, t, w, gap, tight = false) {   // (tight: a belt's - over clothes on their thickness, pressing them in)
   const NA = 72, ts = [t - w, t, t + w].map((x) => x);
   const hits = ts.map((tt) => Array.from({ length: NA }, (_, j) => (tight ? tightHit : layerHit)(limb.axis(tt), limb.out(j / NA * TAU), .6 * HEIGHT, ['Arm', 'Hand'])));
@@ -3218,7 +3230,8 @@ function waistRing(limb, t, w, gap, tight = false) {   // (tight: a belt's - ove
   // cylinder its narrower edge stood off it; its middle not under its edges' line)
   const rows2 = [rows[0], rows[1].map((x, j) => Math.max(x, .5 * (rows[0][j] + rows[2][j]))), rows[2]];
   const rowAt = (i, a) => { const x = (((a / TAU) % 1) + 1) % 1 * NA, j = Math.floor(x) % NA, f = x - Math.floor(x); return rows2[i][j] * (1 - f) + rows2[i][(j + 1) % NA] * f; };
-  return { ts, top, face, rAt, rowAt, faceAt: (a) => face(Math.round((((a / TAU) % 1) + 1) % 1 * NA)) };
+  const rowFace = (i,j) => tight && faces[i][j % NA] >= 0 ? faces[i][j % NA] : face(j);
+  return { ts, top, face, rowFace, rAt, rowAt, faceAt: (a) => face(Math.round((((a / TAU) % 1) + 1) % 1 * NA)) };
 }
 // what is built (accs) as one geometry with its BVH: a piece's own parts to lie over
 function accGeo(accs) {
@@ -3254,11 +3267,12 @@ function ringOver(W, limb, g, gap) {
   return { ...W, rowAt: (i, a) => at(rows[i], a), rAt: (a) => Math.max(...rows.map((r) => at(r, a))) };
 }
 // a flat band round the body on a waistRing (closed): slot mat, its role; th thick
+//#GPT: upper and lower edges follow their own contacts instead of the centre weights.
 function ringBand(acc, limb, W, mat, role, th) {
   const NA = 72, cols = lin(0, TAU, NA + 1);
   const P = (i, j, s) => limb.axis(W.ts[i]).addScaledVector(limb.out(cols[j]), W.rowAt(i, cols[j]) + s * th);
   const len = (W.ts[2] - W.ts[0]) * limb.len;
-  solid(acc, [0, 1, 2], cols, true, P, mat, role, (i, j) => [cols[j] * W.rAt(cols[j]) / LOOK.U, i * .5 * len / LOOK.U], (i, j) => W.face(j));
+  solid(acc, [0, 1, 2], cols, true, P, mat, role, (i, j) => [cols[j] * W.rAt(cols[j]) / LOOK.U, i * .5 * len / LOOK.U], (i, j) => W.rowFace ? W.rowFace(i,j) : W.face(j));
 }
 // a strip of cloth (or a strap) hanging down from A, w wide (E: its way across), L long, lying out over the body along
 // out(y) -> {o, d, r} (the surface under it at height y: from o along d, r out); waves: its folds
@@ -7684,6 +7698,29 @@ function buildPiece(kind, sides, p) {
     const PC = profile('cuirass_cap', limb, 0, PHI, { foreign: ['Arm', 'Hand', 'Neck', 'Head'], ray: capRay, tags: { arm: ['Arm', 'Hand'], neck: ['Neck', 'Head'] } });
     PC.shell(p.gap, .5 * p.relief);
     const NA = PC.NA, nr = PC.ts.length, colA = (j) => j / NA * TAU;
+    //#GPT: Recover the back where the arm exclusion cone also removed the shoulder blades.
+    const backFit = !p.garment && p.sector >= 300 && arms.length > 0;
+    const backRadius = (org, a, radius) => {
+      const angle = Math.abs(rel(a));
+      const weight = smooth(D(89), D(111), angle) * (1 - smooth(D(135), D(154), angle));
+      if (!weight) return radius;
+      const dir = limb.out(a);
+      const shoulder = arms.reduce((best, arm) => dir.dot(arm[0]) > dir.dot(best[0]) ? arm : best);
+      const hit = cast(org, dir, 3 * limb.len);
+      if (!hit) return radius;
+      const limit = shoulder[1] * 1.075;
+      const support = Math.min(hit.distance + p.gap * P.R, limit);
+      return radius + weight * Math.max(0, support - radius);
+    };
+    const oldTop = shape[shape.length - 1].slice();
+    if (backFit) {
+      const measured = shape.map((row,i) => {
+        const org = limb.axis(P.ts[i]);
+        return row.map((r,j) => P.ts[i] < tPit - .32 ? r : backRadius(org, colA(j), r));
+      });
+      const soft = blur(measured, 2);
+      measured.forEach((row,i) => row.forEach((r,j) => { if (r > shape[i][j]) shape[i][j] = Math.max(soft[i][j], r - .01 * P.R, shape[i][j]); }));
+    }
     const armTop = Array.from({ length: NA }, (_, j) => {   // the highest arm hit in the lower part of a column: the armhole's top
       let k = -1; for (let i = 0; i < .8 * nr; i++) if (PC.tag.arm[i][j]) k = i;
       return k < 0 ? 0 : PC.ts[Math.min(nr - 1, k + 1)] + D(4);
@@ -7703,6 +7740,7 @@ function buildPiece(kind, sides, p) {
     // never below where the rays meet the arm (the plate would go on inside the shoulder)
     { const mx = Math.max(...LO, 1e-6), cut = .3 * mx; LO = LO.map((x, j) => Math.max(Math.max(0, x - cut) * mx / (mx - cut), armTop[j])); }
     if (kRound) LO = mirrorLine(LO, mid, Math.max, 1).map((x, j) => Math.max(x, armTop[j]));   // (a plate's armholes: the same both sides, one even arc)
+    if (backFit) LO = LO.map((x,j) => Math.abs(rel(colA(j))) > D(90) && !armTop[j] && !wid ? 0 : x);
     if (p.ragged && p.garment) LO = LO.map((x, j) => (armTop[j] > 0 ? x + p.ragged * D(10) * jagAt(j / NA, NA / 4, 29) : x));   // (frayed: a sleeveless shirt's armholes)
     // (a round plate's backplate ends as low as its breastplate, at the shoulder blades' top - the user's reference: going on up
     // to the neck it bent forward over the trapezius, the steel lit there like a second piece)
@@ -7719,7 +7757,9 @@ function buildPiece(kind, sides, p) {
     // no seam: at the cap's foot it is the ring's top (the ridge in it), further up its own (the ridge added)
     // (a round plate's never inside its hull: the blend from the ring's top went in under the shoulder blades by 5 % of the
     // radius at 20 degrees up - the back bent forward there, lit like a second piece, and the skin came through it)
-    const capBase = (f, a) => { const k = smooth(0, .85 * PHI, f), h = PC.at(hull, f, a) + ridge(a), r = h * k + base(tPit, a) * (1 - k);
+    const added = at1(oldTop.map((r,j) => shape[shape.length - 1][j] - r));
+    const capBase = (f, a) => { const k = smooth(0, .85 * PHI, f), h = PC.at(hull, f, a) + ridge(a);
+      const r = h * k + (base(tPit, a) - added(a) * smooth(0, D(27), f)) * (1 - k);
       if (!kRound) return r;
       const m = r + (h - r) * kRound, w = .06 * P.R;   // (the larger of the two, the corner where they cross rounded over w)
       return .5 * (r + m + Math.sqrt((r - m) ** 2 + w * w)); };
@@ -7728,7 +7768,7 @@ function buildPiece(kind, sides, p) {
     const capShell = (o) => ({ limb, P: PC, ta: 0, tb: PHI, lo: capLo, hi: capHi, top: 'b', R: P.R, thick, ray: capRay, len: PC.R, open: { a: true },
       u0: mid, v0: tPit * limb.len / LOOK.U, ...o });
     // the armhole's round bottom: the ring comes down where the cap goes up, so the two edges make one round hole
-    const maxLO = Math.max(...LO, 1e-6), pitHi = (a) => tPit - .14 * (capLo(a) / maxLO) ** .7;
+    const maxLO = Math.max(...LO, 1e-6), pitHi = (a) => tPit - (backFit ? .14 - .068 * smooth(D(86), D(110), Math.abs(rel(a))) : .14) * (capLo(a) / maxLO) ** .7;
     if (p.mail_under) {   // the mail shirt: under the plates, its skirt hanging below them to the body, over the shoulders
       // its armholes are its own, close round the arms (the plates' wide ones would leave the shoulders' tops bare and
       // a sleeve hanging on its own below them)
@@ -9005,6 +9045,7 @@ const fmt = (key, x) => {
   if (unit === 'deg') return `${x}°`;
   return String(x);
 };
+//#GPT: Separate live range labels from expensive geometry changes.
 function buildPanel() {
   // in blocks: the armour, the clothes, what is held (a piece of none of them, added later, goes to the armour's)
   // (each weapon its own button, as the shield: a sword, a dagger, an axe are all weapons; the scabbards and the quivers
@@ -9105,11 +9146,25 @@ function buildPanel() {
       `<div class="row" style="margin-top:4px"><select id="uv_slot"></select><label class="filebtn"><input type="file" id="uv_file" accept="image/*" hidden><span>{{js:ag.uv_load}}</span></label><button id="uv_take" title="{{js:ag.uv_take_title}}">{{js:ag.uv_take}}</button></div>` +
       `<div class="note" id="uv_applied"></div><div class="row"><button id="uv_clear">{{js:ag.uv_clear}}</button></div></details>` : '') + '</div>').join('');
   $('groups').innerHTML = html;
-  for (const sp of ALL) $('i_' + sp[0]).addEventListener('input', (e) => {
-    S.p[sp[0]] = +e.target.value;
-    if (sp[0] === 'beard_len' && contourUser() && contourUser().tip) { const key = 'beard_nodes'; S.p[key] = { ...S.p[key], [S.p.beard]: { ...contourUser() } }; delete S.p[key][S.p.beard].tip; }   // (its length by the slider again, not the point moved)
-    changed(sp[0]);
-  });
+  //#GPT: Dragging updates the label only. Commit on release and group fast clicks or keystrokes.
+  for (const sp of ALL) {
+    const slider = $('i_' + sp[0]);
+    slider.addEventListener('input', () => {
+      $('v_' + sp[0]).textContent = fmt(sp[0], +slider.value);
+      if (rangeTimer) clearTimeout(rangeTimer);
+    });
+    slider.addEventListener('pointerup', () => { if (rangeTimer) scheduleRange(); });
+    slider.addEventListener('pointercancel', () => {
+      slider.value = S.p[sp[0]];
+      $('v_' + sp[0]).textContent = fmt(sp[0], +slider.value);
+      if (rangeTimer) scheduleRange();
+    });
+    slider.addEventListener('change', (e) => {
+      S.p[sp[0]] = +e.target.value;
+      if (sp[0] === 'beard_len' && contourUser() && contourUser().tip) { const key = 'beard_nodes'; S.p[key] = { ...S.p[key], [S.p.beard]: { ...contourUser() } }; delete S.p[key][S.p.beard].tip; }   // (its length by the slider again, not the point moved)
+      changed(sp[0], true);
+    });
+  }
   $('i_buckle').addEventListener('change', (e) => { S.p.buckle = e.target.checked; changed('buckle'); });
   for (const k of ['cuffs', 'two_plates', 'mail_under', 'skin_weld', 'stitch', 'hinges', 'fly', 'wrap', 'front_panel', 'hem_band']) $('i_' + k).addEventListener('change', (e) => { S.p[k] = e.target.checked; changed(k); });
   $('i_s_hand').addEventListener('change', (e) => { S.p.s_hand = e.target.checked; if (S.p.s_hand) fistPose(); changed('s_hand'); });
@@ -9307,12 +9362,20 @@ function fistPose() {   // the fist that holds it shown (from the rest pose only
   if (pose !== 'rest') return;
   pose = 'fist'; for (const b of $('poses').children) b.classList.toggle('on', b.dataset.p === 'fist');
 }
-function changed(what) {
+//#GPT: Keep one delayed preview for rapid range changes. Other controls consume it immediately.
+let rangeTimer = 0;
+function scheduleRange() {
+  clearTimeout(rangeTimer);
+  rangeTimer = setTimeout(() => { rangeTimer = 0; rebuild(); }, 230);
+}
+function changed(what, range = false) {
   histNote(what);
   syncPanel();
   if (what === 'look') { applyLook(S.p, LOOK.R); if (isMade()) madeLook(); if (!pending) return; }
   if (resultRoot && what !== 'look' && what !== 'worn') setShow(false);   // (other pieces put on or off: the result made is still the piece - kept on show with them)
   if (pending) return;
+  if (range) { scheduleRange(); return; }
+  clearTimeout(rangeTimer); rangeTimer = 0;
   pending = true;
   requestAnimationFrame(() => { pending = false; rebuild(); });
 }
@@ -9323,7 +9386,9 @@ const fractions = (p) => ({ ...p, t0: p.t0 / 100, t1: p.t1 / 100, gap: p.gap / 1
 // the chosen pose kept whatever way it ends (a style's piece still loading, nothing to build): the rest pose it is made
 // on was left on screen meanwhile - a T-pose for a second or two when a piece was chosen
 let genStale = false;
+//#GPT: An explicit rebuild also satisfies a delayed slider preview.
 function rebuild() {
+  clearTimeout(rangeTimer); rangeTimer = 0;
   try { rebuildNow(); } finally { applyPose(); libSlots(); }
   if (genStale) { genStale = false; if ($('genBox').open) genPreview(); }
 }
@@ -9394,7 +9459,7 @@ function prepareCuirass(parts) {
 
 //#GPT: use the same fitted surfaces for drawing, skin masks and the export payload.
 function rebuildNow() {
-  if (bodyFor !== S.piece + '|' + kindLayer() && [...WORN.values()].some((w) => w.on)) buildBody();   // which worn pieces are over it changed
+  if (bodyFor !== bodyLayerKey() && [...WORN.values()].some((w) => w.on)) buildBody();   // which worn pieces are over it changed
   if (!bodyGeo) return;
   const t = performance.now();
   restPose();   // the piece is made on the rest pose; its weights carry it into the chosen one
@@ -10967,6 +11032,7 @@ window.sf3dPinchTest = { hit: (x, y) => { const h = pinchHit({ clientX: x, clien
 // the piece being made is off its tick while it is (it would show twice): when another is chosen it goes back on - one
 // just made, or opened while it was worn (it came back unticked: the next piece was made without it)
 let BACK_ON = null;
+//#GPT: offer an adjustable buckle for saved belts, including single-material imports.
 function listWorn() {   // the pieces already on the character, a tick each — not the one being made (it would show twice)
   const me = itemName(), mine = WORN.get(me);
   if (mine && mine.on) { BACK_ON = me; wearPiece(DATA.worn.find((w) => w.item === me), false).catch((er) => console.error(er)); }
@@ -10981,7 +11047,7 @@ function listWorn() {   // the pieces already on the character, a tick each — 
   $('wornRow').hidden = !rows.length;
   $('wornNote').textContent = (['weapon', 'shield'].includes(S.piece) ? '{{js:ag.worn_held}}' : '{{js:ag.worn}}')
     + (stale.length ? ' ' + '{{js:ag.worn_stale}}'.replace('{0}', stale.join(', ')) : '');
-  $('worn').innerHTML = rows.map(([w, i]) => `<label class="chk" style="margin:2px 8px 2px 0" title="${LABEL[w.piece] || ''}"><input type="checkbox" data-w="${i}" ${WORN.get(w.item) && WORN.get(w.item).on ? 'checked' : ''}> <span class="wname" data-open="${i}" title="{{js:ag.worn_open}}">${w.item}</span>${old(w) ? '<span title="{{js:ag.worn_stale_title}}" style="color:#e0a030;margin-left:2px">⚠</span>' : ''}${HELD.includes(w.piece) ? '' : `<input type="number" class="wlayer${w.layer != null ? ' set' : ''}" data-layer="${i}" min="0" max="9" step="0.1" value="${layerOfW(w)}" title="{{js:ag.worn_layer_title}}">`}${!isHeld() && HELD.includes(w.piece) ? '{{js:ag.worn_shown}}' : ''}<button class="wdel" data-del="${i}" title="{{js:ag.remove_title}}">✕</button></label>`).join('');
+  $('worn').innerHTML = rows.map(([w, i]) => `<label class="chk" style="margin:2px 8px 2px 0" title="${LABEL[w.piece] || ''}"><input type="checkbox" data-w="${i}" ${WORN.get(w.item) && WORN.get(w.item).on ? 'checked' : ''}> <span class="wname" data-open="${i}" title="{{js:ag.worn_open}}">${w.item}</span>${old(w) ? '<span title="{{js:ag.worn_stale_title}}" style="color:#e0a030;margin-left:2px">⚠</span>' : ''}${HELD.includes(w.piece) ? '' : `<input type="number" class="wlayer${w.layer != null ? ' set' : ''}" data-layer="${i}" min="0" max="9" step="0.1" value="${layerOfW(w)}" title="{{js:ag.worn_layer_title}}">`}${!isHeld() && HELD.includes(w.piece) ? '{{js:ag.worn_shown}}' : ''}${w.buckle?.auto?.outline ? `<button type="button" data-buckle="${i}">{{ag.buckle}}</button>` : ''}<button class="wdel" data-del="${i}" title="{{js:ag.remove_title}}">✕</button></label>`).join('');
 }
 const b64 = (ta) => { const u = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 function payload() {   // every part in one mesh: positions (glTF axes), faces (sizes, vertices, material slots), texture
@@ -11070,7 +11136,10 @@ const madeAsShown = () => { const e = DATA.saved.find((x) => x.item === itemName
   return !!e && e.piece === S.piece && sorted(e.params) === sorted(S.p) && [...(e.sides || [])].sort().join() === [...S.sides].sort().join(); };
 $('go').addEventListener('click', () => make());
 let overwriteOk = '';   // the item a second «Generate» may make over (another kind's piece of that name)
+//#GPT: refresh the saved buckle profile when the belt is rebuilt.
+//#GPT: Never send the previous mesh with the new slider parameters.
 async function make() {
+  if (rangeTimer) rebuild();
   if (!lastBuild || busy || S.idle) return null;
   const was = DATA.saved.find((x) => x.item === itemName() && x.piece !== S.piece);
   if (was && overwriteOk !== itemName() + '/' + S.piece) {   // asked first: the first press only warns
@@ -11106,6 +11175,7 @@ async function make() {
     if (!DATA.worn.some((w) => w.item === item)) DATA.worn.push({ item, glb: js.glb, v: now, piece: S.piece });
     else Object.assign(DATA.worn.find((w) => w.item === item), { v: now, piece: S.piece });
     layersSync();   // (its time is new now: the pieces over it are out of date - at once, not after it is shown)
+    DATA.worn.find(w => w.item === item).buckle = js.buckle;
     BACK_ON = item;   // (on when the next piece is chosen)
     listWorn();
     resultMask = js.mask ? await loadMask(js.mask) : null;
@@ -11165,6 +11235,7 @@ function layersSync() {
   $('layersGo').disabled = !n || !!BAKE.left.length || REBUILDING;
   $('layersGo').title = n ? '{{js:ag.layers_rebuild_info}}' : '{{js:ag.layers_none}}';
 }
+//#GPT: temporary rebuilt pieces still have the layer chosen in the editor.
 async function rebuildLayers(only, quiet) {   // (only: these pieces, made again in this order - a material put on them all; quiet: asked already)
   if (busy || REBUILDING || BAKE.left.length) return;
   const list = only || staleList();
@@ -11185,7 +11256,7 @@ async function rebuildLayers(only, quiet) {   // (only: these pieces, made again
       jobs.push({ item: x.item, piece: x.piece, style: x.style || null, sides: lastBuild.sides.filter((q) => q !== 'C'), params: { ...S.p }, mesh: payload(),
         under: [...WORN.entries()].filter(([k, w]) => k !== x.item && w.on && layerOf(w)).map(([k]) => k), two: '', point: '' });
       const ms = parts.flatMap((part) => meshesOf(part.acc)); temp.push(...ms);   // worn by the next ones as it is shown
-      WORN.set(x.item, { root: null, meshes: ms, on: true, piece: x.piece, mask: null });
+      WORN.set(x.item, { root: null, meshes: ms, on: true, piece: x.piece, layer: layerMine(), mask: null });
     }
   } catch (er) { $('status').textContent = er.message; console.error(er); jobs.length = 0; }
   finally {   // the editor as it was
@@ -11206,6 +11277,7 @@ async function rebuildLayers(only, quiet) {   // (only: these pieces, made again
   bakeWatch();
 }
 function bakeNote(text) { $('bakeNote').textContent = text; $('bakeStop').hidden = !BAKE.left.length; }
+//#GPT: replace stale buckle data together with the rebuilt mesh.
 function bakeWatch() {   // the queue's state, every 2 s: each made piece put on in place of the old one
   clearTimeout(BAKE.timer);
   BAKE.timer = setTimeout(async () => {
@@ -11219,7 +11291,7 @@ function bakeWatch() {   // the queue's state, every 2 s: each made piece put on
       if (x) x.under = DATA.worn.filter((y) => y.item !== d.item && layerOf(y)).map((y) => y.item);
       const old = WORN.get(d.item), wasOn = old ? old.on : false;
       if (old) { if (old.root) scene.remove(old.root); WORN.delete(d.item); }
-      if (w) { w.v = Math.round(Date.now() / 1000); w.mask = d.mask; if (wasOn) await wearPiece(w, true); }
+      if (w) { w.v = Math.round(Date.now() / 1000); w.mask = d.mask; w.buckle = d.buckle; if (wasOn) await wearPiece(w, true); }
     }
     const total = st.done.length + st.queue.length + (st.current ? 1 : 0);
     if (st.running || st.queue.length) {
@@ -12012,6 +12084,7 @@ $('worn').addEventListener('change', (e) => {   // a piece's layer by hand (its 
   const i = e.target.dataset.layer; if (i === undefined) return;
   const w = DATA.worn[+i], v = parseFloat(e.target.value);
   w.layer = Number.isFinite(v) && v !== LAYER[w.piece] ? Math.max(0, Math.min(9, v)) : null;
+  if (WORN.has(w.item)) WORN.get(w.item).layer=w.layer;
   e.target.classList.toggle('set', w.layer != null);
   send('layer_save', { item: w.item, layer: w.layer }, '{{js:ag.layer_saving}}', '_layer_save');
   restPose(); buildBody(); hideBody(); applyPose(); changed('worn');

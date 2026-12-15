@@ -7,7 +7,89 @@ import wear_files as wf
 from wear_qa_inputs import signature
 
 
-# //#GPT: run the existing checker against each selected opaque shell, then launch an isolated preview.
+# //#GPT: use fresh copies for every motion preview, avoiding cumulative belt adjustments.
+def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
+    import logging
+    import shutil
+    # //#GPT: reset even when switched off. Reusing the previous preview would accumulate weight edits.
+    report = {}
+    jobs = []
+    for piece in pieces:
+        kind = wf.fitted_kind(piece)
+        if kind not in ("cuirass","pauldron","footwear") or piece.stem not in (selected or []):
+            continue
+        dest = project / ("wear_" + piece.name)
+        if piece.resolve() == dest.resolve():
+            raise ValueError("Expected an isolated motion preview")
+        shutil.copy2(piece, dest)
+        if kind == "cuirass" and piece.stem in interior:
+            try:
+                import wear_belt_fit
+                wear_belt_fit.prepare(piece, dest)
+            except (ImportError, ValueError, IndexError, KeyError, OSError) as exc:
+                logging.warning("SF3D belt fit skipped for %s: %s", piece.stem, exc)
+        jobs.append((piece,dest,kind))
+    # Bake arm/head tracks against the unchanged collision hull. Skin weights alter
+    # torso sample membership, even when every plate vertex stays in place.
+    for target, kind, names in [("arm", "cuirass", interior), ("head", "pauldron", selected)]:
+        output = project / (target + "_fit.json")
+        output.unlink(missing_ok=True)
+        items = [p for p in pieces if p.stem in (names or []) and wf.fitted_kind(p) == kind]
+        if len(items) != 1:
+            continue
+        piece = items[0]
+        _bake_tracks(project, piece, target, output)
+    for piece,dest,kind in jobs:
+        if strap_strength:
+            try:
+                import wear_fasteners
+                report[piece.stem] = wear_fasteners.prepare(dest,kind,strap_strength/100)
+                import wear_zones
+                report[piece.stem].update(wear_zones.apply(piece,dest,strap_strength/100))
+            except (ImportError, ValueError, IndexError, KeyError, OSError) as exc:
+                logging.warning("SF3D strap fit skipped for %s: %s",piece.stem,exc)
+                report[piece.stem] = {"skipped":True}
+    (project / "fasteners.json").write_bytes(json.dumps(report,indent=2).encode())
+    return report
+
+
+# //#GPT: explicitly identify single-material or unsupported items that received no adjustment.
+def strap_note(report):
+    if not report:
+        return ""
+    bands = sum(row.get("bands", 0) for row in report.values())
+    frames = sum(row.get("frames", 0) for row in report.values())
+    skipped = [name for name, row in report.items() if not row.get("bands") and not row.get("painted")]
+    painted = sum(row.get("painted",0) for row in report.values())
+    stale = [name for name,row in report.items() if row.get("stale")]
+    return ((" " + t("web.zone_applied",painted) if painted else "")
+            + (" " + t("web.zone_stale") + " " + ", ".join(stale) if stale else "")
+            + " " + t("web.strap_counts", bands, frames)) + (
+        " " + t("web.strap_skip", ", ".join(skipped)) if skipped else "")
+
+
+# //#GPT: only bake for the selected item. Godot switches the prepared data on visibility changes.
+def _bake_tracks(project, piece, target, output):
+    import anim_fix
+    import logging
+    script = Path(__file__).with_name("wear_" + target + "_fit.mjs")
+    temp = output.with_suffix(".tmp")
+    try:
+        job = [anim_fix._node(), str(script), str(project / "character.glb"),
+               str(project / ("wear_" + piece.name)), str(temp), piece.stem]
+        run = subprocess.run(job, capture_output=True, timeout=180, encoding="utf-8", errors="replace",
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if run.returncode or target.upper() + "_FIT_OK" not in run.stdout:
+            raise RuntimeError(run.stderr[-700:])
+        temp.replace(output)
+        logging.info("SF3D %s %s", piece.stem, run.stdout.strip())
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        logging.warning("SF3D %s fit skipped for %s: %s", target, piece.stem, exc)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+# //#GPT: open shoes can use painted weights without running the closed-shoe masking pass.
 def preview(cfg, req, open_window=True):
     import landmarks as lm
     rigged = Path(req["rigged"])
@@ -16,7 +98,10 @@ def preview(cfg, req, open_window=True):
         raise ValueError(t("web.motion_empty"))
     pieces = [p for p in wf.pieces(rigged) if p.stem in selected]
     shells = [p for p in pieces if wf.fitted_kind(p) in ("cuirass", "footwear") and not wf.open_shoe(p)]
-    flex = [p for p in pieces if wf.fitted_kind(p) in ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn"]]
+    flex = [p for p in pieces if wf.fitted_kind(p) in ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn","pauldron","footwear"]]
+    strength = req.get("strap_strength",100)
+    if type(strength) is not int or not 0 <= strength <= 100:
+        raise ValueError("strap_strength")
     if (not shells and not flex) or len({wf.fitted_kind(p) for p in shells}) != len(shells):
         raise ValueError(t("web.motion_empty"))
     root = Path(cfg["work_dir"]) / "motion_fit"
@@ -56,7 +141,7 @@ def preview(cfg, req, open_window=True):
     if any(signature(cfg, rigged, p) != versions[p] for p in shells):
         raise RuntimeError(t("web.eq_qa_stale"))
     result = lm.wardrobe(local, rigged, open_window=open_window, selected=selected, interior=checks,
-                         motion_source=anim)
+                         motion_source=anim, strap_strength=strength)
     if not checks:
         return result
     result["log"] = t("web.motion_done", ", ".join(f"{k} ({len(v)})" for k, v in checks.items())) + " " + result["log"]

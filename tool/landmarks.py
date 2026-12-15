@@ -14,6 +14,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 import wear_files as WF
+import wear_buckle
 import i18n
 from i18n import t as _t
 import sf3d_paths as _P  # noqa: E402
@@ -835,8 +836,9 @@ def has_magic_eyes(glb: Path) -> bool:
         return False
 
 
-# //#GPT: pass canonical slots and the selected items to the fitting room.
-def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, selected=None, interior=None, motion_source=None) -> dict:
+# //#GPT: prepare arm tracks from the actual character and chest piece copied to the motion preview.
+# //#GPT: pass resolved belt profiles to the fitting room.
+def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, selected=None, interior=None, motion_source=None, strap_strength=100) -> dict:
     """A small Godot project (work_dir/wardrobe/<stem>) with the character, every fitted piece put on through
     SF3DEquip (godot/sf3d_equip.gd) and godot/sf3d_wardrobe.gd: clips to play, pieces on/off, an orbiting camera,
     the face lines (lip-sync, face recordings: res://face, said by godot/face_curves_player.gd). Godot imports it
@@ -891,8 +893,14 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
     # the layers set by hand in the editor (a piece's .fit.json): sf3d_wardrobe.gd gives them to wear()
     layers = {p.name[:-4]: WF.layer_of(p.with_suffix(".fit.json")) for p in pieces}
     (proj / "layers.json").write_text(json.dumps({k: v for k, v in layers.items() if v is not None}), encoding="utf-8")
+    # //#GPT: send the same rigid arc as the SF3D editor, even after a manual reset.
+    buckles = {p.stem: wear_buckle.resolved(p) for p in pieces if WF.fitted_kind(p) == "belt"}
+    (proj / "buckles.json").write_bytes(json.dumps({k: v for k, v in buckles.items() if v}).encode())
     (proj / "kinds.json").write_text(json.dumps({p.stem: WF.fitted_kind(p) for p in pieces}), encoding="utf-8")
     if interior is not None:
+        import wear_motion
+        report = wear_motion.prepare_tracks(proj, pieces, interior, selected, strap_strength)
+        note += wear_motion.strap_note(report)
         (proj / "lining.json").write_text(json.dumps(list(interior)), encoding="utf-8")
         for item, keys in interior.items():
             dest = proj / f"wear_{item}.mask.json"
@@ -904,7 +912,7 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
         (proj / "fist.json").write_text(json.dumps(fist), encoding="utf-8")
     else:
         (proj / "fist.json").unlink(missing_ok=True)
-    for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_outfit_cache.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
+    for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_outfit_cache.gd", "sf3d_arm_tracks.gd", "sf3d_head_clearance.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
         (proj / gd).write_text(i18n.fill((ROOT / "godot" / gd).read_text(encoding="utf-8")), encoding="utf-8")
     _face_lines_to(proj, lines)
     (proj / "project.godot").write_text(f"""config_version=5

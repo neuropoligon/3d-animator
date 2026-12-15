@@ -46,6 +46,7 @@ static func skeleton_of(node: Node) -> Skeleton3D:
 ## mask: the body it hides (default: <piece>.mask.json beside the piece's file).
 ## layer: its layer set by hand (its .fit.json «layer»), else (-1) by its kind (LAYER).
 # //#GPT: accept a fitted slot without renaming user assets.
+# //#GPT: bind the resolved SF3D arc to the item before computing the belt fit.
 static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0, fitted_kind := "") -> Array[MeshInstance3D]:
 	var out: Array[MeshInstance3D] = []
 	var skel := skeleton_of(character)
@@ -111,6 +112,11 @@ static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0,
 	for mi in out:
 		mi.set_meta("sf3d_kind", kind)
 		mi.set_meta("sf3d_src", piece.resource_path)
+		if kind == "belt" and character.has_meta("sf3d_buckles"):
+			var id := piece.resource_path.get_file().get_basename().trim_prefix("wear_")
+			var arcs: Dictionary = character.get_meta("sf3d_buckles")
+			if arcs.has(id):
+				mi.set_meta("sf3d_buckle", arcs[id])
 	for mi in out:   # brows, lashes: fine hairs on the face - no shadows (a card's whole shape fell on the cheek)
 		if kind in ["brows", "lashes"] or String(mi.name).begins_with("brows") or String(mi.name).begins_with("lashes"):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1897,7 +1903,7 @@ static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, array
 
 ## The body's meshes without the triangles whose three corners every shown piece's mask hides (the full mesh is kept
 ## aside, so pieces can come off again).
-# //#GPT: reuse a completed body cut while refreshing cloth and joint limits on every change.
+# //#GPT: mark the shoulder region in rest space so only armhole cuts get extra lining.
 static func _hide_body(character: Node) -> void:
 	var skel := skeleton_of(character)
 	if skel == null:
@@ -1906,6 +1912,7 @@ static func _hide_body(character: Node) -> void:
 	if cache and cache.building:
 		return
 	var lining := {}
+	var armholes := false
 	var boots := {}
 	var greaves := {}
 	var head_hide := {}
@@ -1935,6 +1942,8 @@ static func _hide_body(character: Node) -> void:
 				var marked := node.has_meta("sf3d_line_cut")
 				if marked or kind in ["greave", "pauldron"]:
 					lining.merge(node.get_meta("sf3d_mask"))
+				if marked and kind == "cuirass":
+					armholes = true
 				if marked and kind == "footwear":
 					boots.merge(node.get_meta("sf3d_mask"))
 				elif kind == "greave":
@@ -1975,6 +1984,16 @@ static func _hide_body(character: Node) -> void:
 			am.blend_shape_mode = (full as ArrayMesh).blend_shape_mode
 		var taken := 0
 		var seams := []
+		var pits := []
+		if armholes:
+			var local := _relative(skel,mi).affine_inverse()
+			for side in ["left","right"]:
+				var arm := _bone_named(skel,side+"arm")
+				var elbow := _bone_named(skel,side+"forearm")
+				if arm >= 0 and elbow >= 0:
+					var centre: Vector3 = local * skel.get_bone_global_rest(arm).origin
+					var end: Vector3 = local * skel.get_bone_global_rest(elbow).origin
+					pits.append([centre,centre.distance_squared_to(end)*0.82])
 		var slots := _bind_slots(mi, skel) if not weld.is_empty() else {}
 		for s in full.get_surface_count():
 			var arrays := full.surface_get_arrays(s)
@@ -2000,6 +2019,11 @@ static func _hide_body(character: Node) -> void:
 							eligible[i] |= 2
 						if _in_mask(greaves, verts[i]):
 							eligible[i] |= 4
+					if eligible[i] != 0:
+						for pit in pits:
+							if verts[i].distance_squared_to(pit[0]) < pit[1]:
+								eligible[i] |= 8
+								break
 				seams.append([s, idx, eligible])
 			if not weld.is_empty() and arrays[Mesh.ARRAY_BONES] != null and arrays[Mesh.ARRAY_WEIGHTS] != null:
 				var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]   # (welded to a plate: its weights there - at rest, before the moves)
@@ -2084,6 +2108,24 @@ const BAND_TILT := 0.35   # across per along at most, a band pulled tight (stiff
 const BAND_SPAN := 150.0   # mm along the body at most for a band (a quiver's strap from a shoulder to the hip goes round half of it)
 
 
+# //#GPT: use the configured belt layer, never the temporary shader offset of a prior outfit.
+static func _cinch_level(mi) -> float:
+	var kind := String(mi.get_meta("sf3d_kind", ""))
+	if kind == "sheath":
+		return INF
+	var layer := float(mi.get_meta("sf3d_layer", LAYER.get(kind, 0.0)))
+	return float(mi.get_meta("sf3d_layer0", layer)) if kind == "belt" else layer
+
+
+# //#GPT: both radial passes must agree on which surfaces can support a waist belt.
+static func _supports_band(mi, level: float) -> bool:
+	if is_inf(level):
+		return true
+	var kind := String(mi.get_meta("sf3d_kind", ""))
+	return (kind in CINCH_SOFT or kind in ["cuirass", "torso", "fauld", "hips", "tassets"]) and _cinch_level(mi) < level
+
+
+# //#GPT: solve separate bands in layer order, restoring the as-made mesh before each wardrobe change.
 static func _cinch(skel: Skeleton3D) -> void:
 	if skel == null:
 		return
@@ -2099,39 +2141,35 @@ static func _cinch(skel: Skeleton3D) -> void:
 	for mi in soft + belts:   # (as made first)
 		if not mi.has_meta("sf3d_cinch_base"):
 			mi.set_meta("sf3d_cinch_base", mi.get_meta("sf3d_full_mesh") if mi.has_meta("sf3d_full_mesh") else _as_made(mi))   # (not pressed: _press_cloth)
-	var lay := func(mi) -> float: return 99.0 if String(mi.get_meta("sf3d_kind")) == "sheath" else float(mi.get_meta("sf3d_layer", LAYER.get(String(mi.get_meta("sf3d_kind")), 0.0)))   # (a sheath: over all)
-	soft.sort_custom(func(x, y): return lay.call(x) < lay.call(y))   # (inside first: each lies over those under it)
-	var shown := belts.filter(func(bt): return bt.visible)
-	var ctx := {}
-	if not shown.is_empty():
-		var hips := _bone_named(skel, "hips")
-		var neck := _bone_named(skel, "neck")
-		if hips >= 0 and neck >= 0:
-			var a := skel.get_bone_global_rest(hips).origin
-			var b := skel.get_bone_global_rest(neck).origin
-			if a.distance_to(b) > 1e-4:
-				var u := (b - a).normalized()
-				var p1 := (Vector3.FORWARD if absf(u.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT)
-				p1 = (p1 - u * p1.dot(u)).normalized()
-				ctx = _cinch_ctx({"a": a, "u": u, "p1": p1, "p2": u.cross(p1), "mm": _height(skel) / 1.75 / 1000.0}, shown)
-				if not ctx.is_empty():
-					_tight(skel, ctx, soft)
-	var low := 99.0
-	for bt in shown:
-		low = minf(low, lay.call(bt))
-	var under := soft.filter(func(mi): return not ctx.is_empty() and mi.visible and lay.call(mi) < low)
-	var presses := _cinch_press(skel, under, ctx) if not under.is_empty() else []
-	for mi in soft:
-		var base: Mesh = mi.get_meta("sf3d_cinch_base")
-		var q := under.find(mi)
-		_set_mesh(mi, base if q < 0 else _cinch_mesh(skel, mi, base, ctx, presses[q]))
-	# the belts and sheaths out over what is under them (made over one layer, worn over three): a band way round by way
-	# round, what hangs from it whole
+		_set_mesh(mi, mi.get_meta("sf3d_cinch_base"))
+	var groups := {}
 	for bt in belts:
-		_set_mesh(bt, bt.get_meta("sf3d_cinch_base"))
-	var ax2: Dictionary = ctx["ax"] if not ctx.is_empty() else _torso_axis(skel)
-	if not shown.is_empty() and not ax2.is_empty():
-		_items_over(skel, shown, ax2, ctx)
+		if bt.visible:
+			var level := _cinch_level(bt)
+			if not groups.has(level):
+				groups[level] = []
+			groups[level].append(bt)
+	var levels := groups.keys()
+	levels.sort()
+	soft.sort_custom(func(x, y): return _cinch_level(x) < _cinch_level(y))
+	var ax := _torso_axis(skel)
+	var pressed := {}
+	for level in levels:
+		if ax.is_empty():
+			break
+		var shown: Array = groups[level]
+		var ctx := _cinch_ctx(ax, shown)
+		if not ctx.is_empty():
+			_tight(skel, ctx, soft, level)
+			var under := soft.filter(func(mi): return mi.visible and _supports_band(mi, level))
+			if not under.is_empty():
+				var presses := _cinch_press(skel, under, ctx)
+				for q in under.size():
+					var mi = under[q]
+					if not pressed.has(mi):
+						_set_mesh(mi, _cinch_mesh(skel, mi, mi.get_meta("sf3d_cinch_base"), ctx, presses[q]))
+						pressed[mi] = true
+		_items_over(skel, shown, ax, ctx, level)
 	_hide_pieces(skel)
 
 
@@ -2205,7 +2243,39 @@ static func _is_body_surface(mi: Node) -> bool:
 	return not (nm.begins_with("MagicEye_") or nm.begins_with("MagicHalo_") or nm.begins_with("EyeSocket_"))
 
 
-static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx := {}) -> void:
+# //#GPT: use SF3D's rigid sector in GLB coordinates. Ease back into the flexible band over 14 degrees.
+static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: PackedInt32Array, dirs: PackedVector3Array, moves: PackedFloat32Array) -> void:
+	var arc: Dictionary = it.get_meta("sf3d_buckle")
+	var angle := deg_to_rad(float(arc.angle))
+	var inv := it.transform.affine_inverse()
+	var normal := (it.transform.basis * Vector3(sin(angle), 0, cos(angle))).normalized()
+	var shift := Vector3.ZERO
+	var outer := -INF
+	var count := 0
+	var weights := {}
+	for k in band:
+		var p: Vector3 = inv * points[k]
+		var a := atan2(p.x - float(arc.cx), p.z - float(arc.cz))
+		var d := absf(rad_to_deg(angle_difference(angle, a))) - float(arc.width) * 0.5
+		if d < 14.0:
+			weights[k] = 1.0 - smoothstep(0.0, 14.0, d)
+		if d <= 0.0:
+			var delta := dirs[k] * moves[k]
+			shift += delta
+			outer = maxf(outer, delta.dot(normal))
+			count += 1
+	if count == 0:
+		return
+	shift /= count
+	shift += normal * (outer - shift.dot(normal))
+	for k in weights:
+		var delta := (dirs[k] * moves[k]).lerp(shift, weights[k])
+		dirs[k] = delta.normalized()
+		moves[k] = delta.length()
+
+
+# //#GPT: exclude outside garments from the belt clearance map.
+static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dictionary, level: float) -> void:
 	var mm: float = ax["mm"]
 	var NA := CINCH_NA
 	var ds := 4.0 * mm
@@ -2245,7 +2315,7 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx := {
 	for node in skel.get_children():
 		if node is MeshInstance3D and node.has_meta("sf3d_piece") and node.visible and not node in items and not node.has_meta("sf3d_hold"):
 			var kd := String(node.get_meta("sf3d_kind", ""))
-			if kd in OVER_SKIP:
+			if kd in OVER_SKIP or not _supports_band(node, level):
 				continue
 			var sft: bool = kd in CINCH_SOFT or (kd == "tassets" and "mail" in String(node.name).to_lower())
 			add.call(node.get_meta("sf3d_full_mesh") if node.has_meta("sf3d_full_mesh") else node.mesh, node.transform, float(node.get_meta("sf3d_layer", 0.0)), sft)
@@ -2448,6 +2518,8 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx := {
 				for k in ks:
 					move[k] = clampf(mk, -40.0 * mm, OVER_MAX * mm)
 					dirs[k] = dk
+		if grp.size() == 1 and grp[0].has_meta("sf3d_buckle"):
+			_buckle_shift(grp[0], P, bandk, dirs, move)
 		var n0: int = sizes[0]
 		for k in range(n0, n):   # (an arrow: as the main mesh's point nearest to it)
 			var best := 0
@@ -2513,7 +2585,7 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx := {
 				if not it.has_meta("sf3d_layer0"):
 					it.set_meta("sf3d_layer0", float(it.get_meta("sf3d_layer", LAYER.get(String(it.get_meta("sf3d_kind")), -1.0))))
 				var l0: float = it.get_meta("sf3d_layer0")
-				var ly := maxf(l0, over) if over >= 0.0 else l0
+				var ly := maxf(l0, over) if is_inf(level) and over >= 0.0 else l0
 				if ly >= 0.0:
 					it.set_meta("sf3d_layer", ly)
 					var has := false
@@ -2931,7 +3003,8 @@ static func _band_roots(ax: Dictionary, m: Mesh, tr: Transform3D, isl: PackedInt
 # middle not under its edges' line; and the wall the clothes are pressed in under from it (out of it at a slant up to
 # CINCH_TAPER above and below). The user, 2026-11-28: «the belt in a half circle, as the belt with a pouch - smoothly
 # round the waist»; «the body's slope: the belt's upper edge on the clothes, not standing square to the ground»
-static func _tight(skel: Skeleton3D, ctx: Dictionary, soft: Array) -> void:
+# //#GPT: count only eligible lower layers in band thickness.
+static func _tight(skel: Skeleton3D, ctx: Dictionary, soft: Array, level: float) -> void:
 	var ax: Dictionary = ctx["ax"]
 	var mm: float = ctx["mm"]
 	var ds: float = ctx["ds"]
@@ -2961,7 +3034,7 @@ static func _tight(skel: Skeleton3D, ctx: Dictionary, soft: Array) -> void:
 		if not (node is MeshInstance3D and node.has_meta("sf3d_piece") and node.visible) or node.has_meta("sf3d_hold"):
 			continue
 		var kind := String(node.get_meta("sf3d_kind", ""))
-		if kind in OVER_SKIP or kind in CINCH_BELTS:
+		if kind in OVER_SKIP or kind in CINCH_BELTS or not _supports_band(node, level):
 			continue
 		var m: Mesh = node.get_meta("sf3d_cinch_base") if node.has_meta("sf3d_cinch_base") else (node.get_meta("sf3d_full_mesh") if node.has_meta("sf3d_full_mesh") else node.mesh)
 		if not node in soft:

@@ -3,7 +3,7 @@
 // check in motion over the clips, the Godot fitting room), the Fitting room (the character in all its pieces) and
 // Release (the character's pieces in a table).
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Checkbox, Group, Progress, ScrollArea, Stack, Table, Text, Title, UnstyledButton } from '@mantine/core';
+import { Alert, Badge, Button, Checkbox, Group, Progress, ScrollArea, Slider, Stack, Table, Text, Title, UnstyledButton } from '@mantine/core';
 import { IconFolder, IconRefresh } from '@tabler/icons-react';
 import { fileUrl, get, live, post, useStore, type TaskSummary } from '../api';
 import { useI18n } from '../i18n';
@@ -11,6 +11,7 @@ import PieceIcon from '../components/PieceIcon';
 import LoadingVeil from '../components/LoadingVeil';
 import { ZoomImage } from '../components/Zoom';
 import Viewer3D from '../components/Viewer3D';
+import ZoneEditor from './ZoneEditor';
 
 export interface PieceOn { piece: string | null; style: string | null; label: string; item: string }
 export interface CatBlock { title: string; hair: boolean; items: { piece: string; style: string | null; label: string }[] }
@@ -81,12 +82,14 @@ export function CatalogPage({ catalog, made, current, pick, open, back }:
 // finished GLB, cut by the knife; hair and beards too) on the rigged character in one view, each shown or hidden; the
 // same set in the Godot fitting room - the editor's own «room» button (Check and Release press it too).
 //#GPT: persist selection per rig and bypass the hidden editor draft.
-//#GPT: allow joint previews without a closed body mask.
+//#GPT: enable painting for imported or generated items, including open footwear.
 export function FittingPage({ rigged, made, hair, open, fit }:
   { rigged: string; made: Made | null; hair: Made | null; fit: (item: string) => void; open: (item: string) => void }) {
   const { t } = useI18n();
   const rows = [...(made?.rows ?? []), ...(hair?.rows ?? [])];
   const storage = 'sf3d.outfit.' + rigged;
+  const [paint,setPaint] = useState<MadeRow|null>(null);
+  const [strapStrength, setStrapStrength] = useState(100);
   const [off, setOff] = useState<Record<string, boolean>>(() => {
     try { return JSON.parse(localStorage.getItem(storage) || '{}') || {}; } catch { return {}; }
   });
@@ -98,12 +101,12 @@ export function FittingPage({ rigged, made, hair, open, fit }:
   const motion = latest(tasks, rigged, '', 'motion_fit');
   const pending = motion?.status === 'queued' || motion?.status === 'running';
   const shells = rows.filter(r => !off[r.item] && !r.openShoe && ['cuirass', 'footwear'].includes(r.piece || ''));
-  const flexible = rows.some(r => !off[r.item] && ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn"].includes(r.piece || ''));
+  const flexible = rows.some(r => !off[r.item] && ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn","pauldron","footwear"].includes(r.piece || ''));
   const valid = (flexible || shells.length > 0) && new Set(shells.map(r => r.piece)).size === shells.length;
   const room = async (fit = false) => {
     setOpening(true); setMessage('');
     try {
-      const r = await post<{ log?: string }>('/api/equip/action', { action: fit ? 'motion_fit' : 'wardrobe', rigged, selected, id: Date.now() });
+      const r = await post<{ log?: string }>('/api/equip/action', { action: fit ? 'motion_fit' : 'wardrobe', rigged, selected, strap_strength: strapStrength, id: Date.now() });
       setMessage(r.log || '');
     } catch (e) { setMessage(String(e)); } finally { setOpening(false); }
   };
@@ -111,6 +114,7 @@ export function FittingPage({ rigged, made, hair, open, fit }:
   const all = rows.length > 0 && rows.every((r) => !off[r.item]);
   return (
     <div className="fitting">
+      {paint && <ZoneEditor rigged={rigged} row={paint} close={()=>setPaint(null)} />}
       <div className="fitting-view">
         <Viewer3D url={fileUrl(rigged)} extras={extras} empty={t('web.need_character')} />
       </div>
@@ -124,6 +128,14 @@ export function FittingPage({ rigged, made, hair, open, fit }:
             {made?.folder && <Button size="xs" variant="subtle" color="gray" leftSection={<IconFolder size={14} />}
               onClick={() => post('/api/open', { path: made.folder })}>{t('web.eq_rel_folder')}</Button>}
           </Group>
+          {rows.some(r => !off[r.item] && ['cuirass','pauldron','footwear'].includes(r.piece || '')) && (
+            <Stack gap={4}>
+              <Text size="xs">{t('web.strap_fit')} · {strapStrength}%</Text>
+              <Slider value={strapStrength} onChange={setStrapStrength} step={5} disabled={pending}
+                thumbLabel={t('web.strap_fit')} label={v => v + '%'} />
+              <Text size="xs" c="dimmed">{t('web.strap_hint')}</Text>
+            </Stack>
+          )}
           <Button size="xs" variant="light" disabled={!made || !hair || !valid || opening} loading={pending}
             onClick={() => room(true)}>{t('web.motion_fit')}</Button>
           <Text size="xs" c="dimmed">{t(pending ? 'web.motion_running' : valid ? 'web.motion_tip' : 'web.motion_empty')}</Text>
@@ -138,6 +150,8 @@ export function FittingPage({ rigged, made, hair, open, fit }:
               <Checkbox size="xs" checked={!off[r.item]} onChange={(e) => { const v = e.currentTarget.checked; setOff((o) => ({ ...o, [r.item]: !v })); }}
                 label={<Group gap={6} wrap="nowrap"><PieceIcon piece={r.piece} style={r.style} size={22} />
                   <span><Text size="sm" span fw={500}>{r.item}</Text> <Text size="xs" span c="dimmed">{r.label}{r.layer != null ? ` · ${t('web.eq_rel_layer')} ${r.layer}` : ''}</Text></span></Group>} />
+              {['cuirass','pauldron','footwear'].includes(r.piece||'') &&
+                <Button size="compact-xs" variant="light" onClick={()=>setPaint(r)}>{t('web.zones')}</Button>}
               {r.editable ? <Button size="compact-xs" variant="subtle" onClick={() => open(r.item)}>{t('web.eq_rel_open')}</Button>
                 : r.canFit && <Button size="compact-xs" variant="subtle" onClick={() => fit(r.item)}>{t('web.eq_refit')}</Button>}
             </Group>))}

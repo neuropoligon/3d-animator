@@ -25,6 +25,7 @@ import landmarks as LM
 import matlib
 import texgen_ai
 import wear_files as WF
+import wear_buckle
 
 ROOT = Path(__file__).resolve().parent
 EDITOR = ROOT / "armour_gen_editor.html"
@@ -356,11 +357,13 @@ def saved(rigged: Path) -> list:
 
 
 # //#GPT: use the same fitted slots in the workshop and Godot.
+# //#GPT: compute rest profiles only for waist belts.
 def worn(rigged: Path) -> list:
     """Every piece put on the character so far (made here or fitted in «Armour»): [{item, glb, piece, layer}] — the
     editor shows them and fits a new piece over the ones ticked (under the ones that go over it: a cuirass over a skirt,
     by their layers)."""
-    return [{"item": f.name[:-4], "glb": f.resolve().as_posix(), "v": int(f.stat().st_mtime), "piece": WF.fitted_kind(f),
+    return [{"item": f.name[:-4], "glb": f.resolve().as_posix(), "v": int(f.stat().st_mtime), "piece": (kind := WF.fitted_kind(f)),
+             **({"buckle": wear_buckle.profile(f)} if kind == "belt" else {}),
              "mask": f.with_suffix(".mask.json").resolve().as_posix() if f.with_suffix(".mask.json").exists() else None,
              "layer": WF.layer_of(f.with_suffix(".fit.json")), "open": WF.open_shoe(f)}
             for f in WF.pieces(rigged)]
@@ -718,8 +721,11 @@ def _face_marks(rigged: Path) -> dict:
         return {}
 
 
+# //#GPT: share the saved-belt fit with both the web and standalone procedural editors.
 def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
     page = i18n.fill(EDITOR.read_text(encoding="utf-8"))
+    page = page.replace("/*@@BUCKLE_UI@@*/", i18n.fill((ROOT / "buckle_ui.js").read_text(encoding="utf-8")))
+    page = page.replace("/*@@BELT_SEAT@@*/", (ROOT / "belt_seat.js").read_text(encoding="utf-8"))
     data = {"rigged": rigged.resolve().as_posix(), "rigged_v": int(rigged.stat().st_mtime), "stem": LM._stem(rigged),
             "status_dir": WF.status_dir(None, rigged).resolve().as_posix(),   # where the answers to the page go
             "target": TARGET_ID, "go": GO_ID, "names": {n: LM.bone_names(n) for n in ("mixamo", "godot")},
@@ -886,6 +892,7 @@ def made_preview(cfg, req) -> dict:
 
 
 # //#GPT: snapshot the generator mask independently of subsequent manual edits.
+# //#GPT: preserve the manual arc during rebuilds and refresh the detector after generation.
 def generate(cfg, req) -> dict:
     """The editor's request {rigged, item, piece, sides, params, mesh}: Blender finishes the piece, it is put on."""
     rigged = Path(req["rigged"])
@@ -991,6 +998,7 @@ def generate(cfg, req) -> dict:
         {"item": item, "src": f"{item}.src.glb", "saved": datetime.now().isoformat(timespec="seconds"),
          "procedural": {"piece": piece, "sides": sides, "params": params, "style": req.get("style")},
          "state": {"part": PIECES[piece][4], "under": [str(x) for x in req.get("under") or []]},
+         **(wear_buckle.settings(WF.path(rigged, item, ".fit.json", piece)) if piece == "belt" else {}),
          **({"layer": layer} if layer is not None else {})}, ensure_ascii=False, indent=1),
         encoding="utf-8")
     shots = [str(work / f"preview_{v}.png") for v in ("front", "side", "close") if (work / f"preview_{v}.png").exists()]
@@ -1000,7 +1008,8 @@ def generate(cfg, req) -> dict:
     if info.get("over_clothes"):
         msg += "\n" + _t("ag.over_clothes")
     mask = WF.path(rigged, item, ".mask.json", piece)
-    return {"ok": True, "log": msg, "glb": out.resolve().as_posix(), "mask": mask.resolve().as_posix() if mask.exists() else None, "shots": shots}
+    return {"ok": True, "log": msg, "glb": out.resolve().as_posix(), "mask": mask.resolve().as_posix() if mask.exists() else None,
+            **({"buckle": wear_buckle.profile(out)} if piece == "belt" else {}), "shots": shots}
 
 
 # //#GPT: do not launch a second interactive room or accept an old bake after a failed subprocess.
@@ -1145,6 +1154,7 @@ def _bake_write(rigged: Path, b: dict):
          "running": b["running"], "stopped": b["stopped"]}, ensure_ascii=False), encoding="utf-8")
 
 
+# //#GPT: propagate detected buckle changes through layered rebuilds.
 def _bake_run(cfg, rigged: Path, b: dict):
     while True:
         with _BAKE_LOCK:
@@ -1160,7 +1170,7 @@ def _bake_run(cfg, rigged: Path, b: dict):
         except Exception as e:  # noqa: BLE001  (the next ones still go)
             res = {"ok": False, "log": _t("lm.error", e)}
         with _BAKE_LOCK:
-            b["done"].append({"item": job["item"], "ok": bool(res.get("ok")), "log": res.get("log", ""), "glb": res.get("glb"), "mask": res.get("mask")})
+            b["done"].append({"item": job["item"], "ok": bool(res.get("ok")), "log": res.get("log", ""), "glb": res.get("glb"), "mask": res.get("mask"), "buckle": res.get("buckle")})
 
 
 def bake(cfg, req) -> dict:
@@ -1183,6 +1193,7 @@ def bake(cfg, req) -> dict:
     return {"ok": True, "log": _t("ag.bake_queued", req["job"].get("item"))}
 
 
+# //#GPT: store the arc independently of layer overrides and report validation failures.
 def handle(cfg, text):
     """A request from the editor page. The answer also goes to a status file next to the character, which the page
     waits for: work/status/<model>/<stem>_wear_<item>.wear.json (the Godot fitting room: LM.wear's own, <stem>_wardrobe.wear.json).
@@ -1237,6 +1248,25 @@ def handle(cfg, text):
         except Exception as e:  # noqa: BLE001
             res = {"ok": False, "log": _t("lm.error", e)}
         WF.status(cfg, rigged, "_" + req["action"]).write_text(json.dumps({"id": req.get("id"), **res}, ensure_ascii=False), encoding="utf-8")
+        return res["log"], None
+    if req.get("action") == "buckle_save":
+        rigged = Path(req["rigged"])
+        try:
+            item = str(req.get("item") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", item) or WF.fitted_kind(WF.path(rigged, item, ".glb")) != "belt":
+                raise ValueError(item)
+            fit = WF.path(rigged, item, ".fit.json")
+            data = json.loads(fit.read_bytes())
+            value = wear_buckle.validate(req["buckle"])
+            if value is None:
+                data.pop("buckle", None)
+            else:
+                data["buckle"] = value
+            fit.write_bytes(json.dumps(data, ensure_ascii=False, indent=1).encode())
+            res = {"ok": True, "log": _t("ag.buckle_saved", item)}
+        except Exception as exc:
+            res = {"ok": False, "log": _t("lm.error", exc)}
+        WF.status(cfg, rigged, "_buckle_save").write_bytes(json.dumps({"id": req.get("id"), **res}).encode())
         return res["log"], None
     if req.get("action") == "layer_save":   # a piece's layer set by hand (null: by its kind again); <stem>_layer_save.wear.json
         rigged = Path(req["rigged"])

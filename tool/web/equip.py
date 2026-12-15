@@ -30,10 +30,11 @@ def _ag():
     return AG
 
 
+# //#GPT: the generator shares the equipment control adapter.
 def page(rigged: str) -> str:
     cfg = T.load_config()
     r = Path(rigged)
-    return inject(_ag().editor_page(r, Path(cfg["export_dir"]) / "decals"), css=[ADAPTER_CSS], js=[ADAPTER_JS, THUMBS_JS])
+    return inject(_ag().editor_page(r, Path(cfg["export_dir"]) / "decals"), css=[ADAPTER_CSS], js=[ADAPTER_JS, THUMBS_JS], equipment=True)
 
 
 def _shots(shots) -> list:
@@ -47,8 +48,12 @@ def _shots(shots) -> list:
 
 
 # //#GPT: use the existing task queue for the optional, isolated motion check.
+# //#GPT: load/save vertex roles through the existing serial equipment queue.
 def run(text: str) -> dict:
     req = json.loads(text)
+    if req.get("action") in ("zones_load", "zones_save", "zones_suggest"):
+        import wear_zones
+        return wear_zones.action(req)
     if req.get("action") == "motion_fit":
         import wear_motion
         return wear_motion.preview(T.load_config(), req)

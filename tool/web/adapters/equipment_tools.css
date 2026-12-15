@@ -1,0 +1,32 @@
+/* Scoped to the web fitting and generator panels. */
+#wearPanel .eqFold, #groups .eqFold, #groups .eqMiss, .eqTools[hidden], #wearPanel .eqPair[hidden] {display:none!important}
+#wearPanel { width:min(304px,calc(100vw - 42px)); padding:10px; scrollbar-gutter:stable; }
+#wearPanel > * { flex-shrink:0; min-width:0 }
+#wearPanel select {width:100%; min-width:0; text-overflow:ellipsis }
+#wearPanel .wtiles {grid-template-columns:repeat(2,minmax(0,1fr));max-height:168px}
+#wearPanel .wtile {padding:5px 22px 5px 4px;justify-content:center;min-height:28px}
+#wearPanel .wtile i.wdel {top:4px}
+#wearPanel #wFit {width:100%;padding:7px;border-color:var(--accent);color:var(--accent)}
+#wearPanel #wFit:hover {color:var(--accent-fg);background:var(--accent)}
+#wearPanel .eqSection { display:flex; justify-content:space-between; align-items:center; background:var(--panel); padding:8px;
+  font-size:13px;font-weight:600; color:var(--fg); border:1px solid var(--line); text-align:left }
+#wearPanel .eqSection[hidden] {display:none!important}
+#wearPanel .eqSection::after {content:'+';color:var(--accent)}
+#wearPanel .eqSection[aria-expanded=true]::after {content:'−'}
+#wearPanel .eqSection[aria-expanded=true] {border-left:3px solid var(--accent)}
+#wearPanel .eqPair {display:grid;grid-template-columns: minmax(0,1fr) 68px; gap:8px;align-items:center}
+#wearPanel .eqRange {min-width:0;font-size:12px}
+#wearPanel .eqRange input {width:100%;margin:2px 0;accent-color:var(--accent)}
+#wearPanel .eqValue {width:100%;box-sizing:border-box;font:12px var(--ui);font-variant-numeric:tabular-nums;padding:5px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--fg)}
+#wearPanel .eqActions {position:sticky;bottom:-10px;background:var(--panel);z-index:3;padding:8px 0;border-top:1px solid var(--line)}
+#wearPanel .eqActions button {flex:1;padding:6px 4px;font-size:12px}
+#rail .eqTools {display:grid;grid-template-columns:1fr 1fr;gap:6px;position:sticky;top:0;z-index:5;padding:9px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.eqTools input,.eqTools small {grid-column:1/-1}
+.eqTools input {box-sizing:border-box;width:100%;padding:7px 10px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:5px;font:13px var(--ui)}
+.eqTools input:focus {outline:1px solid var(--accent)}
+#rail .eqTool {font-size:12px;padding:5px 8px}
+#rail .eqTool[aria-pressed=true], #rail .eqMore {color:var(--accent)}
+#rail .eqMore {width:100%;margin:4px 0 6px}
+#groups.eqShort .sl:not(:focus-within) .inf {display:none}
+#groups .sl {margin:9px 0}
+#groups .sl .val {font-weight:600}

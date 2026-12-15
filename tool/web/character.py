@@ -382,13 +382,14 @@ def wear_ids() -> tuple:
     return LM.WEAR_ID + "_tab", LM.WEAR_GO + "_tab", LM.TARGET_ID + "_wear"
 
 
+# //#GPT: equip the finished-item editor with grouped controls.
 def wear_page(value: str) -> str:
     """«Броня»: the markup editor's armour mode on the current character - a finished GLB piece placed and put on."""
     rigged = (UI._char_files(value) or {}).get("rigged")
     if not rigged or not LM.is_rig(rigged):
         raise ValueError(_t("lm.wear_needs_landmarks"))
     ids = wear_ids()
-    return inject(LM.editor_page(Path(rigged), LM.rig_state(Path(rigged)), Path(rigged), mode="wear", wear_ids=ids[:2], target=ids[2]))
+    return inject(LM.editor_page(Path(rigged), LM.rig_state(Path(rigged)), Path(rigged), mode="wear", wear_ids=ids[:2], target=ids[2]), equipment=True)
 
 
 def wear_task(text: str):

@@ -39,7 +39,10 @@ var covers := []
 var h: float
 
 # //#GPT: leave unlabelled metal rigid, allow a soft slot even on a single-material AI mesh.
+# //#GPT: the generator also calls the main fabric panel "plate" on clothing.
 static func soft(kind: String, label: String) -> bool:
+	if kind in ["trousers","undercloth"] and label.to_lower().begins_with(kind + "_") and label.to_lower().ends_with("_plate"):
+		return true
 	var tag := label.to_lower().get_slice("_",label.count("_"))
 	return tag in ["mail","cloth","fabric","leather","strap"] or (kind in FABRIC and tag not in ["plate","metal","steel","buckle"])
 

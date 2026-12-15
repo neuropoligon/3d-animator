@@ -1,6 +1,7 @@
 extends RefCounted
 ## Preview only. Cover the cut with three rings of fabric, keeping the body's exact skin weights at the seam.
 const RINGS := 3
+const ARMHOLE_RINGS := 10
 # //#GPT: gather the same source vertices for every channel, including four/eight skin weights and shape tangents.
 static func compact(arrays: Array, ids: PackedInt32Array, count: int) -> void:
 	for attr in Mesh.ARRAY_INDEX:
@@ -20,7 +21,7 @@ static func compact(arrays: Array, ids: PackedInt32Array, count: int) -> void:
 					dst[i * stride + j] = src[offset + j]
 		arrays[attr] = dst
 
-# //#GPT: also seed lining where two hidden masks meet, even without any exposed skin edge.
+# //#GPT: widen only the lining within the shoulder radius (bit 8), keeping the ankle unchanged.
 static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Array, eligible: PackedByteArray) -> void:
 	var arrays := mesh.surface_get_arrays(surface)
 	if arrays[Mesh.ARRAY_NORMAL] == null or mesh.get_surface_count() >= 256:
@@ -47,23 +48,39 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 	if cut.is_empty() or rim.is_empty():
 		return
 	var band := PackedInt32Array()
-	for ring in range(1, RINGS + 1):
+	var sleeves := PackedInt32Array()
+	for ring in range(1, ARMHOLE_RINGS + 1):
 		var next := {}
 		var pending := PackedInt32Array()
 		for t in cut:
 			var a := original[t]
 			var b := original[t+1]
 			var c := original[t+2]
+			if ring > RINGS and ((eligible[a] | eligible[b] | eligible[c]) & 8) == 0:
+				continue
 			if not (rim.has(verts[a]) or rim.has(verts[b]) or rim.has(verts[c])):
 				pending.append(t)
 				continue
+			var sleeve := ((eligible[a] | eligible[b] | eligible[c]) & 8) != 0
 			for i in [a,b,c]:
-				band.append(i)
+				if sleeve:
+					sleeves.append(i)
+				else:
+					band.append(i)
 				next[verts[i]] = ring
 		rim.merge(next)
 		cut = pending
-	if band.is_empty():
-		return
+	if not band.is_empty():
+		add_fabric(mesh,surface,arrays,band,rim,false)
+	if not sleeves.is_empty():
+		add_fabric(mesh,surface,mesh.surface_get_arrays(surface),sleeves,rim,true)
+
+
+# //#GPT: blend into the existing rim only on the armhole, leaving leg materials intact.
+static func add_fabric(mesh: ArrayMesh, surface: int, arrays: Array, band: PackedInt32Array, rim: Dictionary, sleeve: bool) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var source := verts
 	var shapes := mesh.surface_get_blend_shape_arrays(surface)
 	var scale := mesh.get_aabb().size.y * 0.002
 	var ids := PackedInt32Array()
@@ -84,7 +101,7 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 		var ring := int(rim.get(verts[i], 0))
 		if ring == 0:
 			continue
-		var delta := -normals[i] * scale * ring
+		var delta := -normals[i] * scale * minf(ring, RINGS)
 		verts[i] += delta
 		if mesh.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_NORMALIZED:
 			for shape in shapes:
@@ -93,6 +110,18 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 	arrays[Mesh.ARRAY_INDEX] = band
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.115, 0.09, 0.075)
+	var base := mesh.surface_get_material(surface) as StandardMaterial3D
+	if sleeve and base and arrays[Mesh.ARRAY_COLOR] == null:
+		# Fade into the existing rim using the same UVs as the body at the shared edge.
+		mat = base.duplicate()
+		mat.vertex_color_use_as_albedo = true
+		var tint := PackedColorArray()
+		tint.resize(ids.size())
+		for i in ids.size():
+			var ring := int(rim.get(source[ids[i]],0))
+			var light := lerpf(1.0,0.07,smoothstep(0.0,3.0,float(ring)))
+			tint[i] = Color(light,light,light)
+		arrays[Mesh.ARRAY_COLOR] = tint
 	mat.roughness = 0.95
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var index := mesh.get_surface_count()

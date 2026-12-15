@@ -23,7 +23,7 @@ CATS = ("armor", "clothes", "weapons")
 CLOTHES = {"undercloth", "trousers", "skirt", "tabard", "cloak", "hair", "beard", "brows", "lashes",
            "tunic", "vest", "apron", "belt", "hood", "wraps"}   # (the last six: everyday clothes)
 WEAPONS = {"weapon", "shield", "sheath"}
-SUFFIXES = (".glb", ".src.glb", ".mask.json", ".fit.json", ".base_mask.json", ".weld.json", ".clearance.json")
+SUFFIXES = (".glb", ".src.glb", ".mask.json", ".fit.json", ".base_mask.json", ".weld.json", ".clearance.json", ".zones.json")
 SURFACE_STYLES = ("mail", "scales", "lamellar", "brigandine", "splints", "quilt")   # a surface that names the piece over its material
 
 
