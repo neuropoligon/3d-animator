@@ -2560,13 +2560,16 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 						moved = true
 					if nb > 0 and wts.has(kk):
 						var e: Array = wts[kk]
-						for q in nb:
-							bones[v * nb + q] = 0
-							wgt[v * nb + q] = 0.0
-						for q in mini(nb, e[0].size()):
-							bones[v * nb + q] = _bind_of(skel, it, e[0][q])
-							wgt[v * nb + q] = e[1][q]
-						moved = true
+						# //#GPT: Normalize after truncation to the destination skin's influence count.
+						var take := mini(nb, e[0].size())
+						var total := 0.0
+						for q in take:
+							total += e[1][q]
+						if total > 1e-6:
+							for q in nb:
+								bones[v * nb + q] = _bind_of(skel, it, e[0][q]) if q < take else 0
+								wgt[v * nb + q] = e[1][q] / total if q < take else 0.0
+							moved = true
 					kk += 1
 				arrays[Mesh.ARRAY_VERTEX] = verts
 				if nb > 0:

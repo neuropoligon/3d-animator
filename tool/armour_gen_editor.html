@@ -521,15 +521,20 @@ function underRule(parts, depth, fade = MM(30)) {
     pts.forEach((q, i) => { q.n = sm[i]; });
   }
   const nearUnder = grid(under, fade);
+  //#GPT: The inner wall of a shirt fold can have its normal pointing into the shoulder.
+  const band = parts.flatMap(part=>part.acc.bandContacts || []), corrected = new Set();
   const mask = new Set(); mask.press = new Map();
   const inv = new Map();
   for (const q of pts) {
     let s = 1;
     if (!q.under) { const d = nearUnder(q.W, fade); if (d === Infinity) continue; const x = 1 - d / fade; s = x * x * (3 - 2 * x); }
     let mi = inv.get(q.o); if (!mi) { mi = q.o.matrixWorld.clone().invert(); inv.set(q.o, mi); }
-    const L0 = q.W.clone().applyMatrix4(mi), L1 = q.W.clone().addScaledVector(q.n, -depth * s).applyMatrix4(mi);
+    const normal = band.length ? shoulderPressNormal(q,band,depth) : q.n;
+    if (normal !== q.n) corrected.add(restKey(q.o,q.i));
+    const L0 = q.W.clone().applyMatrix4(mi), L1 = q.W.clone().addScaledVector(normal, -depth * s).applyMatrix4(mi);
     mask.press.set(restKey(q.o, q.i), [L1.x - L0.x, L1.y - L0.y, L1.z - L0.z]);
   }
+  if (corrected.size) parts[0].bandMoves=[...corrected].map(k=>[k,mask.press.get(k)]);
   return mask;
 }
 // a skin vertex's place in a mask: its mesh's own at rest, in thousandths (body_mask's keys)
@@ -7916,7 +7921,7 @@ function buildPiece(kind, sides, p) {
       const capPt = (f, a, extra) => { const [o, dd] = capRay(f, a); return o.clone().addScaledVector(dd, capBase(f, a) - hug(f, a) * onPlate(f, a) + lift + upLift + extra); };
       const st = MM(STRAP_T), w = Math.max(.08, p.strap_width * .5) * P.R, N = 25, gapS = MM(1.8), plateG = accGeo([acc]), plateW = weigher(fam, PB.spine1, p.rigidity);
       const outerAt = (X, Nn) => {   // the outermost of the plate and the body along -Nn from over X
-        const o = X.clone().addScaledVector(Nn, MM(60)), d = Nn.clone().negate(), hp = castOn(plateG, o, d, MM(140)), hb = castOn(bodyGeo, o, d, MM(140));
+        const o = X.clone().addScaledVector(Nn, MM(60)), d = Nn.clone().negate(), hp = castOn(plateG, o, d, MM(140)), hb = shoulderHit(o, d, MM(140));
         if (hp && (!hb || hp.distance <= hb.distance)) return { P: hp.point.clone(), plate: true, face: hb ? hb.faceIndex : -1 };
         return hb ? { P: hb.point.clone(), plate: false, face: hb.faceIndex } : null;
       };
@@ -7937,27 +7942,43 @@ function buildPiece(kind, sides, p) {
         // out), notches between rays filled; then the band's two edges and its way out from them
         const lay = [-1, 0, 1, -.5, .5].map((e) => rows.map((q) => { const h = outerAt(q.c0.clone().addScaledVector(q.B, e * w), q.N); return { off: h ? h.P.clone().sub(q.c0).dot(q.N) + gapS : 0, h }; }));
         for (const L of lay) for (let it = 0; it < 3; it++) for (let i = 1; i < N - 1; i++) L[i].off = Math.max(L[i].off, .5 * (L[i - 1].off + L[i + 1].off));
-        //#GPT: The centre of a curved shoulder can sit above the line between the two edge hits.
-        // Raise the band as a whole so the buckle and rivets use the same contact plane.
-        for (let i=0; i<N; i++) {
-          const line = t => lay[0][i].off*(1-t) + lay[2][i].off*t;
-          const crown = Math.max(0, lay[1][i].off - line(.5), lay[3][i].off - line(.25), lay[4][i].off - line(.75));
-          const lift = crown + MM(2.5)*smooth(1,5,Math.min(i,N-1-i));
-          lay[0][i].off += lift;
-          lay[2][i].off += lift;
-        }
-        const E = rows.map((q, i) => {
-          const Lp = q.c0.clone().addScaledVector(q.B, -w).addScaledVector(q.N, lay[0][i].off), Rp = q.c0.clone().addScaledVector(q.B, w).addScaledVector(q.N, lay[2][i].off);
-          let nn = q.T.clone().cross(Rp.clone().sub(Lp)).normalize(); if (nn.dot(q.N) < 0) nn.negate();
-          const m = lay[1][i].h, onP = !!(m && m.plate), face = m ? m.face : -1;
-          return { L: Lp, R: Rp, n: nn, c: Lp.clone().add(Rp).multiplyScalar(.5), direct: onP ? plateW(PC.faceAt(q.f, q.a)) : shW(face >= 0 ? face : PC.faceAt(q.f, q.a)) };
+        //#GPT: Keep the five measured columns. Smooth small notches across the band
+        // without lifting both edges to the highest point of a convex shoulder.
+        const offsets = [-1,-.5,0,.5,1], sampled = [lay[0],lay[3],lay[1],lay[4],lay[2]];
+        const E = rows.map((q,i) => {
+          const heights = sampled.map(L=>L[i].off);
+          const contact = heights.map((z,j)=>{
+            const avg = j===0 || j===4 ? z : (heights[j-1]+2*z+heights[j+1])*.25;
+            return Math.max(z,avg);
+          });
+          const points = offsets.map((x,j)=>q.c0.clone().addScaledVector(q.B,x*w)
+            .addScaledVector(q.N,contact[j]+MM(1)*smooth(1,5,Math.min(i,N-1-i))));
+          const nn = q.T.clone().cross(points[4].clone().sub(points[0])).normalize();
+          if (nn.dot(q.N)<0) nn.negate();
+          const direct = sampled.map(L=>{
+            const hit=L[i].h;
+            return hit?.plate ? plateW(PC.faceAt(q.f,q.a)) : shW(hit && hit.face>=0 ? hit.face : PC.faceAt(q.f,q.a));
+          });
+          return {points,n:nn,c:points[2],direct};
         });
-        rows.forEach((q, i) => { q.c = E[i].c; q.N = E[i].n; q.face = { direct: E[i].direct }; });
-        const len = [0]; for (let i = 1; i < N; i++) len.push(len[i - 1] + rows[i].c.distanceTo(rows[i - 1].c));
-        solid(acc, rows, [-1, 1], false, (i, j, s2) => (j ? E[i].R : E[i].L).clone().addScaledVector(E[i].n, s2 * st), LEATHER, 'strap',
-          (i, j) => [j * 2 * w / LOOK.U, len[i] / LOOK.U], (i) => ({ direct: E[i].direct }));
+        seatShoulderBand(E,plateG,st);
+        (acc.bandContacts ||= []).push(...E);
+        rows.forEach((q,i)=>{q.c=E[i].c; q.N=E[i].n; q.face={direct:E[i].direct[2]};});
+        const len = [0]; for (let i=1;i<N;i++) len.push(len[i-1]+rows[i].c.distanceTo(rows[i-1].c));
+        solid(acc,rows,offsets,false,(i,j,s2)=>E[i].points[j].clone().addScaledVector(E[i].n,s2*st),LEATHER,'strap',
+          (i,j)=>[(offsets[j]+1)*w/LOOK.U,len[i]/LOOK.U],(i,j)=>({direct:E[i].direct[j]}));
         if (p.buckle) {   // on the front, near the breastplate
-          const q = rows[5], bt = MM(BUCKLE_T), hh = w * 1.05, hl = w * .9, nn = q.N.clone(), tt = q.T.clone(), bb = tt.clone().cross(nn).normalize();
+          //#GPT: Align the rigid frame to the fitted strap across its full length.
+          const bt = MM(BUCKLE_T), hh = w * 1.05, hl = w * .9;
+          const at = d => {
+            let i=1;
+            while (i<N-1 && len[i]<d) i++;
+            return rows[i-1].c.clone().lerp(rows[i].c,Math.max(0,Math.min(1,(d-len[i-1])/Math.max(1e-8,len[i]-len[i-1]))));
+          };
+          const low=at(len[5]-hl), high=at(len[5]+hl), tt=high.clone().sub(low).normalize();
+          const bb=tt.clone().cross(rows[5].N).normalize(), nn=bb.clone().cross(tt).normalize();
+          const q={face:rows[5].face,c:rows[5].c.clone()};
+          q.c.addScaledVector(nn,Math.max(0,low.sub(q.c).dot(nn)));
           for (const s2 of [-1, 1]) box(acc, q.c.clone().addScaledVector(tt, s2 * hl).addScaledVector(nn, st + bt), [tt, bb, nn], bt, hh, bt * 1.2, DETAIL, 'buckle', q.face);
           for (const s2 of [-1, 1]) box(acc, q.c.clone().addScaledVector(bb, s2 * hh).addScaledVector(nn, st + bt), [tt, bb, nn], hl, bt, bt * 1.2, DETAIL, 'buckle', q.face);
         }
@@ -9526,6 +9547,16 @@ function rebuildNow() {
       const tu = performance.now(), dp = MM(S.p.press_in ?? PRESS_IN[S.piece]), wp = parts.find((x) => x.weld);
       const m = wp ? weldRule(parts, wp.weld, dp) : underRule(parts, dp);
       if (m) { parts[0].mask = m; parts[0].underMs = performance.now() - tu; }
+    }
+    //#GPT: Back hair lies outside the cuirass and must override the inward body press.
+    if (S.piece==='cuirass' && parts.length && S.p.sector>=300 && !parts[0].weld) {
+      const moves=backHairMask(parts);
+      if (moves.length) {
+        const mask=parts[0].mask ||= new Set();
+        mask.press ||= new Map();
+        for (const [k,d] of moves) mask.press.set(k,d);
+        parts[0].hairMoves=moves;
+      }
     }
     const pms = parts.filter((x) => x.mask);   // (gloves: each hand's)
     if (pms.length) { previewMask = pms.length > 1 ? new Set(pms.flatMap((x) => [...x.mask])) : pms[0].mask; hideBody(); }
@@ -11143,6 +11174,8 @@ function payload() {   // every part in one mesh: positions (glTF axes), faces (
     limb_keep: [...TUBED, 'cuirass'].includes(S.piece) ? (S.p.limb_keep ?? LIMB_KEEP[S.piece]) : null,
     // a cuirass, a cuisse, a rerebrace: the skin under it pressed this far into the body (mm on a man 1.75 m tall) - the belly
     // came out through a rigid cuirass's lower edge in a step (body_mask.press_under)
+    fit_moves: parts.flatMap(part=>[...(part.bandMoves || []),...(part.hairMoves || [])].map(([k,d])=>
+      [...k.split(',').map(Number), ...d.map(x=>Math.round(x*100000)/100)])),
     press_in: PRESS_IN[S.piece] != null ? (S.p.press_in ?? PRESS_IN[S.piece]) : null };
 }
 let busy = false;

@@ -116,6 +116,112 @@ function fitShoulderEdges(acc, flags, mix) {
   }
 }
 
+//#GPT: Detect a folded shell behind the neck on characters with hair sculpted into the body.
+// Require repeated body / air / inner hair / outer hair sections before changing any vertex.
+function backHairMask(parts) {
+  const neck=joint('neck'), h=HEIGHT;
+  if (!neck || !bodyGeo || !h) return [];
+  const rear = FRONT.clone().negate(), origin = neck.clone();
+  const rows=[], step=.005*h;
+  let sections=0;
+  for (let i=0;i<24;i++) {
+    const row=[];
+    for (let j=0;j<25;j++) {
+      origin.copy(neck); origin.x+=(j-12)*step; origin.y-=i*step;
+      origin.z+=.025*h;
+      const hits=castAll(origin,rear,.16*h).filter(hit=>hit.face.a<SKIN_VERTS && hit.face.b<SKIN_VERTS && hit.face.c<SKIN_VERTS);
+      const n=hits.length;
+      const valid=n>=3 && hits[n-2].distance-hits[n-3].distance>.005*h &&
+        hits[n-1].distance-hits[n-2].distance>.002*h && hits[n-2].distance>.034*h &&
+        skinOf(hits[n-1],['Neck','Head'])>.08;
+      row.push(valid ? hits[n-2].point.z : null);
+    }
+    if (row.slice(7,18).filter(z=>z!==null).length>=4) sections++;
+    rows.push(row);
+  }
+  if (sections<4) return [];
+  const plate=accGeo(parts.map(x=>x.acc));
+  const field=rows.map((row,i)=>row.map((z,j)=>{
+    if (z===null) return 0;
+    origin.copy(neck); origin.x+=(j-12)*step; origin.y-=i*step; origin.z-=.18*h;
+    const hit=castOn(plate,origin,FRONT,.21*h);
+    return hit ? Math.min(.045*h,Math.max(0,z-hit.point.z+.004*h)) : 0;
+  }));
+  const pad=field.map((row,i)=>row.map((d,j)=>{
+    for(let y=Math.max(i-2,0);y<=Math.min(i+2,23);y++)
+      for(let x=Math.max(j-2,0);x<=Math.min(j+2,24);x++) d=Math.max(d,field[y][x]);
+    return d;
+  }));
+  plate.disposeBoundsTree?.(); plate.dispose();
+  const g=blur(pad,3,false), changes=new Map(), p=new V3();
+  for (const o of charMeshes) {
+    const pos=o.geometry.attributes.position, array=o.userData.restPos || pos.array;
+    const delta=rear.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(o.matrixWorld.clone().invert()));
+    for(let k=0;k<pos.count;k++){
+      p.fromArray(array,3*k).applyMatrix4(o.matrixWorld);
+      const x=(p.x-neck.x)/step+12, y=(neck.y-p.y)/step;
+      if(x<0 || x>=24 || y < -6 || y>=23 || p.z>neck.z-.008*h) continue;
+      const j=Math.floor(x), i=Math.max(0,Math.floor(y));
+      const at=r=>g[r][j]+(g[r][j+1]-g[r][j])*(x-j);
+      const d=(at(i)+(at(i+1)-at(i))*Math.max(0,y-i))*smooth(-6,3,y)*smooth(0,4,Math.min(x,24-x,23-y));
+      if (d<.0001*h) continue;
+      const z=rows[i][j]??neck.z-.023*h;
+      const w=smooth(-.007*h,.002*h,z-p.z);
+      if (w>0) changes.set(restKey(o,k),delta.clone().multiplyScalar(d*w).toArray());
+    }
+  }
+  return [...changes];
+}
+
+//#GPT: Hair and ears rest above a strap. Look past them for shoulder contact.
+function shoulderHit(o,d,far) {
+  const first=castOn(bodyGeo,o,d,far);
+  if (!first || skinOf(first,['Head'])<.2) return first;
+  return castAll(o,d,far).find(h=>skinOf(h,['Head'])<.2);
+}
+
+//#GPT: Use the strap's outward direction for folds directly underneath it.
+function shoulderPressNormal(q,band,depth) {
+  const r=depth+MM(10);
+  let nearest=r*r, normal=q.n;
+  for (const row of band) {
+    if (q.W.distanceToSquared(row.c)>(r+row.c.distanceTo(row.points[0]))**2) continue;
+    for (const point of row.points) {
+      const d=q.W.distanceToSquared(point);
+      if (d<nearest) { nearest=d; normal=row.n; }
+    }
+  }
+  return normal;
+}
+
+//#GPT: Check between sampled rows too. A strap chord can cut through a steep
+// collar or the plate lip even when both endpoints already clear the support.
+function seatShoulderBand(rows,plate,thickness) {
+  const count=rows.length, offsets=new Float32Array(count);
+  const reach=MM(55), p=new V3(), n=new V3(), origin=new V3(), dir=new V3();
+  for(let i=0;i<count-1;i++) {
+    for(const t of [0,.5,1]) {
+      n.copy(rows[i].n).lerp(rows[i+1].n,t).normalize();
+      dir.copy(n).negate();
+      for(let j=0;j<rows[i].points.length;j++) {
+        p.copy(rows[i].points[j]).lerp(rows[i+1].points[j],t);
+        origin.copy(p).addScaledVector(n,reach);
+        for(const support of [plate,bodyGeo]) {
+          const hit=support===bodyGeo ? shoulderHit(origin,dir,reach) : castOn(support,origin,dir,reach);
+          if (!hit) continue;
+          const amount=reach-hit.distance+thickness*.5;
+          if(amount>MM(28)) continue;
+          if(t<1) offsets[i]=Math.max(offsets[i],amount);
+          if(t>0) offsets[i+1]=Math.max(offsets[i+1],amount);
+        }
+      }
+    }
+  }
+  for(let k=0;k<4;k++) for(let i=1;i<count-1;i++)
+    offsets[i]=Math.max(offsets[i],.5*(offsets[i-1]+offsets[i+1]));
+  rows.forEach((row,i)=>row.points.forEach(p=>p.addScaledVector(row.n,offsets[i])));
+}
+
 //#GPT: Test actual posed forearm and hand triangles against the generated plates before export.
 // Compact the indexed surfaces once and refit the two BVHs across the editor's test poses.
 function cuirassContacts() {

@@ -35,3 +35,31 @@ test('torso follows adjacent layers but stops at a detached surface or an arm',(
     assert.equal(torsoOutside(null,null,first,['Arm']),outer);
   }
 });
+
+//#GPT: Regression cases for an inverted shirt fold and a ridge between strap rows.
+test('folds follow the nearby band, distant vertices retain their normal',()=>{
+  const normal=new Function('MM',code+'\nreturn shoulderPressNormal;')(x=>x/1000);
+  const c=new T.Vector3(), band=[{c,points:[c],n:FRONT}];
+  const q={W:new T.Vector3(0,0,-.005),n:FRONT.clone().negate()};
+  assert.equal(normal(q,band,.01),FRONT);
+  q.W.z=-.1;
+  assert.equal(normal(q,band,.01),q.n);
+});
+test('a ridge between rows raises both rows and their centre anchors',()=>{
+  const cast=(g,p)=>g && p.x===.5 && p.y===0 ? {distance:p.z-.008} : null;
+  const seat=new Function('V3','castOn','bodyGeo','MM',code+'\nreturn seatShoulderBand;')(
+    T.Vector3,cast,null,x=>x/1000);
+  const rows=[0,1].map(x=>{
+    const points=[-1,0,1].map(y=>new T.Vector3(x,y,0));
+    return {points,c:points[1],n:FRONT};
+  });
+  seat(rows,{},.004);
+  for(const row of rows) for(const p of row.points) assert.ok(Math.abs(p.z-.010)<1e-7);
+});
+
+test('shoulder rays pass through hair but keep the closest shoulder',()=>{
+  const hair={head:.8}, shoulder={head:.03};
+  const hit=new Function('castOn','castAll','skinOf','bodyGeo',code+'\nreturn shoulderHit;')(
+    ()=>hair,()=>[hair,shoulder,{}],h=>h.head,{});
+  assert.equal(hit(null,null,.1),shoulder);
+});

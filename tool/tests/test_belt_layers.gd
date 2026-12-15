@@ -18,6 +18,27 @@ func distance(a,b):
 		result = maxf(result,a[i].distance_to(b[i]))
 	return result
 
+# //#GPT: Four or eight retained weights must still sum to one after each layer change.
+func weight_error(belt) -> float:
+	var worst := 0.0
+	for mi in belt:
+		for i in mi.mesh.get_surface_count():
+			var arrays = mi.mesh.surface_get_arrays(i)
+			var weights = arrays[Mesh.ARRAY_WEIGHTS]
+			var count = arrays[Mesh.ARRAY_VERTEX].size()
+			if weights == null or count == 0 or weights.size() not in [count*4, count*8]:
+				return INF
+			var stride: int = weights.size() / count
+			for v in count:
+				var total := 0.0
+				for j in stride:
+					var w: float = weights[v*stride+j]
+					if not is_finite(w) or w < 0:
+						return INF
+					total += w
+				worst = maxf(worst, absf(total-1.0))
+	return worst
+
 func test():
 	var room = load("res://wardrobe.tscn").instantiate()
 	root.add_child(room)
@@ -42,6 +63,7 @@ func test():
 	var bare2 = sample(belt)
 	E.show(chest,true)
 	var above = sample(belt)
+	var equipped_error := weight_error(belt)
 	print("ABOVE ",distance(bare2,above)," layers ",distance(above,below))
 	E.show(chest,false)
 	var restored = sample(belt)
@@ -61,5 +83,9 @@ func test():
 			spread = maxf(spread,delta.distance_to(shifts[0]))
 		print("BUCKLE ",shifts.size()," spread ",spread," shift ",shifts[0])
 		ok = ok and shifts.size()>10 and spread<1e-6 and shifts[0].length()>1e-6
+	var bare_error := weight_error(belt)
+	print("WEIGHT_ERROR ",equipped_error," bare ",bare_error)
+	# Godot packs each weight into 16 bits.
+	ok = ok and maxf(equipped_error,bare_error) <= 8.0/65535.0
 	print("RESTORE ",distance(bare2,restored)," ok ",ok)
 	quit(0 if ok else 1)
