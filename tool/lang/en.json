@@ -5105,5 +5105,15 @@
  "web.motion_no_clips": "No animations available for this check.",
  "web.motion_done": "Additional mask points after the check — {}.",
  "web.motion_running": "Checking animations. Track this task in the queue.",
- "web.eq_refit": "Refit"
+ "web.eq_refit": "Refit",
+ "web.pre_running": "Checking equipment files…",
+ "web.pre_failed": "File checks failed. Refresh the list.",
+ "web.pre_summary": "Files listed — {}. Need attention — {}.",
+ "web.pre_motion": "Missing or outdated motion checks — {}. Motion warnings — {}.",
+ "web.pre_unreadable": "Cannot read the model. Check the GLB.",
+ "web.pre_bones": "Bones do not match the character. Rebind the item.",
+ "web.pre_geometry": "Invalid vertices or triangles. Rebuild the item.",
+ "web.pre_weights": "Check skin weights. The item may stretch in motion.",
+ "web.pre_joined": "Shoulders are joined at the centre. Independent fitting is unavailable.",
+ "web.pre_unskinned": "No skin binding. Check the attachment."
 }

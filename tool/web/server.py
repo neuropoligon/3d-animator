@@ -764,6 +764,14 @@ def editor_equip(rigged: str):
     return HTMLResponse(EQ.page(str(p)), headers={"Cache-Control": "no-store"})
 
 
+# //#GPT: Run structural checks only on Release, not every catalog refresh.
+@app.get("/api/equip/preflight")
+def equip_preflight(rigged: str):
+    _allowed(rigged)
+    import wear_preflight
+    return wear_preflight.scan(rigged)
+
+
 @app.get("/api/equip/made")
 def equip_made(rigged: str, hair: int = 0):
     """the character's pieces (hair=1: its hair and beards - the Fitting room shows both)"""

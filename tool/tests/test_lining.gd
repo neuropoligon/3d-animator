@@ -19,9 +19,27 @@ func test():
 	var room = load("res://wardrobe.tscn").instantiate()
 	root.add_child(room)
 	await process_frame
+	# //#GPT: Isolate these four masks even when the fixture also wears a belt.
+	for item in room._worn:
+		if item not in ["character_hero_03", "cuirass_plate_mail", "boot", "greave"]:
+			E.show(room._worn[item], false)
 	var body = E._skin_mesh(room._model)
 	var full = body.get_meta("sf3d_body_mesh")
 	var both = count_band(body)
+	# //#GPT: A standalone pauldron must retain the textured sleeve at the shoulder cut.
+	E.show(room._worn.cuirass_plate_mail, false)
+	var sleeve := 0
+	for s in body.mesh.get_surface_count():
+		if body.mesh.surface_get_name(s) == "SF3D_Lining":
+			var mat = body.mesh.surface_get_material(s)
+			if mat is StandardMaterial3D and mat.vertex_color_use_as_albedo:
+				sleeve += body.mesh.surface_get_array_index_len(s)
+	if sleeve == 0:
+		printerr("PAULDRON_SEAM_MISSING")
+		quit(4)
+		return
+	print("PAULDRON_SEAM_OK ", sleeve)
+	E.show(room._worn.cuirass_plate_mail, true)
 	var counts := []
 	for nm in ["character_hero_03", "cuirass_plate_mail", "boot", "greave"]:
 		E.show(room._worn[nm], false)

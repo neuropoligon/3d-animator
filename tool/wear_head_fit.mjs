@@ -2,6 +2,35 @@
 import {Rig,Skin,V,Q,readGLB,readClips,pose} from './anim_fix_core.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 
+import {garment} from './wear_arm_fit.mjs';
+import {pathToFileURL} from 'node:url';
+
+//#GPT: Measure the inner lip against the animated torso in a shoulder-relative frame.
+// Ignore isolated studs and limit travel so a shell cannot leave the upper arm.
+export function shellSlide(panel, hull, axis, origin, span, headMove) {
+  const local=p=>V.sub(p,origin);
+  const step=span*.11, up=V.norm(V.cross(axis,Math.abs(axis[1])<.9?[0,1,0]:[0,0,1]));
+  const forward=V.cross(axis,up);
+  const cell=p=>[Math.round(V.dot(p,up)/step),Math.round(V.dot(p,forward)/step)];
+  const grid=new Map();
+  for(const p of hull) {
+    const v=local(p), depth=V.dot(v,axis);
+    if(depth<-.65*span || depth>.6*span) continue;
+    const [y,z]=cell(v), k=y*1024+z;
+    grid.set(k,Math.max(grid.get(k)??-Infinity,depth));
+  }
+  const hits=[];
+  for(const p of panel) {
+    const v=V.add(local(p),headMove), depth=V.dot(v,axis);
+    if(depth<-.65*span || depth>.6*span) continue;
+    const [y,z]=cell(v), overlap=grid.get(y*1024+z)-depth;
+    if(overlap>0) hits.push(overlap);
+  }
+  if(hits.length<4) return 0;
+  hits.sort((a,b)=>b-a);
+  return Math.min(span*.11,hits[3]) * Math.min(1,(hits.length-3)/8);
+}
+
 //#GPT: sample the character's own lateral profile including protruding ears.
 function profile(model,rig,span) {
   const head=rig.sem.head, origin=rig.rest.pos[head], skin=new Skin(model,rig);
@@ -47,17 +76,21 @@ function shells(model,rig) {
 }
 
 //#GPT: evaluate only while the arm is raised, ease into contact over nearby samples.
-function bake(model,piece) {
+function bake(model,piece,layer=null) {
   const rig=new Rig(model.json), S=rig.sem, h=S.head, rest=rig.rest;
   if ([h,S.arm_L,S.arm_R,S.forearm_L,S.forearm_R,S.hips].includes(undefined)) return {};
   const span=V.dist(rest.pos[S.arm_L],rest.pos[S.arm_R])/2;
   if (span<1e-6) return {};
   const extent=profile(model,rig,span), sample=shells(piece,rig), clips={};
+  const chest=layer ? garment(layer.model,rig) : null;
   for (const clip of readClips(model)) {
+    const tracks=Object.entries(layer?.clips[clip.name]?.tracks||{}).map(([name,qs])=>[rig.names.indexOf(name),qs]);
     if (clip.name==='RESET') continue;
     const rows=[];
     for (let f=0;f<clip.frames;f++) {
-      const W=rig.world(pose(rig,clip,f)), p=W.pos;
+      const P=pose(rig,clip,f);
+      for(const [id,qs] of tracks) if(id>=0 && qs[f]) P.r[id]=Q.mul(qs[f],P.r[id]);
+      const W=rig.world(P), p=W.pos;
       const up=V.norm(V.sub(p[h],p[S.hips]));
       const rot=Q.mul(W.rot[h],Q.conj(rest.rot[h])), inv=Q.conj(rot);
       const offsets=[[0,0,0],[0,0,0]];
@@ -76,6 +109,22 @@ function bake(model,piece) {
         }
         offsets[i]=Q.rot(rot,[sign*lift*Math.min(move,span*.21),0,0]);
       }
+      //#GPT: The application bakes the pair. The viewer only selects the matching track.
+      if(chest) {
+        const lateral=V.norm(V.sub(p[S.arm_L],p[S.arm_R]));
+        let hull;
+        for(const [i,sign,side] of [[0,1,'L'],[1,-1,'R']]) {
+          const arm=p[S['arm_'+side]], dir=V.mul(lateral,sign);
+          const extension=V.dot(dir,V.norm(V.sub(p[S['forearm_'+side]],arm)));
+          if(extension<=.72 || V.len(offsets[i])>=span*.11) continue;
+          panels??=sample(W);
+          if(!panels[sign]) continue;
+          hull??=chest(W);
+          const d=shellSlide(panels[sign],hull,dir,arm,span,offsets[i]);
+          const reach=Math.min(d,span*.11-V.len(offsets[i]));
+          offsets[i]=V.add(offsets[i],V.mul(dir,reach*Math.min(1,(extension-.72)/.18)));
+        }
+      }
       rows.push(offsets);
     }
     if (!rows.some(row=>row.some(v=>V.len(v)>span*.005))) continue;
@@ -89,7 +138,19 @@ function bake(model,piece) {
   return clips;
 }
 
-const [model,piece,out,item]=process.argv.slice(2);
-const clips=bake(readGLB(readFileSync(model)),readGLB(readFileSync(piece)));
-writeFileSync(out,JSON.stringify({item,clips}));
-console.log('HEAD_FIT_OK',Object.keys(clips).length);
+//#GPT: Keep the original head-only track when a compatible chest piece is unavailable.
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const [model,piece,out,item,chest,arm]=process.argv.slice(2);
+  const body=readGLB(readFileSync(model)), caps=readGLB(readFileSync(piece));
+  const result={item,clips:bake(body,caps)};
+  if(chest && arm) {
+    try {
+      const data=JSON.parse(readFileSync(arm,'utf8'));
+      result.layer={item:data.item,clips:bake(body,caps,{model:readGLB(readFileSync(chest)),clips:data.clips})};
+    } catch (error) {
+      console.log('SHOULDER_LAYER_SKIPPED',error.message);
+    }
+  }
+  writeFileSync(out,JSON.stringify(result));
+  console.log('HEAD_FIT_OK',Object.keys(result.clips).length);
+}

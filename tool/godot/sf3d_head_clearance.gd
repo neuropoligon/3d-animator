@@ -1,6 +1,8 @@
 extends Node
 ## Plays SF3D's sampled translations on independent left and right shoulder shells.
 var clips: Dictionary
+var paired: Dictionary
+var chest: MeshInstance3D
 var player: AnimationPlayer
 var surfaces := []
 
@@ -15,6 +17,12 @@ static func attach(room, pl: AnimationPlayer, worn: Dictionary) -> void:
 	var driver := new()
 	driver.player = pl
 	driver.clips = data.clips
+	# //#GPT: Switch to the matching SF3D samples only while the chest is worn.
+	var layer: Dictionary = data.get("layer", {})
+	var pieces = worn.get(layer.get("item",""), [])
+	if not pieces.is_empty():
+		driver.chest = pieces[0]
+		driver.paired = layer.clips
 	for mi in worn[data.item]:
 		if not mi.mesh:
 			continue
@@ -38,7 +46,8 @@ void vertex() {
 
 # //#GPT: timeline interpolation works for seeking, pausing and replay without accumulating motion.
 func _process(_delta: float) -> void:
-	var clip = clips.get(player.current_animation)
+	var source := paired if is_instance_valid(chest) and chest.is_visible_in_tree() else clips
+	var clip = source.get(player.current_animation)
 	var offsets := [Vector3.ZERO,Vector3.ZERO]
 	if clip and not clip.offsets.is_empty():
 		var f := clampf((player.current_animation_position-clip.start)*clip.fps,0,clip.offsets.size()-1)

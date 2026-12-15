@@ -250,10 +250,27 @@ export function CheckPanel({ rigged, piece, press }: { rigged: string; piece: Pi
 }
 
 // ------------------------------------------------------------------ Release: the character's pieces
-export function ReleasePage({ made, reload, open, check, press, toCatalog }:
-  { made: Made | null; reload: () => void; open: (item: string) => void; check: (item: string) => void; press: (id: string) => void; toCatalog: () => void }) {
+//#GPT: Keep file diagnostics separate from the last animation report.
+export function ReleasePage({ rigged, made, reload, open, check, press, toCatalog }:
+  { rigged: string | null; made: Made | null; reload: () => void; open: (item: string) => void; check: (item: string) => void; press: (id: string) => void; toCatalog: () => void }) {
   const { t, lang } = useI18n();
   const rows = made?.rows ?? [];
+  const [files, setFiles] = useState<Record<string, string[]> | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setFiles(null);
+    setFailed(false);
+    if (rigged && made?.rows.length) {
+      get<Record<string, string[]>>('/api/equip/preflight?rigged=' + encodeURIComponent(rigged))
+        .then(data => { if (active) setFiles(data); })
+        .catch(() => { if (active) setFailed(true); });
+    }
+    return () => { active = false; };
+  }, [rigged, made]);
+  const warnings = rows.filter(r => files?.[r.item]?.length !== 0).length;
+  const pending = rows.filter(r => !r.qa || r.qa.stale).length;
+  const bad = rows.filter(r => r.qa?.bad && !r.qa.stale).length;
   return (
     <ScrollArea h="100%">
       <Stack p="md" gap="md" maw={1200}>
@@ -269,6 +286,11 @@ export function ReleasePage({ made, reload, open, check, press, toCatalog }:
         {!made && <Text c="dimmed">{t('web.eq_catalog_loading')}</Text>}
         {made && !rows.length && (
           <Stack gap="sm" align="flex-start"><Text>{t('web.eq_rel_empty')}</Text><Button onClick={toCatalog}>{t('web.eq_open_catalog')}</Button></Stack>)}
+        {rows.length > 0 && <Alert color={failed || (files && warnings) || pending || bad ? 'yellow' : 'blue'}>
+          <Text size="sm" fw={600}>{failed ? t('web.pre_failed') : files
+            ? t('web.pre_summary', rows.length, warnings) : t('web.pre_running')}</Text>
+          <Text size="sm">{t('web.pre_motion', pending, bad)}</Text>
+        </Alert>}
         {rows.length > 0 && (
           <Table highlightOnHover verticalSpacing={6}>
             <Table.Thead><Table.Tr>
@@ -280,7 +302,10 @@ export function ReleasePage({ made, reload, open, check, press, toCatalog }:
                 <Table.Td><Group gap={8} wrap="nowrap"><PieceIcon piece={r.piece} style={r.style} size={30} /><Text size="sm" fw={500}>{r.item}</Text></Group></Table.Td>
                 <Table.Td><Text size="sm">{r.label || '—'}</Text>{!r.editable && <Text size="xs" c="dimmed">{t('web.eq_rel_fitted')}</Text>}</Table.Td>
                 <Table.Td>{r.layer ?? '—'}</Table.Td>
-                <Table.Td><QaBadge qa={r.qa} /></Table.Td>
+                <Table.Td><QaBadge qa={r.qa} />
+                  {files && (files[r.item] ?? ['unreadable']).map(code =>
+                    <Text key={code} size="xs" c="yellow.5" maw={310}>{t('web.pre_' + code)}</Text>)}
+                </Table.Td>
                 <Table.Td><Text size="xs" c="dimmed">{r.when ? new Date(r.when * 1000).toLocaleString(lang) : ''}</Text></Table.Td>
                 <Table.Td><Group gap={4} justify="flex-end" wrap="nowrap">
                   {r.editable && <Button size="compact-xs" variant="default" onClick={() => open(r.item)}>{t('web.eq_rel_open')}</Button>}

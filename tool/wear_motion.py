@@ -38,7 +38,22 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
         if len(items) != 1:
             continue
         piece = items[0]
-        _bake_tracks(project, piece, target, output)
+        if target == "head":
+            # //#GPT: Split only the collision copy here. Painted zones still need original indices.
+            import wear_shoulders
+            dest = project / ("wear_" + piece.name)
+            try:
+                split = wear_shoulders.separate(dest)
+            except (ValueError, KeyError, TypeError, IndexError, OSError, AttributeError) as exc:
+                logging.warning("SF3D shoulder split skipped: %s", exc)
+                split = False
+            try:
+                _bake_tracks(project, piece, target, output)
+            finally:
+                if split:
+                    shutil.copy2(piece, dest)
+        else:
+            _bake_tracks(project, piece, target, output)
     for piece,dest,kind in jobs:
         if strap_strength:
             try:
@@ -49,6 +64,12 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
             except (ImportError, ValueError, IndexError, KeyError, OSError) as exc:
                 logging.warning("SF3D strap fit skipped for %s: %s",piece.stem,exc)
                 report[piece.stem] = {"skipped":True}
+        if kind == "pauldron" and (project / "head_fit.json").exists():
+            import wear_shoulders
+            try:
+                wear_shoulders.separate(dest)
+            except (ValueError, KeyError, TypeError, IndexError, OSError, AttributeError) as exc:
+                logging.warning("SF3D shoulder split skipped: %s", exc)
     (project / "fasteners.json").write_bytes(json.dumps(report,indent=2).encode())
     return report
 
@@ -77,6 +98,14 @@ def _bake_tracks(project, piece, target, output):
     try:
         job = [anim_fix._node(), str(script), str(project / "character.glb"),
                str(project / ("wear_" + piece.name)), str(temp), piece.stem]
+        # //#GPT: Only pair a shoulder shell with the chest used for this preview's arm tracks.
+        arm = project / "arm_fit.json"
+        if target == "head" and arm.is_file():
+            try:
+                chest = json.loads(arm.read_bytes())["item"]
+                job.extend([str(project / ("wear_" + chest + ".glb")), str(arm)])
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                logging.warning("SF3D shoulder layer unavailable: %s", exc)
         run = subprocess.run(job, capture_output=True, timeout=180, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if run.returncode or target.upper() + "_FIT_OK" not in run.stdout:

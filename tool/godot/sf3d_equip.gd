@@ -1942,7 +1942,8 @@ static func _hide_body(character: Node) -> void:
 				var marked := node.has_meta("sf3d_line_cut")
 				if marked or kind in ["greave", "pauldron"]:
 					lining.merge(node.get_meta("sf3d_mask"))
-				if marked and kind == "cuirass":
+				# //#GPT: The pauldron cuts the shoulder even after the cuirass comes off.
+				if (marked and kind == "cuirass") or kind == "pauldron":
 					armholes = true
 				if marked and kind == "footwear":
 					boots.merge(node.get_meta("sf3d_mask"))

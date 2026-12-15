@@ -72,7 +72,7 @@ export function solve(planes,A,B,C,palm,radius) {
 }
 
 //#GPT: map each garment joint by name, never assume that the glTF node order matches.
-function garment(g,rig) {
+export function garment(g,rig) {
   const src=new Rig(g.json), skin=new Skin(g,src);
   if (!skin.sets.torso.length) throw Error('Missing torso weights');
   const indices=src.names.map(n=>rig.names.findIndex((v,i)=>v===n && rig.joints.has(i)));
