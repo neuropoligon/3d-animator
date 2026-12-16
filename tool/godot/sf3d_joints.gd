@@ -78,6 +78,8 @@ void drape_mail(inout vec3 p, inout vec3 n) {
 	n = normalize(back*normal);
 }
 """
+const Support = preload("res://sf3d_mail_support.gd")
+var support
 var knees := []
 var mail_materials: Array[ShaderMaterial] = []
 
@@ -145,6 +147,7 @@ func update_hem() -> void:
 		mat.set_shader_parameter("hem_bend",bend)
 		mat.set_shader_parameter("hem_lag",lag)
 		mat.set_shader_parameter("hem_down",down)
+	if support: support.update(self)
 
 # //#GPT: Skip rigs without both hip and knee pairs.
 func setup_hem() -> bool:
@@ -249,8 +252,8 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 			if tuck: code += " tuck_waist(VERTEX);"
 			var patch := HIP_PATCH+PATCH if tuck else PATCH
 			if drape and m.resource_name.to_lower().ends_with("_mail"):
-				patch += DRAPE
-				code += " drape_mail(VERTEX,NORMAL);"
+				patch += DRAPE + Support.PATCH
+				code += " drape_mail(VERTEX,NORMAL); support_mail(VERTEX);"
 				node.mail_materials.append(sm)
 			sh.code = sm.shader.code.replace(key,patch + key + "\n " + code + "\n")
 			sm.shader = sh
@@ -262,6 +265,8 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 		node.setup(parts,kind)
 		if tuck: node.update_mail()
 		if not node.mail_materials.is_empty():
+			node.support = Support.new()
+			node.support.bind(node,parts)
 			node.player = animation
 			mi.visibility_changed.connect(node.reset_hem)
 			sk.skeleton_updated.connect(node.update_hem)

@@ -63,6 +63,13 @@ class FeedbackTests(unittest.TestCase):
                                         (["shin"],50,False),(["shin"],100,True)]:
             fb.restore(self.root,self.root,items,strength)
             self.assertEqual(self.path.exists(),expected)
+        # //#GPT: A different contact model invalidates the previous clearance even on the same GLB.
+        (self.root/"sf3d_mail_support.gd").write_bytes(b"new contact model")
+        fb.restore(self.root,self.root,["shin"],100)
+        self.assertFalse(self.path.exists())
+        fb.save(fb.cache_path(self.root,self.root,["shin"],100),self.plan)
+        fb.restore(self.root,self.root,["shin"],100)
+        self.assertTrue(self.path.exists())
         (self.root/"wear_shin.glb").write_bytes(b"refit")
         fb.restore(self.root,self.root,["shin"],100)
         self.assertFalse(self.path.exists())

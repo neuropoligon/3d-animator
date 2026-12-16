@@ -26,8 +26,33 @@ def transfer(part, joints):
     return int(use.sum())
 
 
+# //#GPT: Long shirts already have thigh weights. Let the moving cloth driver lift the hem exactly once.
+def release_thighs(part, joints):
+    names = [n.split(":")[-1].split("_")[-1].lower() for n in part["names"]]
+    if not all(k in names and k in joints for k in ("hips","leftupleg","rightupleg","leftleg","rightleg")):
+        return 0
+    span = np.linalg.norm(np.subtract(joints["leftupleg"],joints["rightupleg"]))
+    if not np.isfinite(span) or span < .001:
+        return 0
+    height = (part["V"][:,1]-joints["hips"][1])/span
+    if height.min() > -.15:
+        return 0
+    ids, weights = part["J"], part["W"]
+    # Empty pelvis slots on a few hem vertices must receive the released weight too, or they snag.
+    pelvis = ids == names.index("hips")
+    if not (pelvis & (weights > 0)).any():
+        return 0
+    legs = np.isin(ids,[names.index(k) for k in ("leftupleg","rightupleg","leftleg","rightleg")])
+    t = np.clip((.65-height)/.45,0,1)
+    amount = legs*weights*(t*t*(3-2*t))[:,None]
+    use = (amount.sum(1)>0) & pelvis.any(1)
+    weights[use] -= amount[use]
+    weights[np.where(use)[0],pelvis[use].argmax(1)] += amount[use].sum(1)
+    return int(use.sum())
+
+
 # //#GPT: Only rewrite weights on explicitly tagged mail in the prepared copy.
-def prepare(src, dest):
+def prepare(src, dest, *, long_mail=False):
     from wear_rim_fit import geometry
     if src.resolve() == dest.resolve():
         raise ValueError("isolated copy required")
@@ -46,7 +71,7 @@ def prepare(src, dest):
         attrs = part["p"]["attributes"]
         if "JOINTS_1" in attrs or "targets" in part["p"]:
             continue
-        count = transfer(part, joints)
+        count = release_thighs(part,joints) if long_mail else transfer(part, joints)
         if count:
             ge.put(doc, views, attrs["WEIGHTS_0"], part["W"], 4)
             total += count

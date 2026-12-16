@@ -20,12 +20,20 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
     jobs = []
     for piece in pieces:
         kind = wf.fitted_kind(piece)
-        if kind not in ("cuirass","pauldron","footwear") or piece.stem not in (selected or []):
+        if kind not in ("cuirass","pauldron","footwear","hauberk") or piece.stem not in (selected or []):
             continue
         dest = project / ("wear_" + piece.name)
         if piece.resolve() == dest.resolve():
             raise ValueError("Expected an isolated motion preview")
         shutil.copy2(piece, dest)
+        # //#GPT: Bake the same long-mail weights for the checked wardrobe and the portable project.
+        if kind == "hauberk":
+            try:
+                wear_hem.prepare(piece,dest,long_mail=True)
+            except (ImportError,ValueError,IndexError,KeyError,TypeError,OSError) as exc:
+                shutil.copy2(piece,dest)
+                logging.warning("SF3D long mail skipped for %s: %s",piece.stem,exc)
+            continue
         if kind == "cuirass" and piece.stem in interior:
             try:
                 import wear_belt_fit
