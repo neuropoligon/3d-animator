@@ -1532,6 +1532,19 @@ static func _profile_offset(profiles: Array, v: Vector3) -> Vector3:
 ## aside as «sf3d_clearance_out», so a re-press or a re-hide starts from the same base and the offsets are not applied
 ## twice. No file: nothing happens (the pieces made before this stay as they were).
 # //#GPT: clearance belongs to a pair. Restore the pressed mesh when its outer layer comes off.
+# //#GPT: Use the tested radial allowance only for the exact visible outfit.
+static func _fit_allowance(point: Vector3, axes: Array) -> Vector3:
+	var best := INF
+	var move := Vector3.ZERO
+	for axis in axes:
+		var rel: Vector3 = point - axis[0]
+		var radial: Vector3 = rel - axis[1] * rel.dot(axis[1])
+		if radial.length_squared() < best:
+			best = radial.length_squared()
+			move = radial.normalized() * axis[2]
+	return move
+
+
 static func _apply_clearance(skel: Node) -> void:
 	# //#GPT: Volume setup replaces meshes. Apply offsets only after it has built the rest mesh.
 	var owner_node := skel
@@ -1546,6 +1559,11 @@ static func _apply_clearance(skel: Node) -> void:
 		if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
 			var item := String(part.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_")
 			visible_items[item] = true
+	var allowances := {}
+	if FileAccess.file_exists("res://fit_feedback.json"):
+		var plan = JSON.parse_string(FileAccess.get_file_as_string("res://fit_feedback.json"))
+		if plan is Dictionary and plan.get("items", []).size() == visible_items.size() and visible_items.has_all(plan.items):
+			allowances = plan.get("axes", {})
 	for node in skel.get_children():
 		if not (node is MeshInstance3D and node.has_meta("sf3d_src")):
 			continue
@@ -1556,10 +1574,17 @@ static func _apply_clearance(skel: Node) -> void:
 		if src == "":
 			continue
 		var path := src.get_basename() + ".clearance.json"
-		if not FileAccess.file_exists(path):
-			continue
+		var axes := []
+		for row in allowances.get(src.get_file().get_basename().trim_prefix("wear_"), []):
+			axes.append([Vector3(row[0],row[1],row[2]), Vector3(row[3],row[4],row[5]), row[6]])
 		var data = null
-		if mi.has_meta("sf3d_clearance_data") and mi.has_meta("sf3d_clearance_path") and String(mi.get_meta("sf3d_clearance_path")) == path:
+		if not FileAccess.file_exists(path):
+			if axes.is_empty():
+				if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
+					mi.mesh = mi.get_meta("sf3d_clearance_base")
+				continue
+			data = {}
+		elif mi.has_meta("sf3d_clearance_data") and mi.has_meta("sf3d_clearance_path") and String(mi.get_meta("sf3d_clearance_path")) == path:
 			data = mi.get_meta("sf3d_clearance_data")
 		else:
 			data = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -1609,13 +1634,14 @@ static func _apply_clearance(skel: Node) -> void:
 							rim[key] = move
 				data["_active"] = active
 				data["_rim_lookup"] = rim
-		if profiles.is_empty() and rim.is_empty() and int(data.get("verts", -1)) != total:
+		# //#GPT: Extra clearance never makes stale vertex-index bakes safe.
+		if (axes.is_empty() or data.has("offsets")) and profiles.is_empty() and rim.is_empty() and int(data.get("verts", -1)) != total:
 			continue
 		var offs := {}
 		for e in data.get("offsets", []):
 			if e.size() >= 4:
 				offs[int(e[0])] = Vector3(float(e[1]), float(e[2]), float(e[3]))
-		if offs.is_empty() and rim.is_empty() and profiles.is_empty():
+		if axes.is_empty() and offs.is_empty() and rim.is_empty() and profiles.is_empty():
 			continue
 		var base: Mesh = mi.mesh
 		if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
@@ -1637,6 +1663,8 @@ static func _apply_clearance(skel: Node) -> void:
 					d = _profile_offset(profiles, verts[i])
 				if d != null:
 					verts[i] += d
+				if not axes.is_empty():
+					verts[i] += _fit_allowance(verts[i], axes)
 			arrays[Mesh.ARRAY_VERTEX] = verts
 			am.add_surface_from_arrays(base.surface_get_primitive_type(s), arrays, _shapes_after(base, s, arrays[Mesh.ARRAY_VERTEX]))
 			am.surface_set_material(s, base.surface_get_material(s))

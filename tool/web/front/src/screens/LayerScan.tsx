@@ -11,6 +11,7 @@ interface Hit {
   pixels: number; view: string; crop: string; count: number; outerLayer: number; innerLayer: number | null;
 }
 interface Report {
+  feedback?: string[]; feedbackBefore?: number;
   focus?: string;
   projectStamp?: string;
   layers?: Record<string,number>;
@@ -98,6 +99,10 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
           {report.projectStamp && <Button disabled={changed || disabled || jumping} onClick={() => jump()}>
             {t('web.auto_room')}
           </Button>}
+          {!!report.feedback?.length && <Text size="sm" c="teal.4">
+            {t('web.feedback_used', report.feedback.join(', '))}
+            {report.feedbackBefore != null && ' · ' + t('web.feedback_count', report.feedbackBefore, report.flagged)}
+          </Text>}
           {report.fit && report.layers ? <details>
             <summary>{t('web.auto_summary', report.selected.length, report.fit.bands)}</summary>
             {Object.entries(report.layers).sort((a,b) => a[1]-b[1]).map(([item,layer]) =>

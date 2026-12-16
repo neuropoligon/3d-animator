@@ -5181,5 +5181,8 @@
  "web.fit_solo": "This item only",
  "web.fit_with_room": "Use fitting room selection",
  "web.fit_neighbors": "Additional layers",
- "web.fit_repeat": "Refit and check again"
+ "web.fit_repeat": "Refit and check again",
+ "web.feedback_trial": "Checking extra clearance on the same frames…",
+ "web.feedback_used": "Verified extra clearance for {0}",
+ "web.feedback_count": "Flagged views {0} → {1}"
 }

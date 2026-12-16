@@ -237,6 +237,9 @@ def run(cfg, req, progress=None):
     if progress: progress(t("web.auto_verify"))
     out,result,frames = capture(cfg,preview,selected,root)
     kinds = json.loads((project/"kinds.json").read_bytes())
+    # //#GPT: Test physical clearance first, then evaluate layer order against the winning geometry.
+    import wear_feedback
+    out,result,frames = wear_feedback.verify(cfg,req,preview,root,(out,result,frames),kinds,capture,progress)
     if focus:
         result["focus"] = focus
     trial = advice.candidate(result,kinds)
@@ -268,6 +271,14 @@ def run(cfg, req, progress=None):
     result.update(report=out.name, sourceStamp=initial, projectStamp=wear_review.stamp(project),
                   projectName=project.name, flags=preview["flags"], fit=preview.get("fit",{}))
     result["strength"] = req.get("strap_strength",100)
+    feedback = project/wear_feedback.FILE
+    if feedback.exists():
+        plan = json.loads(feedback.read_bytes())
+        result["feedback"] = sorted(plan["axes"])
+        if "feedbackBefore" in result:
+            cache = wear_feedback.cache_path(Path(cfg["work_dir"])/"motion_fit",project,selected,result["strength"],
+                                             "--novolume" not in preview["flags"])
+            wear_feedback.save(cache, plan)
     result["log"] = t("web.scan_summary",result["views"],result["flagged"])
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result

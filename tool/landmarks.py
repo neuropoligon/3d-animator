@@ -933,6 +933,10 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
     for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_outfit_cache.gd", "sf3d_arm_tracks.gd", "sf3d_head_clearance.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
         (proj / gd).write_text(i18n.fill((ROOT / "godot" / gd).read_text(encoding="utf-8")), encoding="utf-8")
     _face_lines_to(proj, lines)
+    # //#GPT: Preview and portable export restore the same verified allowances after all mesh bakes.
+    import wear_feedback
+    wear_feedback.restore(Path(cfg["work_dir"]), proj, selected if interior is not None else None,
+                          strap_strength, "--novolume" not in _motion_flags(rigged))
     if release_dir is not None:
         for private in ("under_job.json", "under.key", "gallery.json"):
             (proj / private).unlink(missing_ok=True)
