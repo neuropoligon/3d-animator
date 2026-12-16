@@ -38,6 +38,64 @@ var joints := []
 var covers := []
 var h: float
 
+# //#GPT: Tuck the upper front of the trousers under mail in the moving pelvic frame.
+const HIP_PATCH = """
+uniform mat4 sf_pelvis;
+uniform vec3 sf_flex;
+void tuck_waist(inout vec3 p) {
+	if (sf_flex.z <= 0.0) return;
+	vec3 q = (sf_pelvis * vec4(p,1.0)).xyz / sf_flex.z;
+	float side = smoothstep(-0.2,0.2,q.x);
+	float load = mix(sf_flex.y,sf_flex.x,side);
+	float band = 1.0-smoothstep(0.16,0.40,abs(q.y));
+	float flank = smoothstep(0.05,0.28,abs(q.x))*(1.0-smoothstep(0.56,0.76,abs(q.x)));
+	float front = smoothstep(-0.10,0.24,q.z);
+	float taper = smoothstep(-0.18,0.0,q.y);
+	p -= inverse(mat3(sf_pelvis))[0]*(0.153*q.x*sf_flex.z*front*flank*band*load*taper);
+}
+"""
+var hips := -1
+var thighs := []
+var span := 0.0
+var layers := []
+
+# //#GPT: Only respond to relative rotation, never to root motion or a hidden inner layer.
+func update_mail() -> void:
+	if not is_inside_tree() or not rig.is_inside_tree(): return
+	var enabled := layers.any(func(mi): return is_instance_valid(mi) and mi.visible)
+	var tr := rig.get_bone_global_rest(hips)*rig.get_bone_global_pose(hips).affine_inverse()*rig.global_transform.affine_inverse()*part.global_transform
+	tr.origin -= rig.get_bone_global_rest(hips).origin
+	var flex := Vector3.ZERO
+	if enabled:
+		flex.z = span
+		for i in 2:
+			var id: int = thighs[i]
+			var delta := rig.get_bone_rest(id).basis.get_rotation_quaternion().angle_to(rig.get_bone_pose_rotation(id))
+			flex[i] = smoothstep(0.03,0.55,delta)
+	for sm in surfaces:
+		sm.set_shader_parameter("sf_pelvis",tr)
+		sm.set_shader_parameter("sf_flex",flex)
+
+# //#GPT: Only use the companion selected for automatic waist fitting. Manual bakes have no profiles.
+func setup_mail(parts: Array) -> bool:
+	hips = E._bone_named(rig,"hips")
+	thighs = [E._bone_named(rig,"leftupleg"), E._bone_named(rig,"rightupleg")]
+	if hips < 0 or thighs.has(-1): return false
+	span = rig.get_bone_global_rest(thighs[0]).origin.distance_to(rig.get_bone_global_rest(thighs[1]).origin)
+	if span < 0.001: return false
+	var path := str(part.get_meta("sf3d_src","")).get_basename()+".clearance.json"
+	if not FileAccess.file_exists(path): return false
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary or not data.get("profiles") is Dictionary: return false
+	for mi in parts:
+		if mi.get_meta("sf3d_kind") != "brayette" or mi.get_meta("sf3d_layer") <= part.get_meta("sf3d_layer"): continue
+		var name := str(mi.get_meta("sf3d_src","")).get_file().get_basename().trim_prefix("wear_")
+		if data.profiles.has(name): layers.append(mi)
+	if layers.is_empty(): return false
+	for mi in layers: mi.visibility_changed.connect(update_mail)
+	rig.skeleton_updated.connect(update_mail)
+	return true
+
 # //#GPT: leave unlabelled metal rigid, allow a soft slot even on a single-material AI mesh.
 # //#GPT: the generator also calls the main fabric panel "plate" on clothing.
 static func soft(kind: String, label: String) -> bool:
@@ -61,6 +119,7 @@ static func install(worn: Dictionary, sk: Skeleton3D) -> void:
 		node.part = mi
 		node.rig = sk
 		node.h = E._height(sk)
+		var tuck := kind == "trousers" and node.setup_mail(parts)
 		for s in mi.mesh.get_surface_count():
 			var m = mi.mesh.surface_get_material(s)
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
@@ -68,7 +127,9 @@ static func install(worn: Dictionary, sk: Skeleton3D) -> void:
 			var key := "void vertex() {"
 			if not sm.shader.code.contains(key): continue
 			var sh := Shader.new()
-			sh.code = sm.shader.code.replace(key,PATCH + key + "\n for(int k=0;k<8;k++){ fit_joint(VERTEX,NORMAL,k); }\n")
+			var code := "for(int k=0;k<8;k++){ fit_joint(VERTEX,NORMAL,k); }"
+			if tuck: code += " tuck_waist(VERTEX);"
+			sh.code = sm.shader.code.replace(key,(HIP_PATCH+PATCH if tuck else PATCH) + key + "\n " + code + "\n")
 			sm.shader = sh
 			node.surfaces.append(sm)
 		if node.surfaces.is_empty():
@@ -76,6 +137,7 @@ static func install(worn: Dictionary, sk: Skeleton3D) -> void:
 			continue
 		mi.add_child(node)
 		node.setup(parts,kind)
+		if tuck: node.update_mail()
 
 # //#GPT: two elbows, knees, proximal thighs and shoulders, with separate left and right coverage.
 func setup(parts: Array, kind: String) -> void:
