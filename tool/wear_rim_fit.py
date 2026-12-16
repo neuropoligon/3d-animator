@@ -284,7 +284,11 @@ def prepare(project, pieces, selected):
                         masks.append((start, end, points + height))
                         continue
                 zone = "knee_" + bottom if top == "poleyn" else top
-                offset += rim(points, under, start, end, top == "glove", zone)
+                # //#GPT: A long gauntlet overlaps a shortened bracer. Allow extra room only at that cuff.
+                lift = rim(points, under, start, end, top == "glove", zone)
+                if top == "glove" and lift.any() and cuff.wrist(under, points, start, end).any():
+                    lift *= 1.35
+                offset += lift
             rows = pack(points, offset)
             if rows:
                 if masks:

@@ -40,6 +40,55 @@ class ShellFit(unittest.TestCase):
         self.assertEqual(move["limits"], sorted(move["limits"]))
         self.assertFalse(fields("coif", "helmet", shell, shell+1, joints))
 
+    # //#GPT: A raised hood and a recessed mail collar share the same reference span.
+    def test_mail_layers(self):
+        for size in (.15,1.,2.):
+            arm = np.array([.5, 0, 0])*size
+            joints = dict(leftarm=arm,rightarm=-arm,neck=np.zeros(3),hips=np.array([0,-1,0])*size)
+            points = np.tile([0.,-.12,0.],(50,1))*size
+            top, = fields("coif","hauberk",points,points,joints)
+            inner, = fields("hauberk","coif",points,points,joints)
+            pants, = fields("trousers","hauberk",points,points,joints)
+            self.assertGreater(top["shift"][1],0)
+            self.assertLess(inner["shift"][1],0)
+            self.assertLess(pants["gain"][2],0)
+            self.assertEqual(pants["gain"][1],0)
+            self.assertFalse(fields("hauberk","coif",points,points+size,joints))
+            for f in [top,inner,pants]:
+                self.assertEqual(f["limits"],sorted(f["limits"]))
+
+    # //#GPT: A reversed order or hand-authored clearance prevents both sides of collar fitting.
+    def test_manual_collar(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            groups={k:[root/(k+".glb")] for k in ("coif","hauberk")}
+            read=Mock()
+            manual=root/"wear_hauberk.clearance.json"
+            manual.write_bytes(b"manual")
+            add_profiles(root,groups,{},read)
+            manual.unlink()
+            (root/"hauberk.fit.json").write_bytes(b'{"layer":5}')
+            add_profiles(root,groups,{},read)
+            read.assert_not_called()
+
+    # //#GPT: A sleeve must follow only its own forearm and stay unchanged outside the overlap.
+    def test_sleeve(self):
+        arm = np.array([.5,0,0])
+        joints = dict(leftarm=arm,rightarm=-arm,leftforearm=arm*2,lefthand=arm*4)
+        sleeve = np.tile([1.5,.1,0.],(50,1))
+        move, = fields("undercloth","bracer",sleeve,sleeve,joints)
+        self.assertEqual(move["side"],1)
+        self.assertTrue(all(x<0 for x in move["gain"]))
+        self.assertEqual(move["limits"],sorted(move["limits"]))
+        self.assertFalse(fields("undercloth","bracer",sleeve,-sleeve,joints))
+
+    def test_helmet_depth(self):
+        arm = np.array([.5,0,0])
+        joints = dict(leftarm=arm,rightarm=-arm,head=np.zeros(3))
+        for height,count in [(-.1,2),(-.25,1)]:
+            v = np.tile([0,height,0],(50,1))
+            self.assertEqual(len(fields("coif","helmet",v,v,joints)),count)
+
     # //#GPT: Both sides may use the same material, but only one has backing.
     def test_shoulders(self):
         for size in (.15, 2.):

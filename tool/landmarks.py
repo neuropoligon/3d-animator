@@ -807,8 +807,12 @@ def _layer_hide(cfg, pieces, proj: Path) -> None:
     if len(lay) < 2:
         out.write_text("{}", encoding="utf-8")
         return
-    key = hashlib.sha1(json.dumps([[p.name, p.stat().st_mtime_ns, v, WF.fitted_kind(p), WF.open_shoe(p)] for p, v in lay]
-                                  + [(ROOT / "blender_layer_hide.py").stat().st_mtime]).encode()).hexdigest()
+    # //#GPT: Invalidate waist coverage after a manual bake or a change to the overlap rules.
+    import wear_waist_mask
+    key = hashlib.sha1(json.dumps([[p.name, p.stat().st_mtime_ns, v, WF.fitted_kind(p), WF.open_shoe(p),
+                                    p.with_suffix(".clearance.json").exists()] for p, v in lay]
+                                  + [(ROOT / f).stat().st_mtime_ns for f in
+                                     ("blender_layer_hide.py","wear_waist_mask.py")]).encode()).hexdigest()
     if out.exists() and (proj / "under.key").exists() and (proj / "under.key").read_text() == key:
         return
     job = proj / "under_job.json"
@@ -818,6 +822,7 @@ def _layer_hide(cfg, pieces, proj: Path) -> None:
                         str(ROOT / "blender_layer_hide.py"), "--", str(job)], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if "LAYER_HIDE" in r.stdout:
+        wear_waist_mask.append_masks(lay,proj)
         (proj / "under.key").write_text(key)
     else:   # (the rule is a look: the fitting room opens without it)
         out.write_text("{}", encoding="utf-8")

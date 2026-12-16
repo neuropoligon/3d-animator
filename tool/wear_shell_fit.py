@@ -24,6 +24,19 @@ def fields(kind, inner, v, under, joints):
     span = np.linalg.norm(joints["leftarm"] - joints["rightarm"])
     if not np.isfinite(span) or span < 1e-6:
         return []
+    # //#GPT: Split collar clearance between the mail and hood, tapering to zero above the neck.
+    def band(anchor, x, z, lift, limits):
+        return field(joints[anchor], [0,1,0], [x,0,z], [0,lift*span,0],
+                     [t*span for t in limits])
+
+    if (kind,inner) in (("hauberk","coif"), ("coif","hauberk"), ("trousers","hauberk")):
+        if not contact(v,under,span*.6):
+            return []
+        if kind == "coif":
+            return [band("neck",.025,.07,.028,[-.60,-.28,.01,.14])]
+        if kind == "hauberk":
+            return [band("neck",-.045,-.11,-.055,[-.45,-.18,.06,.24])]
+        return [band("hips",-.09,-.145,0,[-.60,-.32,.2,.4])]
     if kind == "helmet":
         if not contact(v, under, span * .6):
             return []
@@ -36,8 +49,12 @@ def fields(kind, inner, v, under, joints):
             return []
         if inner == "helmet":
             center = np.percentile(under, [2,98], axis=0).mean(axis=0)
-            return [field(center, [0,1,0], [-.045,0,-.045], [0,0,0],
-                          [-.34*span,-.12*span,.55*span,.8*span])]
+            moves = [field(center, [0,1,0], [-.045,0,-.045], [0,0,0],
+                           [-.34*span,-.12*span,.55*span,.8*span])]
+            # A high open rim needs clearance at the temples. Preserve the existing fit for deep helmets.
+            if "head" in joints and np.percentile(under[:,1],5) > joints["head"][1]-.14*span:
+                moves.append(band("head",-.065,-.065,0,[-.24,-.02,.70,1]))
+            return moves
         neck = joints["neck"]
         return [field(neck, [0,1,0], [-.10,0,-.08], [0,-.018*span,0],
                       [-.7*span,-.38*span,-.03*span,.2*span])]
@@ -61,6 +78,13 @@ def fields(kind, inner, v, under, joints):
             length = np.linalg.norm(axis)
             if length > 1e-6:
                 result.append(field(arm, axis/length, [.105]*3, [0,0,0], side=sign))
+        elif kind == "undercloth" and inner == "bracer":
+            elbow = joints[side+"forearm"]
+            axis = joints[side+"hand"] - elbow
+            length = np.linalg.norm(axis)
+            if length > 1e-6:
+                result.append(field(elbow,axis/length,[-.12]*3,[0,0,0],
+                                    [-.15*span,.20*span,1.3*span,1.45*span],sign))
         elif kind == "trousers":
             ankle = joints[side+"foot"]
             axis = joints[side+"leg"] - ankle
@@ -70,8 +94,11 @@ def fields(kind, inner, v, under, joints):
             axis /= length
             top = float(np.percentile((inside-ankle) @ axis, 98))
             if .08*length < top < .8*length:
-                result.append(field(ankle, axis, [-.19]*3, [0,0,0],
-                                    [-.12*length,.02*length,top,top+.15*length],sign))
+                # A tall boot keeps the cloth tucked through ankle flexion. Leave low shoes alone.
+                tall = top > .25*length
+                end = top + (.04*span if tall else 0)
+                result.append(field(ankle, axis, [-.25 if tall else -.19]*3, [0,0,0],
+                                    [-.12*length,.02*length,end,end+.15*length],sign))
     return result
 
 
@@ -84,7 +111,11 @@ def add_profiles(project, groups, profiles, geometry):
             cache[path] = geometry(path)
         return cache[path]
 
-    for kind, other in [("coif","helmet"), ("helmet","cuirass"), ("pauldron","coif"),
+    # //#GPT: The two sides of the collar have opposite displacement but the same layer order.
+    below = {("coif","helmet"), ("coif","cuirass"), ("trousers","footwear"),
+             ("hauberk","coif"), ("trousers","hauberk"), ("undercloth","bracer")}
+    for kind, other in [("coif","hauberk"), ("hauberk","coif"), ("trousers","hauberk"),
+                        ("undercloth","bracer"), ("coif","helmet"), ("helmet","cuirass"), ("pauldron","coif"),
                         ("coif","cuirass"), ("pauldron","cuirass"), ("rerebrace","undercloth"), ("trousers","footwear")]:
         if len(groups.get(kind, [])) != 1 or len(groups.get(other, [])) != 1:
             continue
@@ -92,13 +123,10 @@ def add_profiles(project, groups, profiles, geometry):
         path = project / ("wear_" + shell.stem + ".clearance.json")
         if path.exists() or (project/("wear_"+partner.stem+".clearance.json")).exists():
             continue
-        if kind == "trousers":
-            if wf.open_shoe(partner) or wf.layer_value(shell) >= wf.layer_value(partner):
-                continue
-        elif kind == "coif":
-            if wf.layer_value(shell) >= wf.layer_value(partner):
-                continue
-        elif wf.layer_value(shell) <= wf.layer_value(partner):
+        if other == "footwear" and wf.open_shoe(partner):
+            continue
+        lo, hi = (shell,partner) if (kind,other) in below else (partner,shell)
+        if wf.layer_value(lo) >= wf.layer_value(hi):
             continue
         try:
             v, joints = mesh(shell)
