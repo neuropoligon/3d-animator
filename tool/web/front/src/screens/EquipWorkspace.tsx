@@ -10,6 +10,7 @@ import { Button, Group, SegmentedControl, Stack, Text, useMantineColorScheme } f
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconPhoto } from '@tabler/icons-react';
+import SavedScan from './SavedScan';
 import ItemScan from './ItemScan';
 import FitBar from './FitBar';
 import { WearPanel, OutfitPanel } from './EquipTools';
@@ -29,6 +30,7 @@ const TABS: Tab[] = ['shape', 'fit', 'materials'];
 const PICK = ['ready', 'catalog', 'outfit'];
 
 //#GPT: keep requests and fitting selection scoped to the current rig.
+//#GPT: Keep automatic motion checks alive across the ready and procedural tabs.
 export default function EquipWorkspace({ step, info, bridge, wear, go }:
   { step: string; info?: Step; bridge: [string, string]; wear: string[]; go: (r: Route) => void }) {
   const { t, lang } = useI18n();
@@ -134,6 +136,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   const cover = (PICK.includes(step) && !editing) || step === 'release' || step === 'fitting';
   return (
     <div className="equip">
+      {rigged && <SavedScan key={rigged} rigged={rigged} rows={scanRows} reload={loadMade} />}
       <Group className="equip-head" gap="md" wrap="nowrap">
         {(editing || !PICK.includes(step)) && step !== 'release' && step !== 'fitting' && pieceName}
         {editing && <SegmentedControl size="xs" value={editorStep} onChange={(v) => setTab(v as Tab)}

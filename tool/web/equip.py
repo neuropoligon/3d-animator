@@ -51,6 +51,12 @@ def _shots(shots) -> list:
 # //#GPT: load/save vertex roles through the existing serial equipment queue.
 def run(text: str, progress=None) -> dict:
     req = json.loads(text)
+    # //#GPT: Read the cached joint sweep without queueing a GPU job.
+    if req.get("action") == "fit_map":
+        import wear_fit_map
+        data = wear_fit_map.get(T.load_config(), req)
+        data["items"] = {w["item"]: w["piece"] for w in _ag().worn(Path(req["rigged"]))}
+        return data
     if req.get("action") in ("zones_load", "zones_save", "zones_suggest"):
         import wear_zones
         return wear_zones.action(req)

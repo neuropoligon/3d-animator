@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core';
-import { post, type TaskSummary } from '../api';
+import { live, post, useStore, type TaskSummary } from '../api';
 import { useI18n } from '../i18n';
 import { ZoomImage } from '../components/Zoom';
 
@@ -24,7 +24,8 @@ interface Report {
 }
 
 //#GPT: Show suspected overlaps separately from exposed skin and retain the exact pose with each example.
-export default function LayerScan({ rigged, selected, strength, task, disabled, valid, rows, reload, focus }: {
+export default function LayerScan({ rigged, selected, strength, task: latest, disabled, valid, rows, reload, focus, automatic }: {
+  automatic?: boolean;
   focus?: string;
   rows: {item: string; layer: number | null}[]; reload: () => void;
   rigged: string; selected: string[]; strength: number; task?: TaskSummary; disabled: boolean; valid: boolean;
@@ -33,6 +34,9 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
   const [opened, show] = useState(false);
   const [showOpenings, toggleOpenings] = useState(false);
   const [submitted, setSubmitted] = useState('');
+  const [owned, setOwned] = useState('');
+  const ownTask = useStore(live, s => s.tasks[owned]);
+  const task = automatic && owned ? ownTask : latest;
   const [jumping, setJumping] = useState(false);
   const [jumpError, setJumpError] = useState('');
   const [posting, setPosting] = useState(false);
@@ -67,10 +71,18 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
       const response = await post<{task:TaskSummary}>('/api/equip/action', {
         action: 'layer_scan', rigged, selected, focus, strap_strength: strength
       });
+      if (automatic) setOwned(response.task.id);
       setSubmitted(response.task.id);
     } catch (e) { setError(String(e)); }
     finally { setPosting(false); }
   };
+  //#GPT: One request per mounted save, even in StrictMode. Wait for any previous fit job.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!automatic || started.current || disabled || pending || !valid || !countOk) return;
+    started.current = true;
+    void submit();
+  });
   const gaps = report?.openings ?? [];
   const rank = (h: Hit) => (focus && ![h.inner,h.outer].includes(focus) ? 2 : 0) + Number(!h.inner);
   const hits = [...(report?.hits ?? [])].sort((a,b) => rank(a) - rank(b));
@@ -81,11 +93,11 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
   const pose = (h: Hit) => t('web.scan_pose', h.clip, h.frame, h.yaw, h.pixels);
   const captions = hits.map(h => pair(h) + ' · ' + pose(h));
   return <>
-    <Button size="sm" fullWidth disabled={disabled || !valid || !countOk} loading={pending}
-      onClick={submit}>{t('web.scan_start')}</Button>
-    <Text size="xs" c="dimmed">{pending ? (task?.status === 'running' && task.last || t('web.scan_wait')) : t(countOk ? 'web.scan_hint' : 'web.scan_count')}</Text>
+    {!automatic && <Button size="sm" fullWidth disabled={disabled || !valid || !countOk} loading={pending}
+      onClick={submit}>{t('web.scan_start')}</Button>}
+    {(!automatic || pending) && <Text size="xs" c="dimmed">{pending ? (task?.status === 'running' && task.last || t('web.scan_wait')) : t(countOk ? 'web.scan_hint' : 'web.scan_count')}</Text>}
     {(error || task?.status === 'error') && <Text size="xs" c="rust">{error || task?.error}</Text>}
-    {report && !pending && <>
+    {report && !pending && (!automatic || owned === task?.id) && <>
       {changed && <Text size="xs" c="yellow.5">{t('web.scan_changed')}</Text>}
       <Button size="xs" variant="light" onClick={() => show(true)}>
         {t('web.scan_open', report.hits.length)}

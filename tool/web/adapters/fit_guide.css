@@ -1,0 +1,14 @@
+.fitGuide{font-size:12px;padding:8px 10px;margin:6px 0;background:#192129;border:1px solid #485766;border-radius:6px;line-height:1.45}
+.fitGuide [role=status]{white-space:pre-line;color:#abdbbf}
+.fitGuide [data-level="1"]{color:#ffd37b}
+.fitGuide [data-level="2"]{color:#ff9786}
+.fitGuide small{display:block;color:#aab8c6;font-size:11px}
+.fitGuide button{margin:4px 0}
+.fitGuide>label{display:flex!important;align-items:center;gap:6px;cursor:pointer;font-size:11px;margin:6px 0 0}
+.fitGuide>label>input{flex:none!important;width:14px!important;margin:0!important}
+.fitGuide [role=status]{overflow-wrap:anywhere}
+.fitGuide [hidden],.fitGuide[hidden]{display:none!important}
+input[type=range].fitBand{appearance:none!important;background:transparent!important;cursor:pointer}
+input[type=range].fitBand::-webkit-slider-runnable-track{background:var(--band)!important;border-radius:6px;height:7px}
+input[type=range].fitBand::-webkit-slider-thumb{appearance:none;width:14px;height:14px;background:#fff;border:2px solid #252b34;border-radius:50%;margin-top:-3.5px}
+input[type=range].fitBand::-moz-range-track{background:var(--band)!important;height:7px}

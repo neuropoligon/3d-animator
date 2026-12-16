@@ -9414,9 +9414,12 @@ function scheduleRange() {
   clearTimeout(rangeTimer);
   rangeTimer = setTimeout(() => { rangeTimer = 0; rebuild(); }, 230);
 }
+//#GPT: Invalidate the previous pose immediately during slider input.
+var guide;
 function changed(what, range = false) {
   histNote(what);
   syncPanel();
+  if (what !== "look") guide?.live();
   if (what === 'look') { applyLook(S.p, LOOK.R); if (isMade()) madeLook(); if (!pending) return; }
   if (resultRoot && what !== 'look' && what !== 'worn') setShow(false);   // (other pieces put on or off: the result made is still the piece - kept on show with them)
   if (pending) return;
@@ -9435,7 +9438,7 @@ let genStale = false;
 //#GPT: An explicit rebuild also satisfies a delayed slider preview.
 function rebuild() {
   clearTimeout(rangeTimer); rangeTimer = 0;
-  try { rebuildNow(); } finally { applyPose(); libSlots(); }
+  try { rebuildNow(); } finally { applyPose(); libSlots(); guide?.schedule(); }
   if (genStale) { genStale = false; if ($('genBox').open) genPreview(); }
 }
 //#GPT: Prepare rest geometry and four normalized influences once, before both preview and GLB export.
@@ -11238,6 +11241,7 @@ $('go').addEventListener('click', () => make());
 let overwriteOk = '';   // the item a second «Generate» may make over (another kind's piece of that name)
 //#GPT: refresh the saved buckle profile when the belt is rebuilt.
 //#GPT: Never send the previous mesh with the new slider parameters.
+//#GPT: Check only successful individual bakes, with the original layer selection.
 async function make() {
   if (rangeTimer) rebuild();
   if (!lastBuild || busy || S.idle) return null;
@@ -11267,8 +11271,10 @@ async function make() {
         $('warn').hidden = false;
       }
     }
+    const under=[...WORN].filter(([id,w])=>id!==item&&w.on&&layerOf(w)).map(([id])=>id);
     js = await send('generate', { item, piece: S.piece, replace, style: S.style, sides: lastBuild.sides.filter((s) => s !== 'C'),
-      params: { ...S.p, ...(isMade() && madeSpecs() ? { made_look: madeSpecs() } : {}) }, two: S.piece === 'weapon' ? twoCode() : '', two_pose: S.piece === 'weapon' ? twoPose() : null, point: S.piece === 'weapon' ? spearPoint : '', grasp: S.piece === 'weapon' && grasp ? grasp.code : '', mesh: isMade() ? null : payload(), under: [...WORN.entries()].filter(([, w]) => w.on && layerOf(w)).map(([k]) => k) }, '{{js:ag.working}}', '_wear_' + item);
+      params: { ...S.p, ...(isMade() && madeSpecs() ? { made_look: madeSpecs() } : {}) }, two: S.piece === 'weapon' ? twoCode() : '', two_pose: S.piece === 'weapon' ? twoPose() : null, point: S.piece === 'weapon' ? spearPoint : '', grasp: S.piece === 'weapon' && grasp ? grasp.code : '', mesh: isMade() ? null : payload(), under }, '{{js:ag.working}}', '_wear_' + item);
+    if(js?.ok)guide?.saved(item,under);
   } catch (e) { $('status').textContent = '{{js:ed.could_not_send_to_sf3d}}' + e.message; console.error(e); }
   busy = false; $('go').disabled = !lastBuild;
   if (js && js.ok) {
@@ -12203,6 +12209,14 @@ $('worn').addEventListener('change', (e) => {   // a piece's layer by hand (its 
 });
 try {
   await loadCharacter();
+  //#GPT: Use the same enabled layers and preview geometry as the generator.
+  guide = window.SF3DFitGuide?.mount({THREE, scene, rigged:DATA.rigged,
+    get:()=>({kind:S.idle?null:S.piece,p:S.p,sides:[...S.sides],
+      roots:!lastBuild?[]:isMade()?[helmetObj].filter(Boolean):[pieceGroup],
+      layers:[...WORN].filter(([id,w])=>w.on&&id!==itemName()&&layerOf(w))
+        .map(([id,w])=>({id,kind:w.piece,roots:[w.root]}))}),
+    fix:values=>{Object.assign(S.p,values);changed('fit')}
+  });
   $('msg').hidden = true;
   for (const m of [...ORIG.values(), plainMat, xrayMat]) lensOn(m);
   rebuild();

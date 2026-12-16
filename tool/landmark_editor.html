@@ -6268,7 +6268,36 @@ function capClearancePreview(c) {
 }
 
 //#GPT: display the same elbow clearance that is exported per copy.
+//#GPT: Share motion limits with the generator while preserving manual mesh adjustments.
+var wearGuide;
 function wearDraw() {
+  if (wear && DATA.rigged && !wearGuide) wearGuide=window.SF3DFitGuide?.mount({
+    THREE,scene,rigged:DATA.rigged,ready:true,
+    get:items=>{
+      if(!wear)return null;
+      const part=$('wPart').value;
+      const kind=({forearm:'bracer',arm:'rerebrace',upleg:'cuisse',leg:'greave',foot:'footwear',boot:'footwear',
+        head:'helmet',torso:'cuirass',hand:'glove',knee:'poleyn',skirt:'tassets'})[part]||items[wear.item]||part;
+      const L=wear.pca&&['forearm','arm','upleg','leg'].includes(part)&&limbOf(part,$('wSide').value);
+      const p={span:L?wear.pca.L*wear.s*wear.lenFit/L.len:0};
+      for(const id of ['wPos','wLen','wThick','wWall','wGap'])p[id]=wv(id);
+      if(part==='ready'||part==='belt')delete p.wGap;
+      const roots=wearGroup.children.filter(g=>g.isGroup),skins=new Map();
+      if(part==='ready')for(const root of roots)root.children.forEach((m,i)=>skins.set(m,wear.parts[i]?.skin));
+      return {kind,ready:true,p,roots,skins,
+        layers:wearOthers.children.filter(g=>wear.under?.has(g.userData.item))
+          .map(g=>({id:g.userData.item,kind:items[g.userData.item],roots:[g]}))};
+    },
+    fix:values=>{
+      for(const [id,value] of Object.entries(values)){
+        $(id).value=value;
+      }
+      if(values.wWall!=null)wearDeform();
+      wearEdited();
+      wearHistCommit();
+    }
+  });
+  wearGuide?.schedule();
   for (const g of [...wearGroup.children]) { wearGroup.remove(g); if (g.isPoints) g.geometry.dispose(); }
   if (!wear) return;
   const mats = wearMatrices();
@@ -7183,6 +7212,7 @@ function wearRequestLimb(L, mid, boneOf) {
                                                     ...($('wPart').value === 'torso' ? { tight: wearArmJoints() } : {}) })),
            state: wearState() };
 }
+//#GPT: Capture the saved item and underlying layers before starting the background job.
 async function wearApply() {
   if (!wear) { $('wStatus').textContent = '{{js:ed.choose_the_piece_s_file_first}}'; return; }
   // a pauldron much under the skin: Blender pushes it out whole (rigid), and it comes out tilted - said before (the
@@ -7193,8 +7223,12 @@ async function wearApply() {
     if (under > 20 && !confirm('{{js:ed.cap_under_q}}'.replace('{0}', under))) return;
   }
   // «Надеть как есть»: Blender keeps the shape as shown here - no fit by the skin, no push out of it (blender_wear_fit AS_IS)
-  const js = await wearSend('wear', Object.assign(await wearRequest(), { as_is: $('wAsIs').checked }), '{{js:ed.blender_is_putting_the_piece_on}}');
-  if (js && js.ok) await wearShowFitted(js.glb);
+  const request = Object.assign(await wearRequest(), { as_is: $('wAsIs').checked });
+  const js = await wearSend('wear', request, '{{js:ed.blender_is_putting_the_piece_on}}');
+  if (js && js.ok) {
+    wearGuide?.saved(request.item,request.under);
+    await wearShowFitted(js.glb);
+  }
 }
 async function wearShowFitted(path) {
   const g = await wearSkinned(path);
@@ -7568,7 +7602,7 @@ function wearForget(item) {   // the piece deleted was the one open: off the sce
   if (!wear || wear.item !== item) return;
   if (wear.fitted) scene.remove(wear.fitted);
   for (const g of [...wearGroup.children]) wearGroup.remove(g);
-  tcW.detach(); wear = null; $('wInfo').textContent = '';
+  tcW.detach(); wear = null; wearGuide?.schedule(); $('wInfo').textContent = '';
 }
 const wearLib = [...(DATA.armor || [])];
 function wearLibList() {

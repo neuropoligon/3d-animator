@@ -16,7 +16,9 @@ def inject(html: str, css=(), js=(), equipment=False) -> str:
         import i18n
         tools = HERE / "adapters"
         st += "<style>" + (tools / "equipment_tools.css").read_text(encoding="utf-8") + "</style>"
-        sc += "<script>" + i18n.fill((tools / "equipment_tools.js").read_text(encoding="utf-8")) + "</script>"
+        st += "<style>" + (tools / "fit_guide.css").read_text(encoding="utf-8") + "</style>"
+        for file in ("equipment_tools.js", "fit_rules.js", "fit_probe.js", "fit_guide.js"):
+            sc += "<script>" + i18n.fill((tools / file).read_text(encoding="utf-8")) + "</script>"
     html = html.replace("</head>", st + "</head>", 1)
     i = html.rfind("</body>")
     return html[:i] + sc + html[i:] if i >= 0 else html + sc
