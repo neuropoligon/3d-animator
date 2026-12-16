@@ -98,6 +98,8 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
     if (tk.kind !== 'equip') return;
     loadMade();
     if (tk.result?.shots?.length && tk.meta?.action !== 'qa') { setShots(tk.result.shots); setShowShots(true); }
+    //#GPT: Drop earlier bake previews when the corrected GLB is the only current view.
+    else if (tk.meta?.action === 'generate') { setShots([]); setShowShots(false); }
     if (tk.status === 'error') notifications.show({ color: 'rust', title: tk.title, message: tk.error || '' });
     else if (tk.status === 'done' && tk.meta?.action === 'generate')   // the bake made: the check is next
       notifications.show({ color: 'patina', title: tk.title, message: (

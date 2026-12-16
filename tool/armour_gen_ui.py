@@ -624,7 +624,11 @@ def uv_apply(cfg, req) -> dict:
     swaps = {f"{item}_{sl}": t["path"] for sl, t in tex.items()}
     done = glb_swap_images(glb, swaps)
     src = WF.path(rigged, item, ".src.glb", piece)
-    shutil.copy2(glb, src)
+    # //#GPT: Keep the unadjusted source geometry when applying textures after a refit.
+    if src.is_file():
+        glb_swap_images(src, swaps)
+    else:
+        shutil.copy2(glb, src)
     fit = WF.path(rigged, item, ".fit.json", piece)
     if fit.exists():   # (its parameters with the textures: «Generate» again keeps them)
         fj = json.loads(fit.read_text(encoding="utf-8"))
@@ -909,15 +913,24 @@ def generate(cfg, req) -> dict:
     # another kind's piece of this name (a bracer) is not made over (as a greave) unless the editor asked and was told so
     fit = WF.path(rigged, item, ".fit.json", piece)
     try:
-        had = (json.loads(fit.read_text(encoding="utf-8")).get("procedural") or {}).get("piece") if fit.exists() else None
-    except (OSError, ValueError):
-        had = None
+        previous = json.loads(fit.read_bytes()) if fit.exists() else {}
+        had = (previous.get("procedural") or {}).get("piece")
+    except (OSError, ValueError, AttributeError):
+        return {"ok":False,"log":_t("web.refit_failed",item)}
     if had and had != piece and not req.get("replace"):
         return {"ok": False, "log": _t("ag.other_kind", item, had, piece)}
     made = MADE.get(piece)
     if not made:
         (work / "mesh.json").write_text(json.dumps(req["mesh"]), encoding="utf-8")
     sides = [s for s in req.get("sides") or [] if s in ("L", "R")] if PIECES[piece][5] in ("limb", "joint", "glove", "held") else []
+    # //#GPT: A ready-mode correction belongs to this item and this set of sides.
+    state = previous.get("state") or {}
+    if not isinstance(state, dict):
+        return {"ok":False,"log":_t("web.refit_failed",item)}
+    manual = had == piece and state.get("part") == "ready" and "off" in state
+    if manual and set(previous["procedural"].get("sides") or []) != set(sides):
+        return {"ok":False,"log":_t("web.refit_sides",item)}
+    (work / "mask.json").unlink(missing_ok=True)
     job = {"character": str(rigged), "out": str(work / "piece.glb"), "preview": str(work / "preview"), "work": str(work),
            "item": item, "names": {n: LM.bone_names(n) for n in ("mixamo", "godot")}, "piece": piece, "sides": sides,
            "mesh": str(work / "mesh.json"), "mask": str(work / "mask.json"), "wear": float(params.get("wear", .35)), "tex": int(params.get("tex", 1024)),
@@ -972,14 +985,22 @@ def generate(cfg, req) -> dict:
         bad = next((x[len("ARMOUR_GEN_FAIL "):] for x in r.stdout.splitlines() if x.startswith("ARMOUR_GEN_FAIL")), None)
         return {"ok": False, "log": _t("ag.failed") + (bad or (r.stdout + r.stderr)[-1500:])}
     info = json.loads(line.split(" ", 1)[1])
-    shutil.copy2(work / "piece.glb", out)
+    product = work / "piece.glb"
+    cut = work / "mask.json"
+    if manual:
+        import wear_reapply
+        try:
+            product, cut = wear_reapply.replay(blender, work, rigged, item, state, cut.is_file())
+        except (ValueError, KeyError, TypeError, IndexError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            return {"ok":False,"log":_t("web.refit_failed",item)+" "+str(exc)}
+    shutil.copy2(product, out)
     if (work / "uv").exists():   # the unwrap's pictures next to the piece (<item>_uv/), a texture painted there kept
         ud = uv_dir(rigged, item, piece)
         ud.mkdir(parents=True, exist_ok=True)
         for f in (work / "uv").iterdir():
             shutil.copy2(f, ud / f.name)
-    if (work / "mask.json").exists():   # what of the body it hides: SF3DEquip.wear() takes it away while it is on
-        shutil.copy2(work / "mask.json", WF.path(rigged, item, ".mask.json", piece))
+    if cut and cut.is_file():
+        shutil.copy2(cut, WF.path(rigged, item, ".mask.json", piece))
     else:   # a held piece hides nothing: an older piece's mask of that name goes
         WF.path(rigged, item, ".mask.json", piece).unlink(missing_ok=True)
     base_mask = out.with_suffix(".base_mask.json")
@@ -999,12 +1020,17 @@ def generate(cfg, req) -> dict:
     WF.path(rigged, item, ".fit.json", piece).write_text(json.dumps(
         {"item": item, "src": f"{item}.src.glb", "saved": datetime.now().isoformat(timespec="seconds"),
          "procedural": {"piece": piece, "sides": sides, "params": params, "style": req.get("style")},
-         "state": {"part": PIECES[piece][4], "under": [str(x) for x in req.get("under") or []]},
+         "state": {**(state if manual else {"part": PIECES[piece][4]}),
+                   "under": [str(x) for x in (req.get("under", state.get("under") if manual else []) or [])]},
          **(wear_buckle.settings(WF.path(rigged, item, ".fit.json", piece)) if piece == "belt" else {}),
          **({"layer": layer} if layer is not None else {})}, ensure_ascii=False, indent=1),
         encoding="utf-8")
     shots = [str(work / f"preview_{v}.png") for v in ("front", "side", "close") if (work / f"preview_{v}.png").exists()]
     msg = _t("ag.done", out.name, info["vertices"], ", ".join(info["bones"]), (datetime.now() - t).seconds)
+    if manual:
+        if product != work / "piece.glb":
+            shots = []  # Generator previews precede the manual pass.
+        msg += "\n" + _t("web.refit_applied",item)
     for sl, st in (info.get("uvtex") or {}).items():
         msg += "\n" + _t("ag.uv_applied" if st == "ok" else "ag.uv_changed", _t(f"ag.lib_slot_{sl}"))
     if info.get("over_clothes"):

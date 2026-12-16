@@ -71,6 +71,9 @@ def run(text: str, progress=None) -> dict:
         import wear_motion
         return wear_motion.preview(T.load_config(), req)
     log, shots = _ag().handle(T.load_config(), text)
+    # //#GPT: Generate returns [] for a successful refit without previews and None on failure.
+    if req.get("action") in (None, "generate") and shots is None:
+        raise RuntimeError(log)
     return {"log": log, "shots": _shots(shots)}
 
 

@@ -1399,7 +1399,7 @@
  "ed.position_m": "Position, m",
  "ed.position_units": "Position, units",
  "ed.ready_piece": "The piece as made",
- "ed.ready_opened": "The piece from the procedural tab is opened as made: move, turn and size it, reshape it with points, openings and the wall, then «Put on». Its weights and mask stay. Generating it again on the procedural tab replaces these corrections.",
+ "ed.ready_opened": "The piece from the procedural tab is opened as made: move, turn and size it, reshape it with points, openings and the wall, then «Put on». Its weights and mask stay. Regeneration keeps the fit for the same item name, type and sides.",
  "ed.put_armour_on_the_built_character": "Put armour on the built character",
  "ed.put_on": "Put on",
  "ed.r": "R",
@@ -5171,6 +5171,9 @@
  "web.fit_imported": "Imported",
  "web.fit_parameters": "Parameters",
  "web.fit_saved": "Fit saved item",
- "web.fit_keep": "Edits apply to the saved mesh. Regenerating replaces these edits.",
- "web.fit_outfit": "Fitting room"
+ "web.fit_keep": "Regeneration keeps the fit for the same item name, type and sides.",
+ "web.fit_outfit": "Fitting room",
+ "web.refit_failed": "Could not reapply edits to {}. The previous item was kept.",
+ "web.refit_sides": "Choose a new name for different sides. Edits to {} were kept.",
+ "web.refit_applied": "Reapplied the fit for {}."
 }
