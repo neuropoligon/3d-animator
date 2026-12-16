@@ -182,6 +182,8 @@ func run():
 		# //#GPT: Record the resolved belt level here, while this outfit is actually visible.
 		var level := float(shown[0].get_meta("sf3d_layer",0))
 		palette[str(index)] = {"item":key,"layer":level}
+		if shown[0].get_meta("sf3d_kind", "") == "belt":
+			palette[str(index)]["belt"] = true
 		if shown[0].has_meta("sf3d_belt_layers") and level > float(room.Equip.LAYER["belt"]):
 			palette[str(index)]["autoBelt"] = true
 		for mi in shown:
@@ -197,9 +199,9 @@ func run():
 			if level >= threshold:
 				if level > levels_used[0] and not cuts.has(level): cuts.append(level)
 				break
-	# //#GPT: An automatic belt can lie between the cuirass and the helmet.
+	# //#GPT: Capture the belt itself even at its default 2.9 level over a mail shirt.
 	for info in palette.values():
-		if info.get("autoBelt", false) and not cuts.has(info.layer):
+		if info.get("belt", false) and info.layer > levels_used[0] and not cuts.has(info.layer):
 			cuts.append(info.layer)
 	cuts.sort()
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL

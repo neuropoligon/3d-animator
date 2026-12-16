@@ -47,6 +47,10 @@ class LayerScan(unittest.TestCase):
         gaps = []
         self.assertFalse(list(scan.islands(ids,LAYERS,front,gaps,{5: lambda: cut})))
         self.assertEqual(gaps[0]["pixels"],100)
+        # A continuous waist belt does not qualify for the open greave rule at either layer.
+        for key in ["belt", "autoBelt"]:
+            palette = {**LAYERS,4:{**LAYERS[4],key:True}}
+            self.assertTrue(list(scan.islands(ids,palette,front,[],{5:lambda:cut})))
         cut[7,9] = [4,120,32]
         self.assertEqual(list(scan.islands(ids,LAYERS,front,[],{5: lambda: cut}))[0]["pixels"],100)
 

@@ -56,6 +56,15 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(self.after["feedbackBefore"],4)
         self.assertTrue(self.path.exists())
 
+    # //#GPT: Changes to posed buckle contact invalidate previous feedback for the same assets.
+    def test_buckle_contact_cache(self):
+        fb.save(fb.cache_path(self.root,self.root,["shin"],100),self.plan)
+        fb.restore(self.root,self.root,["shin"],100)
+        self.assertTrue(self.path.exists())
+        (self.root/"sf3d_buckle.gd").write_bytes(b"updated buckle contact")
+        fb.restore(self.root,self.root,["shin"],100)
+        self.assertFalse(self.path.exists())
+
     def test_cache_on_prepared_assets(self):
         key=fb.cache_path(self.root,self.root,["shin"],100)
         fb.save(key,self.plan)

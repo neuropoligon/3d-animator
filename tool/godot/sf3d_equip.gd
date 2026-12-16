@@ -2262,7 +2262,7 @@ static func _supports_band(mi, level: float) -> bool:
 	return (kind in CINCH_SOFT or kind in ["cuirass", "torso", "fauld", "hips", "tassets"]) and _cinch_level(mi) < level
 
 
-# //#GPT: solve separate bands in layer order, restoring the as-made mesh before each wardrobe change.
+# //#GPT: Restore each band and refresh its contact even when animation playback is paused.
 static func _cinch(skel: Skeleton3D) -> void:
 	if skel == null:
 		return
@@ -2322,6 +2322,9 @@ static func _cinch(skel: Skeleton3D) -> void:
 						pressed[mi] = true
 		_items_over(skel, shown, ax, ctx, level)
 	_hide_pieces(skel)
+	for belt in belts:
+		if belt.visible and belt.has_meta("sf3d_buckle_driver"):
+			belt.get_meta("sf3d_buckle_driver").drive()
 
 
 static func _torso_axis(skel: Skeleton3D) -> Dictionary:
@@ -2442,7 +2445,7 @@ static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: 
 	return rigid
 
 
-# //#GPT: exclude outside garments from the belt clearance map.
+# //#GPT: Retain the rigid indices for posed contact, excluding outside garments.
 # //#GPT: Bind waist bands to the visible mail below them, retaining body weights outside the hem.
 static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dictionary, level: float) -> void:
 	var mm: float = ax["mm"]
@@ -2692,6 +2695,7 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 		var rigid := PackedInt32Array()
 		if grp.size() == 1 and grp[0].has_meta("sf3d_buckle"):
 			rigid = _buckle_shift(grp[0], P, bandk, dirs, move)
+			grp[0].set_meta("sf3d_buckle_points", rigid)
 		var n0: int = sizes[0]
 		for k in range(n0, n):   # (an arrow: as the main mesh's point nearest to it)
 			var best := 0

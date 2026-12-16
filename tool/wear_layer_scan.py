@@ -51,7 +51,7 @@ def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None)
                     if surface is not None:
                         front = surface[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
                     gap = is_opening(labels[region] == label, block[region] == outer, roi, outer, front, inner,
-                                     allow_straps=not info.get("autoBelt", False))
+                                     allow_straps=not (info.get("belt") or info.get("autoBelt")))
                 if gap not in best or size > best[gap]["pixels"]:
                     best[gap] = dict(outer=info["item"], inner=None if inner == SKIN else palette[inner]["item"],
                                      pixels=size, box=[x+left, y+top, width, height])

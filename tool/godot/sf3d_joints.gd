@@ -225,7 +225,7 @@ static func soft(kind: String, label: String) -> bool:
 	var tag := label.to_lower().get_slice("_",label.count("_"))
 	return tag in ["mail","cloth","fabric","leather","strap"] or (kind in FABRIC and tag not in ["plate","metal","steel","buckle"])
 
-# //#GPT: sample each higher layer once at rest, including hidden pieces for later toggles.
+# //#GPT: Install buckle contact separately from limb compression and cloth drape.
 static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer = null) -> void:
 	if not sk: return
 	var parts := []
@@ -235,6 +235,8 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 				parts.append(mi)
 	for mi in parts:
 		var kind := str(mi.get_meta("sf3d_kind"))
+		if kind == "belt":
+			preload("res://sf3d_buckle.gd").install(mi,sk)
 		if kind not in ARMS and kind not in LEGS: continue
 		var node := new()
 		node.part = mi
