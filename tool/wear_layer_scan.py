@@ -136,7 +136,10 @@ def summarize(folder, out, selected):
         annotate(folder,out/str(i),hit)
     openings = [h for h in hits if h.get("opening")]
     hits = [h for h in hits if not h.get("opening")]
-    result = dict(openings=openings, openingViews=gap_views, layers=layers,views=len(frames),clips=len({r["clip"] for r in frames}),cropped=cropped,
+    # //#GPT: Keep automatic layers separate from saved manual settings.
+    auto_belts = {v["item"]:v["layer"] for v in palette.values() if v.get("autoBelt")}
+    result = dict(openings=openings, openingViews=gap_views, layers=layers, autoBelts=auto_belts,
+                  views=len(frames),clips=len({r["clip"] for r in frames}),cropped=cropped,
                   flagged=flagged,hits=hits,selected=sorted(selected),unseen=sorted(set(selected)-visible))
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result

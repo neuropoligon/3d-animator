@@ -78,6 +78,10 @@ class LayerScan(unittest.TestCase):
                     cv2.imencode(".png",img)[1].tofile(d/f"{i:03d}{suffix}.png")
             rep = scan.summarize(d,d,["belt","mail"])
             self.assertEqual(rep["flagged"],2)
+            self.assertEqual(rep["autoBelts"], {})
+            auto = {**LAYERS, 4:dict(LAYERS[4], autoBelt=True)}
+            (d/"scan.json").write_bytes(json.dumps(dict(frames=frames,palette=auto)).encode())
+            self.assertEqual(scan.summarize(d,d,["belt","mail"])["autoBelts"], {"belt":5})
             self.assertEqual(len(rep["hits"]),1)
             self.assertEqual(rep["hits"][0]["count"],2)
             self.assertEqual(rep["hits"][0]["innerLayer"],4)

@@ -13,6 +13,7 @@ interface Hit {
 interface Report {
   advice?: OrderTrial; report?: string; trialFailed?: boolean;
   openings?: Hit[]; openingViews?: number;
+  autoBelts?: Record<string, number>;
   hits: Hit[]; clips: number; views: number; flagged: number; cropped: number;
   selected: string[]; unseen: string[]; strength: number;
 }
@@ -22,7 +23,7 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
   rows: {item: string; layer: number | null}[]; reload: () => void;
   rigged: string; selected: string[]; strength: number; task?: TaskSummary; disabled: boolean; valid: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [opened, show] = useState(false);
   const [showOpenings, toggleOpenings] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -61,6 +62,9 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
         <Stack gap="sm">
           {changed && <Alert color="yellow">{t('web.scan_changed')}</Alert>}
           <Text size="sm">{report.selected.join(' · ')}</Text>
+          {Object.entries(report.autoBelts ?? {}).map(([item, layer]) =>
+            <Text key={item} size="sm" c="teal.4">{t('web.scan_auto_belt', item, layer.toLocaleString(lang))}</Text>
+          )}
           <Text fw={600}>{t('web.scan_summary', report.views, report.flagged)}</Text>
           <Text size="sm">{t('web.scan_scope', report.clips, report.cropped)}</Text>
           {!!report.unseen.length && <Text c="yellow.5">{t('web.scan_unseen',report.unseen.join(', '))}</Text>}

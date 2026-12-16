@@ -45,7 +45,22 @@ func test():
 	await process_frame
 	var belt = room._worn.belt_knight3
 	var chest = room._worn.cuirass_plate_mail
+	# //#GPT: The default belt must match the explicit outer layer and survive repeated toggles.
+	var automatic = belt[0].has_meta("sf3d_belt_layers")
+	var auto_ok = true
+	var equipped = sample(belt)
+	if automatic:
+		for cycle in 3:
+			E.show(chest,false)
+			auto_ok = auto_ok and is_equal_approx(E._cinch_level(belt[0]),2.9)
+			auto_ok = auto_ok and distance(equipped,sample(belt)) > 1e-5
+			E.show(chest,true)
+			auto_ok = auto_ok and is_equal_approx(E._cinch_level(belt[0]),4.8)
+			auto_ok = auto_ok and distance(equipped,sample(belt)) < 1e-6
+		print("AUTO_BELT cycles=3 ok=",auto_ok)
 	for mi in belt:
+		if automatic:
+			mi.remove_meta("sf3d_belt_layers")
 		mi.set_meta("sf3d_layer0",2.9)
 		mi.set_meta("sf3d_layer",2.9)
 	E.show(chest,true)
@@ -63,11 +78,13 @@ func test():
 	var bare2 = sample(belt)
 	E.show(chest,true)
 	var above = sample(belt)
+	if automatic:
+		auto_ok = auto_ok and distance(equipped,above) < 1e-6
 	var equipped_error := weight_error(belt)
 	print("ABOVE ",distance(bare2,above)," layers ",distance(above,below))
 	E.show(chest,false)
 	var restored = sample(belt)
-	var ok = initial.size() > 0 and distance(bare,below) < 1e-6 and distance(initial,below) < 1e-6
+	var ok = auto_ok and initial.size() > 0 and distance(bare,below) < 1e-6 and distance(initial,below) < 1e-6
 	ok = ok and distance(bare2,above) > 1e-5 and distance(bare2,restored) < 1e-6
 	if belt[0].has_meta("sf3d_buckle"):
 		var arc = belt[0].get_meta("sf3d_buckle")

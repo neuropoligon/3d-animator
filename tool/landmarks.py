@@ -906,6 +906,9 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
     (proj / "layers.json").write_text(json.dumps({k: v for k, v in layers.items() if v is not None}), encoding="utf-8")
     # //#GPT: send the same rigid arc as the SF3D editor, even after a manual reset.
     buckles = {p.stem: wear_buckle.resolved(p) for p in pieces if WF.fitted_kind(p) == "belt"}
+    # //#GPT: Ship the same support choices with the preview and the standalone outfit.
+    from wear_layer_advice import belt_supports
+    (proj / "belt_layers.json").write_bytes(json.dumps(belt_supports(pieces)).encode())
     (proj / "buckles.json").write_bytes(json.dumps({k: v for k, v in buckles.items() if v}).encode())
     (proj / "kinds.json").write_text(json.dumps({p.stem: WF.fitted_kind(p) for p in pieces}), encoding="utf-8")
     if interior is not None:

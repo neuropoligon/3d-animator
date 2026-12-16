@@ -136,7 +136,11 @@ func run():
 			quit(3)
 			return
 		var col := Color(levels[index/9],levels[(index/3)%3],levels[index%3])
-		palette[str(index)] = {"item":key,"layer":shown[0].get_meta("sf3d_layer",0)}
+		# //#GPT: Record the resolved belt level here, while this outfit is actually visible.
+		var level := float(shown[0].get_meta("sf3d_layer",0))
+		palette[str(index)] = {"item":key,"layer":level}
+		if shown[0].has_meta("sf3d_belt_layers") and level > float(room.Equip.LAYER["belt"]):
+			palette[str(index)]["autoBelt"] = true
 		for mi in shown:
 			register_surface(mi,col,index)
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL

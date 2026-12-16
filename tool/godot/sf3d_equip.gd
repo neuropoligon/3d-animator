@@ -112,6 +112,9 @@ static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0,
 	for mi in out:
 		mi.set_meta("sf3d_kind", kind)
 		mi.set_meta("sf3d_src", piece.resource_path)
+		# //#GPT: A manual layer, including an explicit 2.9, always takes precedence.
+		if kind == "belt" and layer < 0 and character.has_meta("sf3d_belt_layers"):
+			mi.set_meta("sf3d_belt_layers", character.get_meta("sf3d_belt_layers"))
 		if kind == "belt" and character.has_meta("sf3d_buckles"):
 			var id := piece.resource_path.get_file().get_basename().trim_prefix("wear_")
 			var arcs: Dictionary = character.get_meta("sf3d_buckles")
@@ -145,6 +148,10 @@ static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0,
 		var press_reach := _mask_reach(path)
 		var weld := _mask_weld(path.trim_suffix(".mask.json") + ".weld.json")
 		var cap := _mask_cap(path.trim_suffix(".mask.json") + ".weld.json")
+		# //#GPT: The moving waist band no longer covers its old cut when the chest comes off.
+		# Keep authored presses and welded seams. Only an automatically fitted belt can skip the cut.
+		if out[0].has_meta("sf3d_belt_layers") and weld.is_empty() and not _torso_axis(skel).is_empty():
+			keys.clear()
 		if not keys.is_empty() or not press.is_empty() or not weld.is_empty() or not cap.is_empty():
 			out[0].set_meta("sf3d_mask", keys)
 			out[0].set_meta("sf3d_press", press)
@@ -2143,8 +2150,22 @@ static func _cinch(skel: Skeleton3D) -> void:
 		if not mi.has_meta("sf3d_cinch_base"):
 			mi.set_meta("sf3d_cinch_base", mi.get_meta("sf3d_full_mesh") if mi.has_meta("sf3d_full_mesh") else _as_made(mi))   # (not pressed: _press_cloth)
 		_set_mesh(mi, mi.get_meta("sf3d_cinch_base"))
+	# //#GPT: Resolve from scratch so hiding a cuirass also restores the original belt order.
+	var visible_items := {}
+	for bt in belts:
+		if bt.visible and bt.get_meta("sf3d_kind", "") == "belt":
+			visible_items[bt.get_meta("sf3d_src", "")] = true
 	var groups := {}
 	for bt in belts:
+		if bt.visible and bt.has_meta("sf3d_belt_layers") and bt.has_meta("sf3d_layer"):
+			var supports: Dictionary = bt.get_meta("sf3d_belt_layers")
+			var chosen := float(LAYER["belt"])
+			if visible_items.size() == 1:
+				for part in skel.get_children():
+					if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
+						chosen = maxf(chosen, float(supports.get(part.get_meta("sf3d_src"), chosen)))
+			bt.set_meta("sf3d_layer0", chosen)
+			bt.set_meta("sf3d_layer", chosen)
 		if bt.visible:
 			var level := _cinch_level(bt)
 			if not groups.has(level):

@@ -474,6 +474,7 @@ TEXTS = {
     "web.eq_godot": ("Открыть в примерочной Godot", "Open in the Godot fitting room"),
     "web.eq_godot_note": ("Персонаж со всеми надетыми вещами и клипами, как в игре.", "The character with every piece on and its clips, as in the game."),
     "web.scan_repeat": ("Ракурсов с этим сочетанием — {}", "Views with this pair — {}"),
+    "web.scan_auto_belt": ("При проверке пояс «{0}» автоматически поднят поверх нагрудника на слой {1}.", "For this check, belt “{0}” was automatically moved above the breastplate to layer {1}."),
     "web.scan_layers": ("Слой {} виден через слой {}", "Layer {} visible through layer {}"),
     "web.order_title": ("Рекомендация по слоям", "Suggested layer order"),
     "web.order_keep": ("Пробная перестановка не дала надёжного улучшения", "Trial layer order did not reliably improve the outfit"),

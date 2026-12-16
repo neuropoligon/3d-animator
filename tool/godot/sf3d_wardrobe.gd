@@ -91,6 +91,11 @@ func _ready() -> void:
 	# //#GPT: The diagnostic replay can override one layer in memory before equipment is attached.
 	if _args.has("scan-item") and _args.has("scan-layer") and layers is Dictionary:
 		layers[_args["scan-item"]] = float(_args["scan-layer"])
+	# //#GPT: Read the application-computed layers before attaching any belt.
+	if FileAccess.file_exists("res://belt_layers.json"):
+		var supports = JSON.parse_string(FileAccess.get_file_as_string("res://belt_layers.json"))
+		if supports is Dictionary:
+			_model.set_meta("sf3d_belt_layers", supports)
 	if FileAccess.file_exists("res://buckles.json"):
 		var arcs = JSON.parse_string(FileAccess.get_file_as_string("res://buckles.json"))
 		if arcs is Dictionary:

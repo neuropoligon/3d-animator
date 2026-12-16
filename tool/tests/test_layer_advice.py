@@ -15,6 +15,22 @@ class LayerAdvice(unittest.TestCase):
         self.report = dict(hits=[self.hit], layers={"plate": 4, "strap": 2.9},
                            views=6, flagged=3, cropped=0, unseen=[])
 
+    # //#GPT: Derive outer levels from fitted kinds, including custom names and manual chest layers.
+    def test_belt_supports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            for name, layer in [("custom", 4), ("cuirass_high", 6), ("cuirass_low", 2),
+                                ("cuirass_limit", 9), ("bracer", 4)]:
+                path = root / (name + ".glb")
+                doc = {"layer": layer}
+                if name == "custom":
+                    doc["procedural"] = {"piece": "cuirass"}
+                path.with_suffix(".fit.json").write_bytes(json.dumps(doc).encode())
+                paths.append(path)
+            self.assertEqual(advice.belt_supports(paths), {"res://wear_custom.glb": 4.8,
+                                                          "res://wear_cuirass_high.glb": 6.1})
+
     # //#GPT: Only repeated hits with known layer roles justify a second scan.
     def test_candidate(self):
         kinds = dict(plate="cuirass", strap="belt")

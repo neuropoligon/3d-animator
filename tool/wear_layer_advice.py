@@ -9,6 +9,27 @@ import wear_files as wf
 from i18n import t
 
 
+# //#GPT: Use the same limits for the wardrobe, exported outfits and diagnostic trials.
+def outer_layer(kind, base):
+    level = round(max(4.8 if kind == "belt" else 5.0, base + .1), 2)
+    return level if base < level <= 9 else None
+
+
+# //#GPT: Bake belt support levels in the application. Godot selects the visible supports.
+def belt_supports(pieces):
+    result = {}
+    for p in pieces:
+        if wf.fitted_kind(p) not in ("cuirass", "torso"):
+            continue
+        base = wf.layer_value(p)
+        if base is None or base < wf.LAYER["belt"]:
+            continue
+        level = outer_layer("belt", base)
+        if level is not None:
+            result["res://wear_" + p.name] = level
+    return result
+
+
 # //#GPT: Trial only well-defined pairs, starting with the most frequently flagged inversion.
 def candidate(report, kinds):
     for hit in sorted(report["hits"],key=lambda h:(-h["count"],-h["pixels"])):
@@ -18,8 +39,8 @@ def candidate(report, kinds):
         kind = kinds.get(inner)
         if kinds.get(outer) not in ("cuirass","torso") or kind not in ("belt","pauldron"):
             continue
-        target = round(max(4.8 if kind=="belt" else 5.0,hit["outerLayer"]+.1),2)
-        if target>9 or target<=hit["innerLayer"]:
+        target = outer_layer(kind, hit["outerLayer"])
+        if target is None or target<=hit["innerLayer"]:
             continue
         if any(abs(v-target)<.001 for k,v in report["layers"].items()
                if k!=inner and kinds.get(k)==kind):
