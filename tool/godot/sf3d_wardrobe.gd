@@ -29,6 +29,7 @@ const MagicEyes = preload("sf3d_magic_eyes.gd")
 
 var _model: Node3D
 var _player: AnimationPlayer
+var _review_speed: HSlider
 var _cam := Camera3D.new()
 var _yaw := 0.0
 var _pitch := -0.12
@@ -201,6 +202,22 @@ func _ready() -> void:
 			var xyz := String(args["target"]).split(",")
 			_target = Vector3(float(xyz[0]), float(xyz[1]), float(xyz[2]))
 		_place_camera()
+	if args.has("review_frame") and _player and _player.has_animation(want):
+		# //#GPT: Freeze the scanned sample, using the same clock, hip target and camera as the ID pass.
+		_review_speed.value = 0.0
+		_player.play(want,0.0)
+		var frame := maxi(0,int(args["review_frame"]))
+		_player.seek(frame/30.0,true)
+		var sk := Equip.skeleton_of(_model)
+		sk.force_update_all_bone_transforms()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_target = _bone_world(sk,"Hips")
+		_pitch = 0.04
+		_dist = _h * 1.6
+		_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+		_place_camera()
+		print("SF3D_REVIEW ", want," ",_player.current_animation_position," ",rad_to_deg(_yaw))
 	if args.has("shot"):
 		while at[0] > 0 and not String(_blocks[at[0]]["state"]) in ["loaded", "error"]:   # (the block made and loaded first)
 			await get_tree().create_timer(0.5).timeout
@@ -727,7 +744,8 @@ func _ui() -> void:
 	box.add_child(lay)
 	box.add_child(_label("{{js:gd.speed}}"))
 	var speed := HSlider.new()
-	speed.min_value = 0.1
+	_review_speed = speed
+	speed.min_value = 0.0 if _args.has("review_frame") else 0.1
 	speed.max_value = 2.0
 	speed.step = 0.05
 	speed.value = 1.0
@@ -834,6 +852,8 @@ func _label(text: String) -> Label:
 
 
 func _place_camera() -> void:
+	if _cam.projection == Camera3D.PROJECTION_ORTHOGONAL and _args.has("review_frame"):
+		_cam.size = _dist
 	var dir := Basis.from_euler(Vector3(_pitch, _yaw, 0)) * Vector3(0, 0, 1)
 	_cam.look_at_from_position(_target + dir * _dist, _target)
 

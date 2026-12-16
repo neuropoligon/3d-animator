@@ -26,7 +26,7 @@ func depth_material(mat, item):
 	if not prefix.contains("scan_z = -v.z;"):
 		return flat(Color.MAGENTA)
 	shader.code = prefix + """
-	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.28);
+	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.60);
 	float q = floor(clamp((scan_z / h - 0.6) * 2048.0, 1.0, 4094.0));
 	vec3 rgb = vec3(%f, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
 	ALBEDO = OUTPUT_IS_SRGB ? rgb : mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
@@ -45,7 +45,7 @@ func skin_material(source):
 	shader.code = """shader_type spatial;
 render_mode unshaded, %s;
 void fragment() {
-	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.28);
+	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.60);
 	float q = floor(clamp((-VERTEX.z / h - 0.6) * 2048.0, 1.0, 4094.0));
 	vec3 rgb = vec3(64.0, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
 	ALBEDO = OUTPUT_IS_SRGB ? rgb : mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
@@ -130,7 +130,7 @@ func samples(player):
 		if label != "RESET" and player.get_animation(label).length > 0:
 			names.append(label)
 	var chosen := []
-	for key in ["cast","jump","slash","aim","crouch","sit","walk","block","idle",""]:
+	for key in ["cast","jump","slash","aim","crouch","sit","seated","pickup","walk","block","idle",""]:
 		for label in names:
 			if (key == "" or key in label.to_lower()) and not label in chosen:
 				chosen.append(label)
@@ -194,14 +194,17 @@ func run():
 				if level > levels_used[0] and not cuts.has(level): cuts.append(level)
 				break
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	room._cam.size = room._h * 1.28
+	room._cam.size = room._h * 1.60
 	room._dist = room._h * 1.6
 	room._pitch = 0.04
 	for label in samples(player):
 		player.play(label,0.0)
 		var last := maxi(0,ceili(player.get_animation(label).length*30)-1)
 		var seen := {}
-		for f in [roundi(last*.25),roundi(last*.5),roundi(last*.75)]:
+		var checks := [roundi(last*.25),roundi(last*.5),roundi(last*.75)]
+		var focus := {"GreatJumpAttack":17,"GreatCast":73,"SitIdle":29,"SeatedIdle":29,"Pickup":25}
+		if focus.has(label): checks.append(mini(last,focus[label]))
+		for f in checks:
 			if seen.has(f):
 				continue
 			seen[f] = true

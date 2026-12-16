@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { post, type TaskSummary } from '../api';
 import { useI18n } from '../i18n';
@@ -11,6 +11,9 @@ interface Hit {
   pixels: number; view: string; crop: string; count: number; outerLayer: number; innerLayer: number | null;
 }
 interface Report {
+  projectStamp?: string;
+  layers?: Record<string,number>;
+  fit?: { masks: Record<string,number>; adjusted: string[]; bands: number; skipped: string[] };
   advice?: OrderTrial; report?: string; trialFailed?: boolean;
   openings?: Hit[]; openingViews?: number;
   autoBelts?: Record<string, number>;
@@ -26,17 +29,40 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
   const { t, lang } = useI18n();
   const [opened, show] = useState(false);
   const [showOpenings, toggleOpenings] = useState(false);
+  const [submitted, setSubmitted] = useState('');
+  const [jumping, setJumping] = useState(false);
+  const [jumpError, setJumpError] = useState('');
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState('');
   const pending = posting || task?.status === 'queued' || task?.status === 'running';
   const report: Report | undefined = task?.status === 'done' ? task.result : undefined;
   const changed = report && (report.strength !== strength || selected.length !== report.selected.length ||
     selected.some(item => !report.selected.includes(item)));
-  const countOk = selected.length >= 2 && selected.length <= 24;
+  //#GPT: Open only the report requested from this screen, never a historical task on mount.
+  useEffect(() => {
+    if (submitted && submitted === task?.id && report) {
+      setSubmitted(''); toggleOpenings(false); setJumpError(''); show(true);
+    }
+  }, [submitted, task?.id, report]);
+  const jump = async (hit?: Hit) => {
+    if (!report?.report || jumping || changed) return;
+    setJumping(true); setJumpError('');
+    try {
+      const result = await post<{ok:boolean;log?:string}>('/api/equip/action', {
+        action:'review_hit', rigged, report:report.report, ...(hit ? {hit:report.hits.indexOf(hit)} : {outfit:true})
+      });
+      if (!result.ok) setJumpError(result.log || t('web.order_stale'));
+    } catch (e) { setJumpError(String(e)); }
+    finally { setJumping(false); }
+  };
+  const countOk = selected.length >= 1 && selected.length <= 24;
   const submit = async () => {
     setPosting(true); setError('');
     try {
-      await post('/api/equip/action', { action: 'layer_scan', rigged, selected, strap_strength: strength });
+      const response = await post<{task:TaskSummary}>('/api/equip/action', {
+        action: 'layer_scan', rigged, selected, strap_strength: strength
+      });
+      setSubmitted(response.task.id);
     } catch (e) { setError(String(e)); }
     finally { setPosting(false); }
   };
@@ -49,9 +75,9 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
   const pose = (h: Hit) => t('web.scan_pose', h.clip, h.frame, h.yaw, h.pixels);
   const captions = hits.map(h => pair(h) + ' · ' + pose(h));
   return <>
-    <Button size="xs" variant="default" disabled={disabled || !valid || !countOk} loading={pending}
+    <Button size="sm" fullWidth disabled={disabled || !valid || !countOk} loading={pending}
       onClick={submit}>{t('web.scan_start')}</Button>
-    <Text size="xs" c="dimmed">{t(pending ? 'web.scan_wait' : countOk ? 'web.scan_hint' : 'web.scan_count')}</Text>
+    <Text size="xs" c="dimmed">{pending ? (task?.status === 'running' && task.last || t('web.scan_wait')) : t(countOk ? 'web.scan_hint' : 'web.scan_count')}</Text>
     {(error || task?.status === 'error') && <Text size="xs" c="rust">{error || task?.error}</Text>}
     {report && !pending && <>
       {changed && <Text size="xs" c="yellow.5">{t('web.scan_changed')}</Text>}
@@ -61,7 +87,18 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
       <Modal opened={opened} onClose={closeReport} title={t('web.scan_title')} size="lg">
         <Stack gap="sm">
           {changed && <Alert color="yellow">{t('web.scan_changed')}</Alert>}
-          <Text size="sm">{report.selected.join(' · ')}</Text>
+          {report.projectStamp && <Button disabled={changed || disabled || jumping} onClick={() => jump()}>
+            {t('web.auto_room')}
+          </Button>}
+          {report.fit && report.layers ? <details>
+            <summary>{t('web.auto_summary', report.selected.length, report.fit.bands)}</summary>
+            {Object.entries(report.layers).sort((a,b) => a[1]-b[1]).map(([item,layer]) =>
+              <Text key={item} size="sm">{t('web.auto_layer',layer.toLocaleString(lang),item)}
+                {report.fit?.adjusted.includes(item) && ' · '+t('web.auto_mesh')}
+                {report.fit?.masks[item] != null && ' · '+t('web.auto_mask',report.fit.masks[item])}
+              </Text>)}
+            {!!report.fit.skipped.length && <Text c="yellow.5" size="sm">{t('web.auto_skip',report.fit.skipped.join(', '))}</Text>}
+          </details> : <Text size="sm">{report.selected.join(' · ')}</Text>}
           {Object.entries(report.autoBelts ?? {}).map(([item, layer]) =>
             <Text key={item} size="sm" c="teal.4">{t('web.scan_auto_belt', item, layer.toLocaleString(lang))}</Text>
           )}
@@ -89,9 +126,15 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
           {report.advice && <LayerOrder key={task?.id} trial={report.advice} token={report.report} rigged={rigged}
             current={rows.find(r => r.item === report.advice?.item)?.layer} reload={reload}
             changed={!!changed} disabled={disabled} flagged={report.flagged}/>}
+          {report.projectStamp && hits.length > 0 && <Text size="xs" c="dimmed">{t('web.auto_pause')}</Text>}
+          {jumpError && <Alert color="red" role="alert">{jumpError}</Alert>}
           {hits.map((h,i) => <Stack key={h.view} gap={4}>
             <Text fw={600}>{pair(h)}</Text>
-            <Text size="sm">{pose(h)}</Text>
+            <Group justify="space-between">
+              <Text size="sm">{pose(h)}</Text>
+              {report.projectStamp && <Button size="compact-xs" variant="light" disabled={changed || disabled || jumping}
+                onClick={() => jump(h)}>{t('web.auto_jump')}</Button>}
+            </Group>
             <Text size="xs" c="dimmed">{t('web.scan_repeat',h.count)}
               {h.inner && ' · ' + t('web.scan_layers',h.innerLayer,h.outerLayer)}</Text>
             <Group gap="xs" wrap="nowrap">

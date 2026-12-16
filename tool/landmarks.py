@@ -980,7 +980,15 @@ pieces = Array[PackedScene]([{", ".join(f'ExtResource("{i + 3}")' for i in range
             say = (say or ["--"]) + ["--off=" + ",".join(off)]
     # //#GPT: Use the identical selection and motion flags for the offscreen scan.
     if not open_window:
-        return {"ok": True, "project": str(proj), "log": "", "flags": say[1:]}
+        # //#GPT: Count only actual additions from this run, not the pre-existing body masks.
+        fit = {}
+        if interior is not None:
+            fit = dict(masks={k:len(v) for k,v in interior.items()},
+                       bands=sum(row.get("bands",0) for row in report.values()),
+                       skipped=[k for k,row in report.items() if row.get("skipped")],
+                       adjusted=[p.stem for p in pieces if p.stem in (selected or []) and
+                                 (proj / ("wear_"+p.name)).read_bytes() != p.read_bytes()])
+        return {"ok": True, "project": str(proj), "log": "", "flags": say[1:], "fit":fit}
     subprocess.Popen([str(gui if gui.exists() else godot), "--path", str(proj), *say], cwd=str(proj))
     return {"ok": True, "log": _t("lm.the_fitting_room_is_open_in_godot", len(names), model.name, proj) + note
             + (_t("lm.face_lines_in_fitting_room", len(lines)) if lines else "")}

@@ -796,7 +796,7 @@ async def equip_action(req: Request):
     key = EQ.heavy(r)
     if key:   # long: into the GPU queue (the editor waits for its answer file meanwhile)
         def job(task):
-            res = EQ.run(text)
+            res = EQ.run(text, lambda message: task.set_lines([message]))
             task.set_lines(str(res.get("log") or "").splitlines())   # (the editor's answer, in the dock's log too)
             return res
         t = tasks.submit(Task("equip", EQ.title(r, key), job,

@@ -191,7 +191,7 @@ def summarize(folder, out, selected):
 def capture(cfg, preview, selected, root, extra=(), example=None):
     project = Path(preview["project"])
     with TemporaryDirectory(dir=root) as tmp:
-        args = [cfg["godot_exe"],"--path",str(project),"--disable-vsync","--resolution","840x840","--position","-2200,-2200",
+        args = [cfg["godot_exe"],"--path",str(project),"--disable-vsync","--resolution","1050x1050","--position","-2200,-2200",
                 "--audio-driver","Dummy","--script","res://sf3d_layer_scan.gd","--",tmp,*preview["flags"],*extra]
         proc = subprocess.run(args,capture_output=True,timeout=420,encoding="utf-8",errors="replace",
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -209,11 +209,12 @@ def capture(cfg, preview, selected, root, extra=(), example=None):
 
 
 # //#GPT: Compare the same sampled poses, changing only a single layer in the second process.
-def run(cfg, req):
+def run(cfg, req, progress=None):
     import wear_motion
     import wear_files as wf
     selected = req.get("selected")
-    if not isinstance(selected,list) or not 2 <= len(selected) <= 24:
+    if (not isinstance(selected,list) or not 1 <= len(selected) <= 24
+            or not all(isinstance(s,str) and s for s in selected) or len(set(selected)) != len(selected)):
         raise ValueError(t("web.scan_count"))
     import wear_layer_advice as advice
     import logging
@@ -222,16 +223,19 @@ def run(cfg, req):
         initial = advice.sources(rigged,selected)[2]
     except (OSError,ValueError,TypeError):
         initial = None
+    if progress: progress(t("web.auto_prepare"))
     preview = wear_motion.preview(cfg,req,open_window=False)
     project = Path(preview["project"])
     for name in ("sf3d_qa_probe.gd","sf3d_layer_scan.gd"):
         shutil.copy2(ROOT/"godot"/name,project/name)
     root = Path(cfg["work_dir"]).resolve()/"layer_scans"
     root.mkdir(exist_ok=True,parents=True)
+    if progress: progress(t("web.auto_verify"))
     out,result,frames = capture(cfg,preview,selected,root)
     kinds = json.loads((project/"kinds.json").read_bytes())
     trial = advice.candidate(result,kinds)
     if trial:
+        if progress: progress(t("web.auto_trial"))
         hit,level = trial
         flags = ["--scan-item="+hit["inner"],"--scan-layer="+str(level)]
         try:
@@ -251,6 +255,12 @@ def run(cfg, req):
                 result.update(report=out.name,stamp=stamp,undoStamp=undo,manual=doc.get("layer"))
         except (OSError,ValueError,TypeError):
             pass
+    # //#GPT: Bind pose links to the finished project and the exact selection.
+    import wear_review
+    if initial is None or advice.sources(rigged,selected)[2] != initial:
+        raise ValueError(t("web.order_stale"))
+    result.update(report=out.name, sourceStamp=initial, projectStamp=wear_review.stamp(project),
+                  projectName=project.name, flags=preview["flags"], fit=preview.get("fit",{}))
     result["strength"] = req.get("strap_strength",100)
     result["log"] = t("web.scan_summary",result["views"],result["flagged"])
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())

@@ -107,8 +107,8 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
   const scanning = scan?.status === 'queued' || scan?.status === 'running';
   const pending = motion?.status === 'queued' || motion?.status === 'running';
   const shells = rows.filter(r => !off[r.item] && !r.openShoe && ['cuirass', 'footwear'].includes(r.piece || ''));
-  const flexible = rows.some(r => !off[r.item] && ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn","pauldron","footwear"].includes(r.piece || ''));
-  const valid = (flexible || shells.length > 0) && new Set(shells.map(r => r.piece)).size === shells.length;
+  const layered = rows.some(r => !off[r.item] && r.layer != null);
+  const valid = layered && new Set(shells.map(r => r.piece)).size === shells.length;
   //#GPT: Export the current checked pieces and the same motion strength as the fitting room.
   const room = async (fit = false, packProject = false) => {
     setOpening(true); setMessage('');
@@ -138,18 +138,18 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
           {rows.some(r => !off[r.item] && ['cuirass','pauldron','footwear'].includes(r.piece || '')) && (
             <Stack gap={4}>
               <Text size="xs">{t('web.strap_fit')} · {strapStrength}%</Text>
-              <Slider value={strapStrength} onChange={setStrapStrength} step={5} disabled={pending}
+              <Slider value={strapStrength} onChange={setStrapStrength} step={5} disabled={pending || scanning || exporting}
                 thumbLabel={t('web.strap_fit')} label={v => v + '%'} />
               <Text size="xs" c="dimmed">{t('web.strap_hint')}</Text>
             </Stack>
           )}
-          <Button size="xs" variant="light" disabled={!made || !hair || !valid || opening || scanning} loading={pending}
+          <LayerScan rigged={rigged} rows={rows} reload={reload} selected={selected} strength={strapStrength} task={scan}
+            disabled={!made || !hair || opening || pending || exporting} valid={valid} />
+          <Button size="xs" variant="subtle" disabled={!made || !hair || !valid || opening || scanning || exporting} loading={pending}
             onClick={() => room(true)}>{t('web.motion_fit')}</Button>
           <Text size="xs" c="dimmed">{t(pending ? 'web.motion_running' : valid ? 'web.motion_tip' : 'web.motion_empty')}</Text>
           {motion?.status === 'done' && <Text size="xs">{motion.result?.log}</Text>}
           {motion?.status === 'error' && <Text size="xs" c="rust">{motion.error}</Text>}
-          <LayerScan rigged={rigged} rows={rows} reload={reload} selected={selected} strength={strapStrength} task={scan}
-            disabled={!made || !hair || opening || pending || exporting} valid={valid} />
           <Button size="xs" variant="light" onClick={() => room(true, true)} loading={exporting}
             disabled={!made || !hair || opening || pending || scanning || !valid}>{t('web.pack_start')}</Button>
           <Text size="xs" c="dimmed">{t('web.pack_hint')}</Text>
@@ -163,11 +163,11 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
           </>}
           {!made && <Text c="dimmed" size="sm">{t('web.eq_catalog_loading')}</Text>}
           {made && !rows.length && <Text size="sm">{t('web.eq_rel_empty')}</Text>}
-          {rows.length > 1 && <Checkbox size="xs" label={t('web.eq_fit_all')} checked={all} indeterminate={!all && rows.some((r) => !off[r.item])}
+          {rows.length > 1 && <Checkbox size="xs" disabled={scanning} label={t('web.eq_fit_all')} checked={all} indeterminate={!all && rows.some((r) => !off[r.item])}
             onChange={() => setOff(all ? Object.fromEntries(rows.map((r) => [r.item, true])) : {})} />}
           {rows.map((r) => (
             <Group key={r.item} gap={4} wrap="nowrap" justify="space-between" className="fitting-row">
-              <Checkbox size="xs" checked={!off[r.item]} onChange={(e) => { const v = e.currentTarget.checked; setOff((o) => ({ ...o, [r.item]: !v })); }}
+              <Checkbox size="xs" disabled={scanning} checked={!off[r.item]} onChange={(e) => { const v = e.currentTarget.checked; setOff((o) => ({ ...o, [r.item]: !v })); }}
                 label={<Group gap={6} wrap="nowrap"><PieceIcon piece={r.piece} style={r.style} size={22} />
                   <span><Text size="sm" span fw={500}>{r.item}</Text> <Text size="xs" span c="dimmed">{r.label}{r.layer != null ? ` · ${t('web.eq_rel_layer')} ${r.layer}` : ''}</Text></span></Group>} />
               {['cuirass','pauldron','footwear'].includes(r.piece||'') &&
