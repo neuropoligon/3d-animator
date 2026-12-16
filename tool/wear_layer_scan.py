@@ -14,7 +14,7 @@ SKIN = 8
 
 
 # //#GPT: Enclosed islands only. Exposed hems and unconnected single pixels are not evidence.
-def islands(ids, palette):
+def islands(ids, palette, depth=None, openings=None):
     for outer, info in palette.items():
         mask = (ids == outer).astype(np.uint8)
         x,y,w,h = cv2.boundingRect(mask)
@@ -28,11 +28,45 @@ def islands(ids, palette):
             if inner != SKIN and (inner not in palette or palette[inner]["layer"] >= info["layer"]):
                 continue
             patch = (inside & (block==inner)).astype(np.uint8)
-            stats = cv2.connectedComponentsWithStats(patch,connectivity=8)[2][1:]
-            left,top,width,height,size = map(int,max(stats,key=lambda row:row[4]))
-            if size >= 4:
-                yield {"outer":info["item"],"inner":None if inner==SKIN else palette[inner]["item"],
-                       "pixels":size,"box":[x+left,y+top,width,height]}
+            _, labels, stats, _ = cv2.connectedComponentsWithStats(patch, connectivity=8)
+            # Classify before picking the largest. A gap and a real poke can coexist in one view.
+            best = {}
+            for label, row in enumerate(stats[1:], 1):
+                left, top, width, height, size = map(int, row)
+                if size < 4:
+                    continue
+                gap = False
+                if inner == SKIN and depth is not None and openings is not None:
+                    region = np.s_[top-1:top+height+1, left-1:left+width+1]
+                    roi = depth[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
+                    gap = is_opening(labels[region] == label, block[region] == outer, roi, outer)
+                if gap not in best or size > best[gap]["pixels"]:
+                    best[gap] = dict(outer=info["item"], inner=None if inner == SKIN else palette[inner]["item"],
+                                     pixels=size, box=[x+left, y+top, width, height])
+            if True in best:
+                openings.append(best[True])
+            if False in best:
+                yield best[False]
+
+
+# //#GPT: Only clear space or a distinctly farther wall qualifies. Keep ambiguous borders flagged.
+def is_opening(component, outer_mask, depth, outer):
+    rim = cv2.dilate(component.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & outer_mask
+    if not rim.any():
+        return False
+    pixels = depth.astype(np.int32)
+    ids = (pixels[:, :, 2] + 4) // 8
+    z = ((pixels[:, :, 1] + 2) // 4) * 64 + (pixels[:, :, 0] + 2) // 4
+    if not np.all(ids[rim] == outer) or z[rim].min() <= 1 or z[rim].max() >= 4094:
+        return False
+    behind = component & (pixels != 0).any(axis=2)
+    if not behind.any():
+        return True
+    # A distant item behind an opening is valid too. Magenta marks unsupported materials.
+    if ids[behind].min() < 1 or ids[behind].max() > 26 or z[behind].max() >= 4094:
+        return False
+    # Compare the closest backing pixel to the farthest rim, with 2.5% of character height in reserve.
+    return bool(z[behind].min() > z[rim].max() + 52)
 
 
 # //#GPT: Reject unreadable frames rather than silently reporting zero hits.
@@ -71,7 +105,7 @@ def summarize(folder, out, selected):
     if not frames or {v["item"] for v in palette.values()} != set(selected):
         raise ValueError(t("web.scan_incomplete"))
     best, visible, counts = {}, set(), {}
-    cropped = flagged = 0
+    cropped = flagged = gap_views = 0
     for i,frame in enumerate(frames):
         ids = decode(read_image(folder/f"{i:03d}_id.png"))
         found = set(np.unique(ids)) & palette.keys()
@@ -79,10 +113,17 @@ def summarize(folder, out, selected):
             raise ValueError(t("web.scan_incomplete"))
         visible.update(palette[k]["item"] for k in found)
         cropped += int(bool(ids[[0,-1]].any() or ids[:,[0,-1]].any()))
-        hits = list(islands(ids,palette))
+        depth = read_image(folder/f"{i:03d}_depth.png") if data.get("depth") == 1 else None
+        if depth is not None and depth.shape[:2] != ids.shape:
+            raise ValueError(t("web.scan_incomplete"))
+        openings = []
+        hits = list(islands(ids, palette, depth, openings))
         flagged += int(bool(hits))
-        for hit in hits:
-            key = hit["outer"],hit["inner"]
+        gap_views += int(bool(openings))
+        for hit in openings:
+            hit["opening"] = True
+        for hit in hits + openings:
+            key = hit["outer"],hit["inner"],hit.get("opening", False)
             counts[key] = counts.get(key,0)+1
             if key not in best or hit["pixels"]>best[key]["pixels"]:
                 best[key] = dict(hit,**frame,index=i)
@@ -93,7 +134,9 @@ def summarize(folder, out, selected):
     hits = sorted(best.values(),key=lambda h:(h["inner"] is None,-h["pixels"]))
     for i,hit in enumerate(hits):
         annotate(folder,out/str(i),hit)
-    result = dict(layers=layers,views=len(frames),clips=len({r["clip"] for r in frames}),cropped=cropped,
+    openings = [h for h in hits if h.get("opening")]
+    hits = [h for h in hits if not h.get("opening")]
+    result = dict(openings=openings, openingViews=gap_views, layers=layers,views=len(frames),clips=len({r["clip"] for r in frames}),cropped=cropped,
                   flagged=flagged,hits=hits,selected=sorted(selected),unseen=sorted(set(selected)-visible))
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result

@@ -5144,5 +5144,14 @@
  "web.order_undone": "Previous order restored.",
  "web.order_stale": "Could not verify item settings. Refresh the list and run the check again.",
  "web.order_failed": "Trial run incomplete. Showing the original outfit.",
- "web.order_original": "The findings below refer to the original layer order."
+ "web.order_original": "The findings below refer to the original layer order.",
+ "web.pack_start": "Export outfit to Godot",
+ "web.pack_hint": "Creates a separate Godot project with selected pieces, current layers and motion fitting. Keeps the original assets.",
+ "web.pack_ready": "Godot project ready. Items included — {0}.",
+ "web.pack_open": "Open project folder",
+ "web.pack_changed": "Check the outfit selection. Some pieces could not be included.",
+ "web.pack_failed": "Godot project failed to start.",
+ "web.scan_show_gaps": "Likely openings · {} views",
+ "web.scan_hide_gaps": "Hide openings · {} views",
+ "web.scan_gap_note": "No nearby armor surface was found behind the skin. These areas are listed separately. The same view may also contain overlaps."
 }

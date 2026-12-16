@@ -836,9 +836,15 @@ def has_magic_eyes(glb: Path) -> bool:
         return False
 
 
+# //#GPT: Keep automatic joint volume consistent between preview and a standalone Godot project.
+def _motion_flags(rigged):
+    meta = _read_meta(rigged)
+    return ["--novolume"] if meta.get("anatomy_joints") or (meta.get("info") or {}).get("anatomy_joints") else []
+
+
 # //#GPT: prepare arm tracks from the actual character and chest piece copied to the motion preview.
 # //#GPT: pass resolved belt profiles to the fitting room.
-def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, selected=None, interior=None, motion_source=None, strap_strength=100) -> dict:
+def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, selected=None, interior=None, motion_source=None, strap_strength=100, release_dir=None) -> dict:
     """A small Godot project (work_dir/wardrobe/<stem>) with the character, every fitted piece put on through
     SF3DEquip (godot/sf3d_equip.gd) and godot/sf3d_wardrobe.gd: clips to play, pieces on/off, an orbiting camera,
     the face lines (lip-sync, face recordings: res://face, said by godot/face_curves_player.gd). Godot imports it
@@ -849,10 +855,15 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
         raise RuntimeError(_t("lm.godot_not_found_set_godot_exe_in_the"))
     stem = _stem(rigged)
     pieces = WF.pieces(rigged)
-    lines = face_clips(rigged)
+    # //#GPT: A portable outfit includes only selected pieces and the character's own animation clips.
+    if release_dir is not None:
+        pieces = [p for p in pieces if p.stem in selected]
+        if {p.stem for p in pieces} != set(selected):
+            raise ValueError(_t('web.pack_changed'))
+    lines = face_clips(rigged) if release_dir is None else []
     if not pieces and not lines and not has_magic_eyes(rigged):   # (nothing on, no face lines, no magic eyes: nothing to try)
         raise RuntimeError(_t("lm.no_piece_is_put_on_yet_fit_a_piece"))
-    proj = Path(cfg["work_dir"]) / "wardrobe" / _slug(stem)
+    proj = release_dir if release_dir is not None else Path(cfg["work_dir"]) / "wardrobe" / _slug(stem)
     proj.mkdir(parents=True, exist_ok=True)
     model = motion_source or _animated_model(cfg, rigged, proj)
     files = {"character.glb": model, **{f"wear_{p.name}": p for p in pieces}}
@@ -915,6 +926,11 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
     for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_outfit_cache.gd", "sf3d_arm_tracks.gd", "sf3d_head_clearance.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
         (proj / gd).write_text(i18n.fill((ROOT / "godot" / gd).read_text(encoding="utf-8")), encoding="utf-8")
     _face_lines_to(proj, lines)
+    if release_dir is not None:
+        for private in ("under_job.json", "under.key", "gallery.json"):
+            (proj / private).unlink(missing_ok=True)
+        (proj / "outfit.json").write_bytes(json.dumps(dict(items=selected, strap_strength=strap_strength,
+            volume="--novolume" not in _motion_flags(rigged))).encode())
     (proj / "project.godot").write_text(f"""config_version=5
 
 [application]
@@ -949,9 +965,7 @@ pieces = Array[PackedScene]([{", ".join(f'ExtResource("{i + 3}")' for i in range
     say = ["--", f"--face={face}"] if face and any(c["name"] == face for c in lines) else []
     if interior is not None:
         say = (say or ["--"]) + ["--lining"]
-        meta = _read_meta(rigged)
-        if meta.get("anatomy_joints") or (meta.get("info") or {}).get("anatomy_joints"):
-            say.append("--novolume")
+        say.extend(_motion_flags(rigged))
     if isinstance(selected, list):
         off = [p.stem for p in pieces if p.stem not in selected]
         if off:

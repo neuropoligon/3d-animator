@@ -2,7 +2,7 @@
 import {Rig,Skin,V,Q,readGLB,readClips,pose} from './anim_fix_core.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 
-import {garment} from './wear_arm_fit.mjs';
+import {garment,missingJoint} from './wear_arm_fit.mjs';
 import {pathToFileURL} from 'node:url';
 
 //#GPT: Measure the inner lip against the animated torso in a shoulder-relative frame.
@@ -58,7 +58,7 @@ function shells(model,rig) {
   const ids=src.names.map(n=>rig.names.findIndex((v,i)=>v===n && rig.joints.has(i)));
   const parts={};
   skin.parts.forEach((p,i)=>{
-    if (p.joints.some(id=>ids[id]<0)) return;
+    if (missingJoint(p,ids)!==null) return;
     const xs=p.pos.filter((v,j)=>j%3===0);
     const sign=xs.every(x=>x>0)?1:xs.every(x=>x<0)?-1:0;
     if (!sign) return;
@@ -75,6 +75,27 @@ function shells(model,rig) {
   };
 }
 
+//#GPT: Early sliding is for long shells. Short caps can expose the shoulder when shifted too soon.
+export function slideFactor(extension, longShell) {
+  const start=longShell ? .45 : .72;
+  return Math.min(1,Math.max(0,(extension-start)/(longShell ? .20 : .18)));
+}
+
+//#GPT: A compact cap rolls inward with the upper arm when it crosses the chest.
+// Follow that roll back out, or lift over the chest hardware along the collarbone's local up.
+export function seatCap(panel, getHull, origin, span, offset, side, arm, rolled, up) {
+  const unit=x=>Math.min(1,Math.max(0,x));
+  const tilt=V.dot(rolled,side);
+  const across=unit(-tilt/.35)*unit((.08-V.dot(side,arm))/.37);
+  const twist=unit((1-V.dot(rolled,up))/.8);
+  const seat=V.add(offset,V.mul(rolled,-span*.19*twist*across));
+  const lift=(1-across)*unit((.88-tilt)/.22);
+  if (!lift) return seat;
+  const dir=V.norm(V.add(up,V.mul(side,.45)));
+  const gap=shellSlide(panel,getHull(),dir,origin,span,seat);
+  return V.add(seat,V.mul(dir,gap*lift));
+}
+
 //#GPT: evaluate only while the arm is raised, ease into contact over nearby samples.
 function bake(model,piece,layer=null) {
   const rig=new Rig(model.json), S=rig.sem, h=S.head, rest=rig.rest;
@@ -83,6 +104,14 @@ function bake(model,piece,layer=null) {
   if (span<1e-6) return {};
   const extent=profile(model,rig,span), sample=shells(piece,rig), clips={};
   const chest=layer ? garment(layer.model,rig) : null;
+  const longShell={};
+  if(chest) {
+    const bind=sample(rest);
+    for(const [sign,side] of [[1,'L'],[-1,'R']]) {
+      const start=rest.pos[S['arm_'+side]], bone=V.sub(rest.pos[S['forearm_'+side]],start);
+      longShell[sign]=bind[sign]?.some(v=>V.dot(V.sub(v,start),bone)>.60*V.dot(bone,bone));
+    }
+  }
   for (const clip of readClips(model)) {
     const tracks=Object.entries(layer?.clips[clip.name]?.tracks||{}).map(([name,qs])=>[rig.names.indexOf(name),qs]);
     if (clip.name==='RESET') continue;
@@ -114,15 +143,25 @@ function bake(model,piece,layer=null) {
         const lateral=V.norm(V.sub(p[S.arm_L],p[S.arm_R]));
         let hull;
         for(const [i,sign,side] of [[0,1,'L'],[1,-1,'R']]) {
-          const arm=p[S['arm_'+side]], dir=V.mul(lateral,sign);
-          const extension=V.dot(dir,V.norm(V.sub(p[S['forearm_'+side]],arm)));
-          if(extension<=.72 || V.len(offsets[i])>=span*.11) continue;
+          const bone=S['arm_'+side], arm=p[bone], dir=V.mul(lateral,sign);
+          const axis=V.norm(V.sub(p[S['forearm_'+side]],arm));
+          const factor=slideFactor(V.dot(dir,axis),longShell[sign]);
+          const slide=factor && V.len(offsets[i])<span*.11;
+          const parent=rig.parent[bone];
+          const compact=!longShell[sign] && parent>=0;
+          if (!slide && !compact) continue;
           panels??=sample(W);
           if(!panels[sign]) continue;
-          hull??=chest(W);
-          const d=shellSlide(panels[sign],hull,dir,arm,span,offsets[i]);
-          const reach=Math.min(d,span*.11-V.len(offsets[i]));
-          offsets[i]=V.add(offsets[i],V.mul(dir,reach*Math.min(1,(extension-.72)/.18)));
+          const getHull=()=>hull??=chest(W);
+          if (slide) {
+            const d=shellSlide(panels[sign],getHull(),dir,arm,span,offsets[i]);
+            const reach=Math.min(d,span*.11-V.len(offsets[i]));
+            offsets[i]=V.add(offsets[i],V.mul(dir,reach*factor));
+          }
+          if (compact) {
+            const localUp=id=>Q.rot(Q.mul(W.rot[id],Q.conj(rest.rot[id])),[0,1,0]);
+            offsets[i]=seatCap(panels[sign],getHull,arm,span,offsets[i],dir,axis,localUp(bone),localUp(parent));
+          }
         }
       }
       rows.push(offsets);

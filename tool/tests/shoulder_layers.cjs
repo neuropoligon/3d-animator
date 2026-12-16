@@ -1,6 +1,47 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 
+//#GPT: Missing face joints only matter if they influence a vertex.
+test('garment mapping ignores unused joint slots and rejects missing weighted ones', async()=>{
+  const {missingJoint}=await import('../wear_arm_fit.mjs');
+  const part={joints:[2,0,1],jn:[0,1,2,0],wt:[1,0,0,0]};
+  assert.equal(missingJoint(part,[-1,-1,4]),null);
+  part.wt[1]=.001;
+  assert.equal(missingJoint(part,[-1,-1,4]),0);
+});
+
+//#GPT: Small caps remain anchored at moderate arm elevation.
+test('early sliding only applies to long shells', async()=>{
+  const {slideFactor}=await import('../wear_head_fit.mjs');
+  assert.equal(slideFactor(.59,false),0);
+  assert.ok(slideFactor(.59,true) > .6);
+  assert.equal(slideFactor(1,true),1);
+  assert.equal(slideFactor(-1,true),0);
+});
+
+//#GPT: A compact cap clears the upper arm in crossed poses, without a permanent rest offset.
+test('short caps compensate inward roll on either side and track body scale',async()=>{
+  const {seatCap}=await import('../wear_head_fit.mjs');
+  for(const sign of [-1,1]) for(const span of [.08,1,100]) {
+    const side=[sign,0,0], inward=[-sign,0,0], up=[0,1,0], origin=[0,0,0];
+    const move=(arm,rolled)=>seatCap([],()=>[],origin,span,origin,side,arm,rolled,up);
+    assert.deepEqual(move(side,up),origin);
+    assert.deepEqual(move(inward,side),origin);
+    assert.deepEqual(move(side,inward),origin);
+    assert.ok(Math.abs(move(inward,inward)[0]/span-.19*sign)<1e-8);
+  }
+});
+
+//#GPT: Raise the cap over a broad support. A lone stud or empty cell is not a contact.
+test('compact shell clears chest hardware without an unconditional lift',async()=>{
+  const {seatCap}=await import('../wear_head_fit.mjs');
+  const cap=Array.from({length:14},(_,i)=>[0,0,i*.05]);
+  const support=cap.map(([x,y,z])=>[.03,.07,z]);
+  const lift=points=>seatCap(cap,()=>points,[0,0,0],1,[0,0,0],[1,0,0],[1,0,0],[0,1,0],[0,1,0]);
+  assert.ok(lift(support)[1]>.05);
+  assert.deepEqual(lift([]),[0,0,0]);
+});
+
 //#GPT: The same local overlap must generate a bounded shift for either arm at any scale.
 test('shoulder clearance is symmetric, bounded and starts after head clearance',async()=>{
   const {shellSlide}=await import('../wear_head_fit.mjs');

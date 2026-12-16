@@ -95,6 +95,32 @@ def conform(strap, idx, mail, hardware, plates):
     return count
 
 
+# //#GPT: Keep a small, tapered clearance where the mail extends below the breastplate over the hips.
+def hem_clearance(mail, plates):
+    if not plates:
+        return False
+    v = mail["V"]
+    bottom = v[:, 1].min()
+    edge = min(p["V"][:, 1].min() for p in plates)
+    width = np.ptp(v[:, 0])
+    if width <= 0 or not .1 * width < edge - bottom < .65 * width:
+        return False
+    low = v[:, 1] < edge
+    band = v[low][:, [0, 2]]
+    if len(band) < 30 or np.ptp(band[:, 0]) < width * .7 or np.ptp(band[:, 1]) < width * .4:
+        return False
+    hips = [i for i, name in enumerate(mail["names"]) if name.lower().endswith("hips")]
+    if not hips or mail["W"][low][np.isin(mail["J"][low], hips)].sum() < len(band) * .35:
+        return False
+    centre = (band.max(0) + band.min(0)) / 2
+    t = (edge - v[low, 1]) / (edge - bottom)
+    side = np.clip(np.abs(band[:, 0] - centre[0]) / (width * .4), 0, 1)
+    scale = 1 + .035 * t * t * (3 - 2 * t) * side**2
+    v[low, 0] = centre[0] + (band[:, 0] - centre[0]) * scale
+    v[low, 2] = centre[1] + (band[:, 1] - centre[1]) * scale
+    return True
+
+
 # //#GPT: always start from the fitted source, never accumulate the fit on a previous preview.
 def prepare(source, target):
     if Path(source).resolve() == Path(target).resolve():
@@ -113,10 +139,11 @@ def prepare(source, target):
         return [p for p in slots.get(kind, []) if p["names"] == mail["names"]]
     count = sum(conform(p, idx, mail, compatible("detail"), compatible("plate"))
                 for p in compatible("strap") for idx in components(p))
-    if count:
+    hem = hem_clearance(mail, compatible("plate"))
+    if count or hem:
         temp = Path(target).with_suffix(".belt.tmp")
         try:
-            ge.save(temp, doc, views, compatible("strap")+compatible("detail"))
+            ge.save(temp, doc, views, compatible("strap")+compatible("detail")+([mail] if hem else []))
             temp.replace(target)
         finally:
             temp.unlink(missing_ok=True)

@@ -70,6 +70,13 @@ func _ready() -> void:
 	_target = box.get_center()
 	_h = box.size.y
 	_dist = maxf(box.size.y, box.size.x) * 1.2
+	# //#GPT: Standalone fitted projects retain motion settings without launcher flags.
+	if FileAccess.file_exists("res://outfit.json"):
+		var outfit = JSON.parse_string(FileAccess.get_file_as_string("res://outfit.json"))
+		if outfit is Dictionary:
+			_args["lining"] = ""
+			if not outfit.get("volume", true):
+				_args["novolume"] = ""
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""

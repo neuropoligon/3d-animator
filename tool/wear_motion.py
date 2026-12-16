@@ -28,6 +28,16 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
                 wear_belt_fit.prepare(piece, dest)
             except (ImportError, ValueError, IndexError, KeyError, OSError) as exc:
                 logging.warning("SF3D belt fit skipped for %s: %s", piece.stem, exc)
+        # //#GPT: Use the same elbow clearance for collision tracks and the rendered copy.
+        if kind == "pauldron":
+            try:
+                import wear_elbow_fit
+                wear_elbow_fit.prepare(dest)
+            except (ImportError, ValueError, IndexError, KeyError, TypeError, OSError) as exc:
+                shutil.copy2(piece, dest)
+                if piece.with_suffix(".mask.json").is_file():
+                    shutil.copy2(piece.with_suffix(".mask.json"), dest.with_suffix(".mask.json"))
+                logging.warning("SF3D elbow fit skipped for %s: %s", piece.stem, exc)
         jobs.append((piece,dest,kind))
     # Bake arm/head tracks against the unchanged collision hull. Skin weights alter
     # torso sample membership, even when every plate vertex stays in place.
@@ -119,7 +129,7 @@ def _bake_tracks(project, piece, target, output):
 
 
 # //#GPT: open shoes can use painted weights without running the closed-shoe masking pass.
-def preview(cfg, req, open_window=True):
+def preview(cfg, req, open_window=True, *, release_dir=None):
     import landmarks as lm
     rigged = Path(req["rigged"])
     selected = req.get("selected")
@@ -169,7 +179,8 @@ def preview(cfg, req, open_window=True):
         checks[p.stem] = result["interior"]
     if any(signature(cfg, rigged, p) != versions[p] for p in shells):
         raise RuntimeError(t("web.eq_qa_stale"))
-    result = lm.wardrobe(local, rigged, open_window=open_window, selected=selected, interior=checks,
+    # //#GPT: Export reuses the measured masks and the exact motion preparation path.
+    result = lm.wardrobe(local, rigged, open_window=open_window, selected=selected, interior=checks, release_dir=release_dir,
                          motion_source=anim, strap_strength=strength)
     if not checks:
         return result

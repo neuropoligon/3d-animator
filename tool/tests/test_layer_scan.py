@@ -26,6 +26,33 @@ class LayerScan(unittest.TestCase):
         self.assertEqual(result["mail"]["pixels"],12)
         self.assertEqual(result[None]["pixels"],4)
 
+    # //#GPT: A large opening must not hide a small actual contact on the same piece.
+    def test_opening_and_contact(self):
+        ids = np.full((30, 30), 4, np.uint8)
+        ids[5:15, 5:15] = scan.SKIN
+        ids[20:23, 8:10] = scan.SKIN
+        depth = np.full((30, 30, 3), [0, 120, 32], np.uint8)
+        for backing in ([0, 0, 0], [0, 144, 32], [0, 144, 24]):
+            depth[5:15, 5:15] = backing
+            openings = []
+            hits = list(scan.islands(ids, LAYERS, depth, openings))
+            self.assertEqual([h["pixels"] for h in hits], [6])
+            self.assertEqual([h["pixels"] for h in openings], [100])
+        # A single close contact, invalid shader, or unknown rim is ambiguous.
+        for point in ([0, 120, 32], [255, 0, 255]):
+            depth[8, 8] = point
+            self.assertEqual(list(scan.islands(ids, LAYERS, depth, []))[0]["pixels"], 100)
+        depth[:] = 0
+        self.assertEqual(list(scan.islands(ids, LAYERS, depth, []))[0]["pixels"], 100)
+
+    # //#GPT: The skin filter must never suppress an equipment pair or a layer recommendation.
+    def test_cross_layer_overlap(self):
+        ids = np.full((20, 20), 4, np.uint8)
+        ids[8:11, 6:10] = 3
+        depth = np.full((20, 20, 3), [0, 120, 32], np.uint8)
+        depth[8:11, 6:10] = 0
+        self.assertEqual(list(scan.islands(ids, LAYERS, depth, [])), list(scan.islands(ids, LAYERS)))
+
     def test_outer_item_and_lining_are_ignored(self):
         ids = np.full((20,20),3,np.uint8)
         ids[2:6,2:6] = 4

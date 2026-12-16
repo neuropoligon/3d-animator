@@ -12,6 +12,7 @@ interface Hit {
 }
 interface Report {
   advice?: OrderTrial; report?: string; trialFailed?: boolean;
+  openings?: Hit[]; openingViews?: number;
   hits: Hit[]; clips: number; views: number; flagged: number; cropped: number;
   selected: string[]; unseen: string[]; strength: number;
 }
@@ -23,6 +24,7 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
 }) {
   const { t } = useI18n();
   const [opened, show] = useState(false);
+  const [showOpenings, toggleOpenings] = useState(false);
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState('');
   const pending = posting || task?.status === 'queued' || task?.status === 'running';
@@ -37,6 +39,7 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
     } catch (e) { setError(String(e)); }
     finally { setPosting(false); }
   };
+  const gaps = report?.openings ?? [];
   const hits = [...(report?.hits ?? [])].sort((a,b) => Number(!a.inner) - Number(!b.inner));
   const pair = (h: Hit) => t('web.scan_pair', h.inner ?? t('web.scan_skin'), h.outer);
   const closeReport = () => {
@@ -62,6 +65,22 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
           <Text size="sm">{t('web.scan_scope', report.clips, report.cropped)}</Text>
           {!!report.unseen.length && <Text c="yellow.5">{t('web.scan_unseen',report.unseen.join(', '))}</Text>}
           <Text size="sm" c="dimmed">{t('web.scan_limit')}</Text>
+          {gaps.length > 0 && <>
+            <Button size="xs" variant="default" aria-expanded={showOpenings}
+              onClick={() => toggleOpenings(v => !v)}>
+              {t(showOpenings ? 'web.scan_hide_gaps' : 'web.scan_show_gaps', report.openingViews)}
+            </Button>
+            {showOpenings && <Stack gap="xs">
+              <Text size="xs" c="dimmed">{t('web.scan_gap_note')}</Text>
+              {gaps.map(g => <Group key={g.view} wrap="nowrap">
+                <ZoomImage src={g.crop} caption={pair(g) + ' · ' + pose(g)} w={90} fit="contain"/>
+                <Stack gap={2}>
+                  <Text size="sm">{g.outer} · {t('web.scan_repeat', g.count)}</Text>
+                  <Text size="xs">{pose(g)}</Text>
+                </Stack>
+              </Group>)}
+            </Stack>}
+          </>}
           {report.trialFailed && <Text size="sm" c="yellow.5">{t('web.order_failed')}</Text>}
           {report.advice && <LayerOrder key={task?.id} trial={report.advice} token={report.report} rigged={rigged}
             current={rows.find(r => r.item === report.advice?.item)?.layer} reload={reload}

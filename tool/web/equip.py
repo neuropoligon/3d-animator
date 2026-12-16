@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 ADAPTER_CSS = HERE / "adapters" / "armour_editor.css"
 ADAPTER_JS = HERE / "adapters" / "armour_editor.js"
 THUMBS_JS = HERE / "adapters" / "style_thumbs.js"   # (a picture on each hair / beard style's button)
-HEAVY = {"layer_scan": "web.scan_start", "motion_fit": "web.motion_fit", None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
+HEAVY = {"outfit_export": "web.pack_start", "layer_scan": "web.scan_start", "motion_fit": "web.motion_fit", None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
          "fix": "web.eq_fix", "contour_learn": "web.eq_learn"}
 _quick = ThreadPoolExecutor(max_workers=1, thread_name_prefix="equip-quick")
 
@@ -58,6 +58,9 @@ def run(text: str) -> dict:
     if req.get("action") == "layer_order":
         import wear_layer_advice
         return wear_layer_advice.save(T.load_config(),req)
+    if req.get("action") == "outfit_export":
+        import wear_outfit_export
+        return wear_outfit_export.run(T.load_config(), req)
     if req.get("action") == "layer_scan":
         import wear_layer_scan
         return wear_layer_scan.run(T.load_config(), req)

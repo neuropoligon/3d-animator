@@ -102,15 +102,18 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
   const motion = latest(tasks, rigged, '', 'motion_fit');
   //#GPT: Serialize preview and layer scan actions for the currently selected outfit.
   const scan = latest(tasks, rigged, '', 'layer_scan');
+  const pack = latest(tasks, rigged, '', 'outfit_export');
+  const exporting = pack?.status === 'queued' || pack?.status === 'running';
   const scanning = scan?.status === 'queued' || scan?.status === 'running';
   const pending = motion?.status === 'queued' || motion?.status === 'running';
   const shells = rows.filter(r => !off[r.item] && !r.openShoe && ['cuirass', 'footwear'].includes(r.piece || ''));
   const flexible = rows.some(r => !off[r.item] && ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn","pauldron","footwear"].includes(r.piece || ''));
   const valid = (flexible || shells.length > 0) && new Set(shells.map(r => r.piece)).size === shells.length;
-  const room = async (fit = false) => {
+  //#GPT: Export the current checked pieces and the same motion strength as the fitting room.
+  const room = async (fit = false, packProject = false) => {
     setOpening(true); setMessage('');
     try {
-      const r = await post<{ log?: string }>('/api/equip/action', { action: fit ? 'motion_fit' : 'wardrobe', rigged, selected, strap_strength: strapStrength, id: Date.now() });
+      const r = await post<{ log?: string }>('/api/equip/action', { action: packProject ? 'outfit_export' : fit ? 'motion_fit' : 'wardrobe', rigged, selected, strap_strength: strapStrength, id: Date.now() });
       setMessage(r.log || '');
     } catch (e) { setMessage(String(e)); } finally { setOpening(false); }
   };
@@ -146,7 +149,18 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
           {motion?.status === 'done' && <Text size="xs">{motion.result?.log}</Text>}
           {motion?.status === 'error' && <Text size="xs" c="rust">{motion.error}</Text>}
           <LayerScan rigged={rigged} rows={rows} reload={reload} selected={selected} strength={strapStrength} task={scan}
-            disabled={!made || !hair || opening || pending} valid={valid} />
+            disabled={!made || !hair || opening || pending || exporting} valid={valid} />
+          <Button size="xs" variant="light" onClick={() => room(true, true)} loading={exporting}
+            disabled={!made || !hair || opening || pending || scanning || !valid}>{t('web.pack_start')}</Button>
+          <Text size="xs" c="dimmed">{t('web.pack_hint')}</Text>
+          {pack?.status === 'error' && <Text size="xs" c="rust">{pack.error}</Text>}
+          {pack?.status === 'done' && pack.result?.folder && <>
+            <Text size="xs">{pack.result.log}</Text>
+            <Button size="xs" variant="default" leftSection={<IconFolder size={14} />}
+              onClick={() => post('/api/open', { path: pack.result.folder }).catch(e => setMessage(String(e)))}>
+              {t('web.pack_open')}
+            </Button>
+          </>}
           {!made && <Text c="dimmed" size="sm">{t('web.eq_catalog_loading')}</Text>}
           {made && !rows.length && <Text size="sm">{t('web.eq_rel_empty')}</Text>}
           {rows.length > 1 && <Checkbox size="xs" label={t('web.eq_fit_all')} checked={all} indeterminate={!all && rows.some((r) => !off[r.item])}

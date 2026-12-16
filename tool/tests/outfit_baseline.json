@@ -1,0 +1,152 @@
+{
+  "resolution": [
+    840,
+    840
+  ],
+  "strap_strength": 100,
+  "description": "Reference observations in Godot 4.7.2. Flagged views are candidates for review, including visible gaps between straps. Use the specified layers.",
+  "cases": [
+    {
+      "character": "man_muscul_no_segment_no_rig",
+      "selected": [
+        "cuirass_steel",
+        "pauldron_iron"
+      ],
+      "layers": {
+        "cuirass_steel": 4.0,
+        "pauldron_iron": 5.0
+      },
+      "views": 72,
+      "flagged": 16,
+      "openingViews": 32,
+      "clips": 8,
+      "cropped": 0,
+      "unseen": [],
+      "hits": [
+        {
+          "outer": "pauldron_iron",
+          "inner": "cuirass_steel",
+          "count": 3,
+          "pixels": 59,
+          "clip": "AttackDown",
+          "frame": 11,
+          "yaw": 55
+        },
+        {
+          "outer": "cuirass_steel",
+          "inner": null,
+          "count": 15,
+          "pixels": 198,
+          "clip": "GreatSlash",
+          "frame": 10,
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "character": "man-young-no-segment-no-rig",
+      "selected": [
+        "cuirass_brigandine",
+        "pauldron_brigandine"
+      ],
+      "layers": {
+        "cuirass_brigandine": 4.0,
+        "pauldron_brigandine": 5.0
+      },
+      "views": 72,
+      "flagged": 8,
+      "openingViews": 29,
+      "clips": 8,
+      "cropped": 0,
+      "unseen": [],
+      "hits": [
+        {
+          "outer": "cuirass_brigandine",
+          "inner": null,
+          "count": 8,
+          "pixels": 14,
+          "clip": "attack_slash",
+          "frame": 14,
+          "yaw": 55
+        }
+      ]
+    },
+    {
+      "character": "goblin 3d model",
+      "selected": [
+        "bracer_iron",
+        "torso_proc_cuirass_restored"
+      ],
+      "layers": {
+        "bracer_iron": 3.0,
+        "torso_proc_cuirass_restored": 4.0
+      },
+      "views": 72,
+      "flagged": 0,
+      "openingViews": 0,
+      "clips": 8,
+      "cropped": 3,
+      "unseen": [],
+      "hits": []
+    },
+    {
+      "character": "archer_wiry_3",
+      "selected": [
+        "bracer_leather",
+        "cuirass_mail"
+      ],
+      "layers": {
+        "bracer_leather": 3.0,
+        "cuirass_mail": 4.0
+      },
+      "views": 72,
+      "flagged": 5,
+      "openingViews": 6,
+      "clips": 8,
+      "cropped": 0,
+      "unseen": [],
+      "hits": [
+        {
+          "outer": "cuirass_mail",
+          "inner": null,
+          "count": 1,
+          "pixels": 137,
+          "clip": "BowDisarm",
+          "frame": 17,
+          "yaw": 180
+        },
+        {
+          "outer": "bracer_leather",
+          "inner": null,
+          "count": 4,
+          "pixels": 133,
+          "clip": "BowDisarm",
+          "frame": 25,
+          "yaw": 0
+        }
+      ]
+    },
+    {
+      "character": "hero_goblin_undercloth",
+      "selected": [
+        "belt_knight3",
+        "character_hero_03",
+        "cuirass_plate_mail",
+        "greave"
+      ],
+      "layers": {
+        "belt_knight3": 4.8,
+        "character_hero_03": 5.0,
+        "cuirass_plate_mail": 4.0,
+        "greave": 3.0
+      },
+      "views": 72,
+      "flagged": 0,
+      "openingViews": 0,
+      "clips": 8,
+      "cropped": 0,
+      "unseen": [],
+      "hits": []
+    }
+  ]
+}

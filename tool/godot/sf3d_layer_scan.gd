@@ -4,9 +4,52 @@ var replacements := []
 var palette := {}
 var output: String
 var frames := []
+var bodies := {}
+var depth_materials := []
+
+# //#GPT: Orthographic camera at 1.6 heights. Pack item ID and 12-bit view depth into sRGB.
+# The same vertex deformation and fragment discard are used in both passes.
+func depth_material(mat, item):
+	if not mat is ShaderMaterial or not mat.shader.code.contains("void fragment() {"):
+		return flat(Color.MAGENTA)
+	var copy = mat.duplicate()
+	var shader := Shader.new()
+	var code: String = mat.shader.code
+	var pos := code.find("ALBEDO = vec3(", code.find("void fragment() {"))
+	if pos < 0:
+		return flat(Color.MAGENTA)
+	var prefix := code.left(pos).replace("void vertex() {","varying float scan_z;\nvoid vertex() {")
+	prefix = prefix.replace("POSITION = c;", "scan_z = -v.z;\nPOSITION = c;")
+	if not prefix.contains("scan_z = -v.z;"):
+		return flat(Color.MAGENTA)
+	shader.code = prefix + """
+	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.28);
+	float q = floor(clamp((scan_z / h - 0.6) * 2048.0, 1.0, 4094.0));
+	vec3 rgb = vec3(%f, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
+	ALBEDO = OUTPUT_IS_SRGB ? rgb : mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
+""" % float(item*8) + code.substr(code.find(";",pos)+1)
+	copy.shader = shader
+	return copy
+
+# //#GPT: Remove the body only for this capture. Preserve equipment visibility and layer ranks.
+func capture_depth():
+	for mi in bodies:
+		mi.layers = 0
+	for pair in depth_materials:
+		var entry = pair[0]
+		var mat = pair[1]
+		if mat is ShaderMaterial:
+			for param in entry[4].shader.get_shader_uniform_list():
+				mat.set_shader_parameter(param.name,entry[4].get_shader_parameter(param.name))
+		entry[0].set_surface_override_material(entry[1],mat)
+	await RenderingServer.frame_post_draw
+	var result = root.get_texture().get_image().save_png(output.path_join("%03d_depth.png" % frames.size()))
+	for mi in bodies:
+		mi.layers = bodies[mi]
+	return result
 
 # //#GPT: Retain the actual shader instances updated by shoulder and joint callbacks.
-func register_surface(mi: MeshInstance3D, color: Color):
+func register_surface(mi: MeshInstance3D, color: Color, item := 0):
 	if not mi.mesh:
 		return
 	var before := []
@@ -20,7 +63,12 @@ func register_surface(mi: MeshInstance3D, color: Color):
 		if src is ShaderMaterial and id_mat is ShaderMaterial:
 			# A private copy prevents two items with shared materials from sharing an ID.
 			id_mat.set_meta("scan_source",src)
-		replacements.append([mi,i,whole,before[i][0],id_mat])
+		var entry = [mi,i,whole,before[i][0],id_mat]
+		replacements.append(entry)
+		if item:
+			depth_materials.append([entry,depth_material(id_mat,item)])
+		else:
+			bodies[mi] = mi.layers
 		mi.set_surface_override_material(i,before[i][0])
 	mi.material_override = whole
 
@@ -90,7 +138,7 @@ func run():
 		var col := Color(levels[index/9],levels[(index/3)%3],levels[index%3])
 		palette[str(index)] = {"item":key,"layer":shown[0].get_meta("sf3d_layer",0)}
 		for mi in shown:
-			register_surface(mi,col)
+			register_surface(mi,col,index)
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	room._cam.size = room._h * 1.28
 	room._dist = room._h * 1.6
@@ -122,11 +170,14 @@ func run():
 					if root.get_texture().get_image().save_png(output.path_join(name)) != OK:
 						quit(5)
 						return
+				if await capture_depth() != OK:
+					quit(5)
+					return
 				frames.append({"clip":label,"frame":f,"yaw":angle})
 			switch_ids(false)
 			room.process_mode = Node.PROCESS_MODE_INHERIT
 	var log_file := FileAccess.open(output.path_join("scan.json"),FileAccess.WRITE)
-	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames}))
+	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames,"depth":1}))
 	log_file.close()
 	print("LAYER_SCAN_OK ",frames.size())
 	quit(0 if not frames.is_empty() else 2)

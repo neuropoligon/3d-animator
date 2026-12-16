@@ -71,13 +71,24 @@ export function solve(planes,A,B,C,palm,radius) {
   return best;
 }
 
+//#GPT: Exporters can retain unused facial joints in a garment's skin table.
+export function missingJoint(part, indices) {
+  for (let k=0;k<part.wt.length;k++) {
+    if (part.wt[k]<=0) continue;
+    const id=part.joints[part.jn[k]];
+    if (!(indices[id]>=0)) return id ?? -1;
+  }
+  return null;
+}
+
 //#GPT: map each garment joint by name, never assume that the glTF node order matches.
 export function garment(g,rig) {
   const src=new Rig(g.json), skin=new Skin(g,src);
   if (!skin.sets.torso.length) throw Error('Missing torso weights');
   const indices=src.names.map(n=>rig.names.findIndex((v,i)=>v===n && rig.joints.has(i)));
-  for (const part of skin.parts) for (const i of part.joints) {
-    if (indices[i]<0) throw Error('Unmatched garment joint '+src.names[i]);
+  for (const part of skin.parts) {
+    const i=missingJoint(part,indices);
+    if (i!==null) throw Error('Unmatched garment joint '+src.names[i]);
   }
   return W=>skin.points(Object.fromEntries(['pos','rot','scl'].map(k=>[k,indices.map(i=>W[k][i])])), 'torso');
 }
