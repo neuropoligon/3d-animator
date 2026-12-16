@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Checkbox, Group, Progress, ScrollArea, Slider, St
 import { IconFolder, IconRefresh } from '@tabler/icons-react';
 import { fileUrl, get, live, post, useStore, type TaskSummary } from '../api';
 import { useI18n } from '../i18n';
+import { latest, useFitJobs, validFit } from './fitJobs';
 import LayerScan from './LayerScan';
 import PieceIcon from '../components/PieceIcon';
 import LoadingVeil from '../components/LoadingVeil';
@@ -101,17 +102,8 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
   const [message, setMessage] = useState('');
   useEffect(() => { try { localStorage.setItem(storage, JSON.stringify(off)); } catch { /* session only */ } }, [off, storage]);
   const selected = rows.filter(r => !off[r.item]).map(r => r.item);
-  const tasks = useStore(live, s => s.tasks);
-  const motion = latest(tasks, rigged, '', 'motion_fit');
-  //#GPT: Serialize preview and layer scan actions for the currently selected outfit.
-  const scan = latest(tasks, rigged, '', 'layer_scan');
-  const pack = latest(tasks, rigged, '', 'outfit_export');
-  const exporting = pack?.status === 'queued' || pack?.status === 'running';
-  const scanning = scan?.status === 'queued' || scan?.status === 'running';
-  const pending = motion?.status === 'queued' || motion?.status === 'running';
-  const shells = rows.filter(r => !off[r.item] && !r.openShoe && ['cuirass', 'footwear'].includes(r.piece || ''));
-  const layered = rows.some(r => !off[r.item] && r.layer != null);
-  const valid = layered && new Set(shells.map(r => r.piece)).size === shells.length;
+  const { motion, scan, pack, exporting, scanning, pending } = useFitJobs(rigged);
+  const valid = validFit(rows.filter(r => !off[r.item]));
   //#GPT: Export the current checked pieces and the same motion strength as the fitting room.
   const room = async (fit = false, packProject = false) => {
     setOpening(true); setMessage('');
@@ -185,9 +177,7 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
 }
 
 // ------------------------------------------------------------------ Check: the bake, the check in motion, Godot
-const latest = (tasks: Record<string, TaskSummary>, rigged: string, item: string, action: string) =>
-  Object.values(tasks).filter((x) => x.kind === 'equip' && x.meta?.rigged === rigged && x.meta?.action === action && (!item || x.meta?.item === item))
-    .sort((a, b) => Number(b.id) - Number(a.id))[0];
+
 
 //#GPT: discard late responses when switching pieces.
 export function CheckPanel({ rigged, piece, press }: { rigged: string; piece: PieceOn | null; press: (id: string) => void }) {

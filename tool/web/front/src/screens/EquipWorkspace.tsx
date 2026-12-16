@@ -10,6 +10,7 @@ import { Button, Group, SegmentedControl, Stack, Text, useMantineColorScheme } f
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconPhoto } from '@tabler/icons-react';
+import ItemScan from './ItemScan';
 import FitBar from './FitBar';
 import { WearPanel, OutfitPanel } from './EquipTools';
 import { CatalogPage, CheckPanel, FittingPage, ReleasePage, type CatBlock, type Made, type PieceOn } from './EquipSteps';
@@ -127,6 +128,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
     }
   };
 
+  const scanRows = [...(made?.rows ?? []), ...(hairMade?.rows ?? [])];
   const pieceName = <Text size="sm" fw={600} style={{ whiteSpace: 'nowrap' }}>{t('web.piece')}: <Text span c={piece?.label ? undefined : 'dimmed'} fw={600}>{piece?.label || t('web.no_piece')}</Text></Text>;
   const about = editing ? t(`web.eq_tab_${editorStep}_about`) : info ? t(info.about) : '';
   const cover = (PICK.includes(step) && !editing) || step === 'release' || step === 'fitting';
@@ -137,8 +139,10 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         {editing && <SegmentedControl size="xs" value={editorStep} onChange={(v) => setTab(v as Tab)}
           data={TABS.map((k) => ({ value: k, label: t(`web.eq_tab_${k}`) }))} />}
         {step === 'ready' && rigged ?
-          <FitBar key={rigged} rows={made?.rows ?? []} rigged={rigged} select={fit} generate={open} room={() => goStep('fitting')} />
+          <FitBar key={rigged} reload={loadMade} scanRows={scanRows} rows={made?.rows ?? []} rigged={rigged} select={fit} generate={open} room={() => goStep('fitting')} />
           : <Text size="xs" c="dimmed" truncate style={{ flex: 1 }}>{about}</Text>}
+        {editing && piece && rigged && made?.rows.some(r => r.item === piece.item && r.editable && r.piece === piece.piece) &&
+          <ItemScan key={rigged + ':' + piece.item} rigged={rigged} item={piece.item} rows={scanRows} reload={loadMade} />}
         {editing && piece && made?.rows.some(r => r.item === piece.item && r.editable && r.canFit) &&
           <Button size="compact-sm" onClick={() => fit(piece.item)}>{t('web.fit_saved')}</Button>}
         {editing && piece?.piece && <Button size="compact-sm" variant="subtle" color="gray" onClick={() => setBrowse(true)}>{t('web.eq_change_piece')}</Button>}

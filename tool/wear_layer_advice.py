@@ -34,6 +34,9 @@ def belt_supports(pieces):
 def candidate(report, kinds):
     for hit in sorted(report["hits"],key=lambda h:(-h["count"],-h["pixels"])):
         inner,outer = hit["inner"],hit["outer"]
+        # //#GPT: Avoid proposing unrelated layer changes from an individual item's editor.
+        if report.get("focus") and report["focus"] not in (inner,outer):
+            continue
         if not inner or hit["count"] < 2:
             continue
         kind = kinds.get(inner)

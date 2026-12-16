@@ -32,6 +32,15 @@ class LayerAdvice(unittest.TestCase):
                                                           "res://wear_cuirass_high.glb": 6.1})
 
     # //#GPT: Only repeated hits with known layer roles justify a second scan.
+    def test_editor_focus(self):
+        kinds = dict(plate="cuirass",strap="belt",pad="pauldron")
+        other = dict(self.hit, inner="pad", count=10, innerLayer=3)
+        report = dict(self.report,hits=[other,self.hit])
+        self.assertEqual(advice.candidate(report,kinds)[0],other)
+        self.assertEqual(advice.candidate(dict(report,focus="strap"),kinds)[0],self.hit)
+        self.assertEqual(advice.candidate(dict(report,focus="plate"),kinds)[0],other)
+        self.assertIsNone(advice.candidate(dict(report,focus="boot"),kinds))
+
     def test_candidate(self):
         kinds = dict(plate="cuirass", strap="belt")
         self.assertEqual(advice.candidate(self.report, kinds), (self.hit, 4.8))

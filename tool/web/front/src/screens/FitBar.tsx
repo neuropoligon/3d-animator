@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Button, Select, Text } from '@mantine/core';
 import { useT } from '../i18n';
 import type { MadeRow } from './EquipSteps';
+import ItemScan from './ItemScan';
 import ZoneEditor from './ZoneEditor';
 
 //#GPT: The active item comes from the actual GLB editor, including its own saved-item tiles.
-export default function FitBar({ rows, rigged, select, generate, room }: {
+export default function FitBar({ rows, rigged, select, generate, room, reload, scanRows }: {
+  scanRows: MadeRow[]; reload: () => void;
   rows: MadeRow[]; rigged: string; select: (item: string) => void;
   generate: (item: string) => void; room: () => void;
 }) {
@@ -43,6 +45,7 @@ export default function FitBar({ rows, rigged, select, generate, room }: {
       style={{ flex: '1 1 260px', maxWidth: 380 }} value={current?.item ?? null} allowDeselect={false}
       data={available.map(r => ({ value:r.item, label:r.item+' · '+t(r.editable?'web.fit_generated':'web.fit_imported') }))}
       onChange={value => { if (value) choose(value); }} />
+    {current && <ItemScan key={current.item} item={current.item} rigged={rigged} rows={scanRows} reload={reload} />}
     {current?.editable && <Button size="compact-sm" variant="light" onClick={() => generate(current.item)}>{t('web.fit_parameters')}</Button>}
     {current && ['cuirass','pauldron','footwear'].includes(current.piece || '') &&
       <Button size="compact-sm" variant="light" onClick={() => setPaint(true)}>{t('web.zones')}</Button>}

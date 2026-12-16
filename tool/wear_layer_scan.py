@@ -216,6 +216,10 @@ def run(cfg, req, progress=None):
     if (not isinstance(selected,list) or not 1 <= len(selected) <= 24
             or not all(isinstance(s,str) and s for s in selected) or len(set(selected)) != len(selected)):
         raise ValueError(t("web.scan_count"))
+    # //#GPT: Editor scans diagnose the whole selection but trial only pairs involving the edited item.
+    focus = req.get("focus")
+    if focus is not None and focus not in selected:
+        raise ValueError(t("web.order_stale"))
     import wear_layer_advice as advice
     import logging
     rigged = Path(req["rigged"])
@@ -233,6 +237,8 @@ def run(cfg, req, progress=None):
     if progress: progress(t("web.auto_verify"))
     out,result,frames = capture(cfg,preview,selected,root)
     kinds = json.loads((project/"kinds.json").read_bytes())
+    if focus:
+        result["focus"] = focus
     trial = advice.candidate(result,kinds)
     if trial:
         if progress: progress(t("web.auto_trial"))

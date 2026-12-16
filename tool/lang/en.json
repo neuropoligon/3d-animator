@@ -5175,5 +5175,11 @@
  "web.fit_outfit": "Fitting room",
  "web.refit_failed": "Could not reapply edits to {}. The previous item was kept.",
  "web.refit_sides": "Choose a new name for different sides. Edits to {} were kept.",
- "web.refit_applied": "Reapplied the fit for {}."
+ "web.refit_applied": "Reapplied the fit for {}.",
+ "web.fit_check": "Check fit",
+ "web.fit_check_saved": "Checks the saved item. Use Put on or Generate first to include edits. Auto-fit runs on a copy at 100% strength.",
+ "web.fit_solo": "This item only",
+ "web.fit_with_room": "Use fitting room selection",
+ "web.fit_neighbors": "Additional layers",
+ "web.fit_repeat": "Refit and check again"
 }

@@ -11,6 +11,7 @@ interface Hit {
   pixels: number; view: string; crop: string; count: number; outerLayer: number; innerLayer: number | null;
 }
 interface Report {
+  focus?: string;
   projectStamp?: string;
   layers?: Record<string,number>;
   fit?: { masks: Record<string,number>; adjusted: string[]; bands: number; skipped: string[] };
@@ -22,7 +23,8 @@ interface Report {
 }
 
 //#GPT: Show suspected overlaps separately from exposed skin and retain the exact pose with each example.
-export default function LayerScan({ rigged, selected, strength, task, disabled, valid, rows, reload }: {
+export default function LayerScan({ rigged, selected, strength, task, disabled, valid, rows, reload, focus }: {
+  focus?: string;
   rows: {item: string; layer: number | null}[]; reload: () => void;
   rigged: string; selected: string[]; strength: number; task?: TaskSummary; disabled: boolean; valid: boolean;
 }) {
@@ -35,7 +37,9 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState('');
   const pending = posting || task?.status === 'queued' || task?.status === 'running';
-  const report: Report | undefined = task?.status === 'done' ? task.result : undefined;
+  //#GPT: Never show a different item's diagnostics as this editor's result.
+  const result: Report | undefined = task?.status === 'done' ? task.result : undefined;
+  const report = !focus || result?.focus === focus ? result : undefined;
   const changed = report && (report.strength !== strength || selected.length !== report.selected.length ||
     selected.some(item => !report.selected.includes(item)));
   //#GPT: Open only the report requested from this screen, never a historical task on mount.
@@ -60,14 +64,15 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
     setPosting(true); setError('');
     try {
       const response = await post<{task:TaskSummary}>('/api/equip/action', {
-        action: 'layer_scan', rigged, selected, strap_strength: strength
+        action: 'layer_scan', rigged, selected, focus, strap_strength: strength
       });
       setSubmitted(response.task.id);
     } catch (e) { setError(String(e)); }
     finally { setPosting(false); }
   };
   const gaps = report?.openings ?? [];
-  const hits = [...(report?.hits ?? [])].sort((a,b) => Number(!a.inner) - Number(!b.inner));
+  const rank = (h: Hit) => (focus && ![h.inner,h.outer].includes(focus) ? 2 : 0) + Number(!h.inner);
+  const hits = [...(report?.hits ?? [])].sort((a,b) => rank(a) - rank(b));
   const pair = (h: Hit) => t('web.scan_pair', h.inner ?? t('web.scan_skin'), h.outer);
   const closeReport = () => {
     if (!document.querySelector('.zoom-host')) show(false);
@@ -87,6 +92,9 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
       <Modal opened={opened} onClose={closeReport} title={t('web.scan_title')} size="lg">
         <Stack gap="sm">
           {changed && <Alert color="yellow">{t('web.scan_changed')}</Alert>}
+          <Button variant="light" disabled={disabled || !valid || !countOk} onClick={() => { show(false); void submit(); }}>
+            {t('web.fit_repeat')}
+          </Button>
           {report.projectStamp && <Button disabled={changed || disabled || jumping} onClick={() => jump()}>
             {t('web.auto_room')}
           </Button>}
