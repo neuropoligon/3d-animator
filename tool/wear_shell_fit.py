@@ -73,6 +73,11 @@ def fields(kind, inner, v, under, joints):
             lift = .009 if inner == "coif" else .019
             result.append(field(arm, [0,0,0], [0,0,0],
                                 [sign*lift*span, (.01 if inner == "coif" else .022)*span, 0], side=sign))
+            # //#GPT: Ease the crown over a high chest plate, fading before the moving upper-arm cuff.
+            if (inner == "cuirass" and np.min(abs(shell[:,0])) < .22*span and
+                    min(np.max(shell[:,1]),np.max(inside[:,1])) > arm[1]+.06*span):
+                result.append(field(arm,[0,1,0],[0,0,.10],[-sign*.007*span,.014*span,0],
+                                    [t*span for t in (-.12,.06,.5,.7)],side=sign))
         elif kind == "rerebrace":
             axis = joints[side+"forearm"] - arm
             length = np.linalg.norm(axis)

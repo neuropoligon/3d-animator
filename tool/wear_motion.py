@@ -16,16 +16,31 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
     # //#GPT: Pair-specific rim offsets are shared by motion preview and portable export.
     import wear_rim_fit
     wear_rim_fit.prepare(project, pieces, selected)
+    # //#GPT: The portable project and preview consume the same baked thigh pivots.
+    import wear_thigh_fit
+    wear_thigh_fit.prepare(project, pieces, selected)
     report = {}
     jobs = []
     for piece in pieces:
         kind = wf.fitted_kind(piece)
-        if kind not in ("cuirass","pauldron","footwear","hauberk") or piece.stem not in (selected or []):
+        if kind not in ("cuirass","pauldron","footwear","hauberk","helmet") or piece.stem not in (selected or []):
             continue
         dest = project / ("wear_" + piece.name)
         if piece.resolve() == dest.resolve():
             raise ValueError("Expected an isolated motion preview")
         shutil.copy2(piece, dest)
+        # //#GPT: The aventail follows the torso at its lower edge, separate from the rigid helmet.
+        if kind == "helmet":
+            if not piece.with_suffix(".clearance.json").exists():
+                try:
+                    import wear_helmet_mail
+                    count = wear_helmet_mail.prepare(piece,dest)
+                    if count:
+                        logging.info("SF3D helmet mail %s: %d vertices",piece.stem,count)
+                except (ImportError,ValueError,IndexError,KeyError,TypeError,OSError) as exc:
+                    shutil.copy2(piece,dest)
+                    logging.warning("SF3D helmet mail skipped for %s: %s",piece.stem,exc)
+            continue
         # //#GPT: Bake the same long-mail weights for the checked wardrobe and the portable project.
         if kind == "hauberk":
             try:
@@ -131,6 +146,10 @@ def _bake_tracks(project, piece, target, output):
             try:
                 chest = json.loads(arm.read_bytes())["item"]
                 job.extend([str(project / ("wear_" + chest + ".glb")), str(arm)])
+                # //#GPT: Evaluate shoulder motion on the already fitted crown, once per clip.
+                clearance = project / ("wear_" + piece.stem + ".clearance.json")
+                if clearance.is_file():
+                    job.append(str(clearance))
             except (KeyError, TypeError, ValueError, OSError) as exc:
                 logging.warning("SF3D shoulder layer unavailable: %s", exc)
         run = subprocess.run(job, capture_output=True, timeout=180, encoding="utf-8", errors="replace",

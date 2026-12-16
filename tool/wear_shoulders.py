@@ -27,7 +27,7 @@ def subset(doc, views, index, ids, position=False):
 
 
 # //#GPT: Never slice a triangle or break a connected collar. Only handle a single skinned pair.
-def separate(path):
+def separate(path, *, thighs=False):
     with Path(path).open("rb") as source:
         if source.read(4) != b"glTF":
             return False
@@ -46,7 +46,16 @@ def separate(path):
         p = part["p"]
         if p.get("mode",4) != 4 or p.get("targets") or p.get("extensions"):
             return False
-        x = part["V"][part["F"],0]
+        # //#GPT: The inner lip can cross X=0. Only split triangles unanimously led by one leg.
+        if thighs:
+            roles = {"leftupleg":1,"leftupperleg":1,"rightupleg":-1,"rightupperleg":-1}
+            signs = np.array([roles.get(n.split(":")[-1].split("_")[-1].lower(),0) for n in part["names"]])
+            scores = (signs[part["J"]] * part["W"]).sum(axis=1)
+            if np.any(abs(scores)<.5):
+                return False
+            x = scores[part["F"]]
+        else:
+            x = part["V"][part["F"],0]
         if np.any((x.min(1)<=0) & (x.max(1)>=0)):
             return False
         for side, keep in enumerate((x.min(1)>0,x.max(1)<0)):

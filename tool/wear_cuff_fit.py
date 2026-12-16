@@ -57,5 +57,6 @@ def waist_profile(mail, cloth, joints, tuck):
                 step=step, edge=.77 if tuck else 1.1,
                 front=front.tolist(), back=back.tolist())
     if not tuck:
-        result.update(side_start=.23*width, side_end=.45*width, lateral=.058)
+        # //#GPT: Leave clearance for the thigh shells over the mail at the hip crease.
+        result.update(side_start=.23*width, side_end=.45*width, lateral=.041)
     return result

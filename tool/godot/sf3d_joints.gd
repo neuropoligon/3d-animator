@@ -170,8 +170,9 @@ void tuck_waist(inout vec3 p) {
 	float band = 1.0-smoothstep(0.16,0.40,abs(q.y));
 	float flank = smoothstep(0.05,0.28,abs(q.x))*(1.0-smoothstep(0.56,0.76,abs(q.x)));
 	float front = smoothstep(-0.10,0.24,q.z);
-	float taper = smoothstep(-0.18,0.0,q.y);
-	p -= inverse(mat3(sf_pelvis))[0]*(0.153*q.x*sf_flex.z*front*flank*band*load*taper);
+	// Start the tuck below the hip crease and blend it out at the fly.
+	float taper = smoothstep(-0.24,-0.05,q.y);
+	p -= inverse(mat3(sf_pelvis))[0]*(0.205*q.x*sf_flex.z*front*flank*band*load*taper);
 }
 """
 var hips := -1

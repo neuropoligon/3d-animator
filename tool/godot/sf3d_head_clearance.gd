@@ -1,5 +1,5 @@
 extends Node
-## Plays SF3D's sampled translations on independent left and right shoulder shells.
+## Plays SF3D's sampled rigid transforms on independent left and right plates.
 var clips: Dictionary
 var paired: Dictionary
 var chest: MeshInstance3D
@@ -8,7 +8,12 @@ var surfaces := []
 
 # //#GPT: bind only the specific fitted item that supplied the contact samples.
 static func attach(room, pl: AnimationPlayer, worn: Dictionary) -> void:
-	var path := "res://head_fit.json"
+	_attach_track(room, pl, worn, "res://head_fit.json")
+	_attach_track(room, pl, worn, "res://thigh_fit.json")
+
+
+# //#GPT: Separate tracks let the chest and waist pieces be toggled independently.
+static func _attach_track(room, pl: AnimationPlayer, worn: Dictionary, path: String) -> void:
 	if not FileAccess.file_exists(path):
 		return
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -27,9 +32,12 @@ static func attach(room, pl: AnimationPlayer, worn: Dictionary) -> void:
 		if not mi.mesh:
 			continue
 		var bounds: AABB = mi.mesh.get_aabb()
-		if bounds.position.x < 0 and bounds.end.x > 0:
-			continue
 		var side := 0 if bounds.get_center().x > 0 else 1
+		if path == "res://thigh_fit.json":
+			if not (mi.name.ends_with("_L") or mi.name.ends_with("_R")): continue
+			side = 0 if mi.name.ends_with("_L") else 1
+		elif bounds.position.x < 0 and bounds.end.x > 0:
+			continue
 		for i in mi.mesh.get_surface_count():
 			var mat := mi.get_surface_override_material(i) as ShaderMaterial
 			if not mat or not mat.shader or not mat.shader.code.contains("void vertex() {"):
@@ -37,7 +45,20 @@ static func attach(room, pl: AnimationPlayer, worn: Dictionary) -> void:
 			var sh := Shader.new()
 			sh.code = mat.shader.code.replace("void vertex() {", """
 uniform vec3 sf_head_clearance;
+uniform vec3 sf_cap_pivot;
+uniform vec3 sf_cap_turn;
 void vertex() {
+	float angle = length(sf_cap_turn);
+	if (angle > 0.00001) {
+		mat3 tilt = mat3(vec3(1.,0.,0.),vec3(0.,1.,0.),vec3(0.,0.,1.));
+		vec3 axis = sf_cap_turn / angle;
+		mat3 skew = mat3(vec3(0.,axis.z,-axis.y),vec3(-axis.z,0.,axis.x),vec3(axis.y,-axis.x,0.));
+		tilt += sin(angle)*skew + (1.-cos(angle))*skew*skew;
+		VERTEX = sf_cap_pivot + tilt*(VERTEX-sf_cap_pivot);
+		NORMAL = tilt*NORMAL;
+		TANGENT = tilt*TANGENT;
+		BINORMAL = tilt*BINORMAL;
+	}
 	VERTEX += sf_head_clearance;
 """)
 			mat.shader = sh
@@ -49,6 +70,8 @@ func _process(_delta: float) -> void:
 	var source := paired if is_instance_valid(chest) and chest.is_visible_in_tree() else clips
 	var clip = source.get(player.current_animation)
 	var offsets := [Vector3.ZERO,Vector3.ZERO]
+	var pivots := [Vector3.ZERO,Vector3.ZERO]
+	var turns := [Vector3.ZERO,Vector3.ZERO]
 	if clip and not clip.offsets.is_empty():
 		var f := clampf((player.current_animation_position-clip.start)*clip.fps,0,clip.offsets.size()-1)
 		var a := floori(f)
@@ -57,5 +80,13 @@ func _process(_delta: float) -> void:
 			var u = clip.offsets[a][side]
 			var v = clip.offsets[b][side]
 			offsets[side] = Vector3(u[0],u[1],u[2]).lerp(Vector3(v[0],v[1],v[2]),f-a)
+			# //#GPT: The application supplies the rotation vector and pivot. Older tracks only translate.
+			if clip.has("hinges") and clip.hinges.size() == clip.offsets.size():
+				var x = clip.hinges[a][side]
+				var y = clip.hinges[b][side]
+				pivots[side] = Vector3(x[0],x[1],x[2]).lerp(Vector3(y[0],y[1],y[2]),f-a)
+				turns[side] = Vector3(x[3],x[4],x[5]).lerp(Vector3(y[3],y[4],y[5]),f-a)
 	for pair in surfaces:
 		pair[0].set_shader_parameter("sf_head_clearance",offsets[pair[1]])
+		pair[0].set_shader_parameter("sf_cap_turn",turns[pair[1]])
+		pair[0].set_shader_parameter("sf_cap_pivot",pivots[pair[1]])

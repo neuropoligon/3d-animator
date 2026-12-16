@@ -114,6 +114,23 @@ class ShellFit(unittest.TestCase):
         self.assertLess(move["limits"][-1], .5)
         self.assertEqual(move["limits"], sorted(move["limits"]))
 
+    # //#GPT: Keep the clearance on the upper edge and respect the shoulder's side and scale.
+    def test_paired_crowns(self):
+        for size in (.3,1.,2.):
+            arm = np.array([.5,0,0])*size
+            joints = dict(leftarm=arm,rightarm=-arm)
+            left = np.tile([.16,.11,0],(50,1))*size
+            both = np.vstack([left,left*[-1,1,1]])
+            shifts = fields("pauldron","cuirass",both,both,joints)
+            upper = [f for f in shifts if f["limits"]]
+            self.assertEqual(len(upper),2)
+            for f in upper:
+                self.assertLess(f["shift"][0]*f["side"],0)
+                self.assertGreater(f["shift"][1],0)
+                self.assertLess(f["shift"][1],.03*size)
+                self.assertEqual(f["limits"],sorted(f["limits"]))
+            self.assertFalse(any(f["limits"] for f in fields("pauldron","cuirass",both*2,both*2,joints)))
+
     # //#GPT: Visor adjustment for a collar is confined to the lower helmet edge.
     def test_helmet(self):
         arm = np.array([.5, 0, 0])
