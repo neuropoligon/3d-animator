@@ -6,6 +6,8 @@ var output: String
 var frames := []
 var bodies := {}
 var depth_materials := []
+var scan_layers := {}
+var cuts := []
 
 # //#GPT: Orthographic camera at 1.6 heights. Pack item ID and 12-bit view depth into sRGB.
 # The same vertex deformation and fragment discard are used in both passes.
@@ -31,7 +33,7 @@ func depth_material(mat, item):
 	copy.shader = shader
 	return copy
 
-# //#GPT: Remove the body only for this capture. Preserve equipment visibility and layer ranks.
+# //#GPT: Hide lower layers from the camera only. Do not trigger refitting or change pose.
 func capture_depth():
 	for mi in bodies:
 		mi.layers = 0
@@ -44,6 +46,16 @@ func capture_depth():
 		entry[0].set_surface_override_material(entry[1],mat)
 	await RenderingServer.frame_post_draw
 	var result = root.get_texture().get_image().save_png(output.path_join("%03d_depth.png" % frames.size()))
+	for cut in cuts:
+		if result != OK: break
+		for mi in scan_layers:
+			if scan_layers[mi][1] < cut:
+				mi.layers = 0
+		await RenderingServer.frame_post_draw
+		var file := "%03d_cut%d.png" % [frames.size(), cuts.find(cut)]
+		result = root.get_texture().get_image().save_png(output.path_join(file))
+	for mi in scan_layers:
+		mi.layers = scan_layers[mi][0]
 	for mi in bodies:
 		mi.layers = bodies[mi]
 	return result
@@ -142,7 +154,18 @@ func run():
 		if shown[0].has_meta("sf3d_belt_layers") and level > float(room.Equip.LAYER["belt"]):
 			palette[str(index)]["autoBelt"] = true
 		for mi in shown:
+			scan_layers[mi] = [mi.layers, level]
 			register_surface(mi,col,index)
+	# Bound extra captures on outfits with many custom levels. Cuts must stay ascending.
+	var levels_used := []
+	for info in palette.values():
+		if not levels_used.has(info.layer): levels_used.append(info.layer)
+	levels_used.sort()
+	for threshold in [2.0, 3.0, 3.2, 4.0, 5.0]:
+		for level in levels_used:
+			if level >= threshold:
+				if level > levels_used[0] and not cuts.has(level): cuts.append(level)
+				break
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	room._cam.size = room._h * 1.28
 	room._dist = room._h * 1.6
@@ -181,7 +204,7 @@ func run():
 			switch_ids(false)
 			room.process_mode = Node.PROCESS_MODE_INHERIT
 	var log_file := FileAccess.open(output.path_join("scan.json"),FileAccess.WRITE)
-	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames,"depth":1}))
+	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames,"depth":1,"cuts":cuts}))
 	log_file.close()
 	print("LAYER_SCAN_OK ",frames.size())
 	quit(0 if not frames.is_empty() else 2)

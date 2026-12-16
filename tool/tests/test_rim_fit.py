@@ -110,6 +110,30 @@ class RimFit(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
             self.assertEqual(dest.read_bytes(), b'[[1000, 400, 0], [-1000, 900, 0]]')
 
+    # //#GPT: Keep short gloves unchanged and leave coverage under a long cuff.
+    def test_gauntlet(self):
+        shell = tube(np.linspace(.1, 1, 32), .14)
+        short = tube([.9, 1., 1.3], .16)
+        long = tube([.73, 1., 1.3], .16)
+        self.assertFalse(fit.cuff.wrist(shell, short, self.start, self.end).any())
+        result = shell + fit.cuff.wrist(shell, long, self.start, self.end)
+        self.assertTrue(.73 < result[:, 1].max() < .9)
+        self.assertTrue(np.all(np.diff(result[::48, 1]) > 0))
+
+    # //#GPT: The seat and clothing ease apart. The upper front stays beneath the breastplate.
+    def test_waist(self):
+        joints = {"hips": np.zeros(3), "leftupleg": np.array([.5, 0, 0]),
+                  "rightupleg": np.array([-.5, 0, 0])}
+        mail = tube([-.4, 0, .4], .45) - [1, 0, 0]
+        cloth = tube([-1., 0, 1.], .44) - [1, 0, 0]
+        outer = fit.cuff.waist_profile(mail, cloth, joints, False)
+        inner = fit.cuff.waist_profile(mail, cloth, joints, True)
+        self.assertGreater(outer["back"][32], 0)
+        self.assertEqual(outer["front"][48], 0)
+        self.assertLess(inner["back"][32], 0)
+        self.assertEqual(inner["back"][0], 0)
+        self.assertIsNone(fit.cuff.waist_profile(mail, cloth + [0, 3, 0], joints, True))
+
     # //#GPT: Explicit bakes, reversed layers and ambiguous selections take precedence.
     def test_manual(self):
         with TemporaryDirectory() as tmp, patch.object(fit, "geometry") as read:

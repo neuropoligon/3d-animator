@@ -505,7 +505,7 @@ TEXTS = {
     "web.scan_summary": ("Проверено ракурсов — {}. С замечаниями — {}.", "Views checked — {}. Flagged — {}."),
     "web.scan_show_gaps": ("Вероятные просветы · ракурсов — {}", "Likely openings · {} views"),
     "web.scan_hide_gaps": ("Скрыть просветы · ракурсов — {}", "Hide openings · {} views"),
-    "web.scan_gap_note": ("За кожей нет близкой поверхности брони. Эти участки показаны отдельно. В том же ракурсе могут быть и пересечения.", "No nearby armor surface was found behind the skin. These areas are listed separately. The same view may also contain overlaps."),
+    "web.scan_gap_note": ("После скрытия нижнего слоя за этим участком не видно близкой поверхности брони. Проверьте, совпадает ли он с просветом между ремнями или краем выреза.", "With the lower layer hidden, no nearby armor surface is visible here. Check whether this area matches a gap between straps or a cutout."),
     "web.scan_scope": ("Анимаций — {}. Кадров с обрезанным силуэтом — {}.", "Animations — {}. Views with a cropped silhouette — {}."),
     "web.scan_unseen": ("В кадрах не видны и требуют отдельной проверки — {}.", "Not visible in the sampled views and need a separate check — {}."),
     "web.scan_limit": ("Показан самый крупный участок для каждой пары. Оранжевая рамка отмечает место проверки. Вырезы и проймы тоже могут попасть в отчёт. Пересечения у открытых краёв и между выбранными кадрами могут остаться незамеченными.", "The largest patch for each pair is marked in orange. Openings and armholes may be flagged. Overlaps along open edges and between sampled frames may be missed."),

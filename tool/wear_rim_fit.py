@@ -4,6 +4,7 @@ import logging
 import numpy as np
 import glb_edit as ge
 import wear_files as wf
+import wear_cuff_fit as cuff
 
 
 # //#GPT: Use the actual bind axes so both sides and non-human proportions work independently.
@@ -224,18 +225,24 @@ def prepare(project, pieces, selected):
         except (ValueError, KeyError, IndexError, OSError, TypeError, np.linalg.LinAlgError) as exc:
             logging.warning("SF3D thigh skipped: %s", exc)
     pairs = {}
+    profiles = {}
     for top, bottom, a, b in (
         ("greave", "footwear", "leg", "foot"), ("glove", "bracer", "forearm", "hand"),
         ("poleyn", "greave", "leg", "foot"), ("poleyn", "cuisse", "upleg", "leg"),
         ("cuisse", "trousers", "upleg", "leg"),
+        ("trousers", "brayette", "upleg", "leg"), ("undercloth", "brayette", "upleg", "leg"),
+        ("bracer", "glove", "forearm", "hand"),
+        ("brayette", "trousers", "upleg", "leg"), ("brayette", "undercloth", "upleg", "leg"),
         ("greave", "poleyn", "leg", "foot"), ("cuisse", "poleyn", "upleg", "leg"),
     ):
         if len(groups.get(top, [])) != 1 or len(groups.get(bottom, [])) != 1:
             continue
         shell, backing = groups[top][0], groups[bottom][0]
         path = project / ("wear_" + shell.stem + ".clearance.json")
-        outer, inner = (backing, shell) if bottom == "poleyn" else (shell, backing)
-        if path.exists() or wf.layer_value(outer) <= wf.layer_value(inner):
+        outer, inner = (backing, shell) if bottom in ("poleyn", "glove", "brayette") else (shell, backing)
+        # A manual bake may already include both sides of this contact.
+        partner = project / ("wear_" + backing.stem + ".clearance.json")
+        if path.exists() or partner.exists() or wf.layer_value(outer) <= wf.layer_value(inner):
             continue
         if bottom == "footwear" and wf.open_shoe(backing):
             continue
@@ -249,6 +256,20 @@ def prepare(project, pieces, selected):
                 if any(k not in joints or k not in other or np.linalg.norm(joints[k]-other[k]) > .001 for k in keys):
                     continue
                 start, end = (joints[k] for k in keys)
+                if "brayette" in (bottom, top):
+                    tuck = bottom == "brayette"
+                    mail, cloth = (under, points) if tuck else (points, under)
+                    profile = cuff.waist_profile(mail, cloth, joints, tuck)
+                    if profile:
+                        profiles.setdefault(path, {})[backing.stem] = profile
+                        logging.info("SF3D waist %s with %s", shell.stem, backing.stem)
+                    break
+                if bottom == "glove":
+                    shift = cuff.wrist(points, under, start, end)
+                    if shift.any():
+                        offset += shift
+                        masks.append((start, end, points + shift))
+                    continue
                 if bottom == "poleyn":
                     lower = top == "greave"
                     stop = knee_stop(points, under, start, end, lower)
@@ -272,6 +293,8 @@ def prepare(project, pieces, selected):
                 logging.info("SF3D rim %s with %s: %d points", shell.stem, backing.stem, len(rows))
         except (ImportError, ValueError, KeyError, IndexError, OSError, TypeError, np.linalg.LinAlgError) as exc:
             logging.warning("SF3D rim skipped for %s: %s", shell.stem, exc)
+    for path, mappings in profiles.items():
+        path.write_bytes(json.dumps(dict(profiles=mappings)).encode())
     for path, mappings in pairs.items():
         name = next(iter(mappings))
         data = dict(outer=name, rim=mappings[name]) if len(mappings) == 1 else dict(pairs=mappings)

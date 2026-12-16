@@ -53,6 +53,34 @@ class LayerScan(unittest.TestCase):
         depth[8:11, 6:10] = 0
         self.assertEqual(list(scan.islands(ids, LAYERS, depth, [])), list(scan.islands(ids, LAYERS)))
 
+    # //#GPT: The same enclosed cloth can be a real contact or an opening between straps.
+    def test_cut_pass(self):
+        ids = np.full((32, 32), 4, np.uint8)
+        ids[4:14, 4:14] = 3
+        ids[19:22, 7:9] = 3
+        front = np.full((32, 32, 3), [0, 120, 32], np.uint8)
+        front[ids == 3] = [0, 120, 24]
+        cut = np.full_like(front, [0, 120, 32])
+        cut[4:14, 4:14] = [0, 128, 32]
+        cut[3, 5] = [0, 128, 32]  # slanted rim at a different depth
+        gaps = []
+        hits = list(scan.islands(ids, LAYERS, front, gaps, {5: lambda: cut}))
+        self.assertEqual([(h['inner'],h['pixels']) for h in hits], [('mail',6)])
+        self.assertEqual([(h['inner'],h['pixels']) for h in gaps], [('mail',100)])
+        for k in (4, 6):
+            self.assertEqual(list(scan.islands(ids, LAYERS, front, [], {k: lambda: cut}))[0]['pixels'], 100)
+        for pixel in ([0, 120, 32], [255, 0, 255], [128, 120, 32]):
+            cut[6, 6] = pixel
+            self.assertEqual(list(scan.islands(ids, LAYERS, front, [], {5: lambda: cut}))[0]['pixels'], 100)
+
+    # //#GPT: Cut images must be registered to the corresponding ID frame.
+    def test_cut_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            cv2.imencode(".png", np.zeros((10,10,3), np.uint8))[1].tofile(d/"000_cut0.png")
+            with self.assertRaises(ValueError):
+                scan.depth_cuts(d, 0, [3], (11,10))[3]()
+
     def test_outer_item_and_lining_are_ignored(self):
         ids = np.full((20,20),3,np.uint8)
         ids[2:6,2:6] = 4

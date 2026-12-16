@@ -79,7 +79,7 @@ export default function LayerScan({ rigged, selected, strength, task, disabled, 
               {gaps.map(g => <Group key={g.view} wrap="nowrap">
                 <ZoomImage src={g.crop} caption={pair(g) + ' · ' + pose(g)} w={90} fit="contain"/>
                 <Stack gap={2}>
-                  <Text size="sm">{g.outer} · {t('web.scan_repeat', g.count)}</Text>
+                  <Text size="sm">{pair(g)} · {t('web.scan_repeat', g.count)}</Text>
                   <Text size="xs">{pose(g)}</Text>
                 </Stack>
               </Group>)}

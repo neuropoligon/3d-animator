@@ -53,7 +53,9 @@ func run():
 				quit(3)
 				return
 		var neighbours := []
-		if data.has("pairs"):
+		if data.has("profiles"):
+			neighbours = data.profiles.keys()
+		elif data.has("pairs"):
 			neighbours = data.pairs.keys()
 		elif data.has("rim") and data.outer != "":
 			neighbours.append(data.outer)
@@ -73,7 +75,9 @@ func run():
 		for other in neighbours:
 			room.Equip.show(room._worn[other], false)
 		for mi in group:
-			if mi.has_meta("sf3d_clearance_base") and mi.mesh != mi.get_meta("sf3d_clearance_base"):
+			# //#GPT: Pressed clothing can acquire a different underlying mesh after a toggle.
+			var expected = mi.get_meta("sf3d_press_out") if mi.has_meta("sf3d_press_out") else mi.get_meta("sf3d_clearance_base", mi.mesh)
+			if mi.mesh != expected:
 				push_error(name + " failed base restore")
 				quit(1)
 				return

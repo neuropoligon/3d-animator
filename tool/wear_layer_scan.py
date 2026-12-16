@@ -14,7 +14,7 @@ SKIN = 8
 
 
 # //#GPT: Enclosed islands only. Exposed hems and unconnected single pixels are not evidence.
-def islands(ids, palette, depth=None, openings=None):
+def islands(ids, palette, depth=None, openings=None, cuts=None):
     for outer, info in palette.items():
         mask = (ids == outer).astype(np.uint8)
         x,y,w,h = cv2.boundingRect(mask)
@@ -27,6 +27,13 @@ def islands(ids, palette, depth=None, openings=None):
         for inner in np.unique(block[inside]):
             if inner != SKIN and (inner not in palette or palette[inner]["layer"] >= info["layer"]):
                 continue
+            # //#GPT: Use only a pass with the outer panel present and the inner item absent.
+            backing = depth if inner == SKIN else None
+            if cuts and openings is not None:
+                lower = -np.inf if inner == SKIN else palette[inner]["layer"]
+                level = max((k for k in cuts if lower < k <= info["layer"]), default=None)
+                if level is not None:
+                    backing = cuts[level]()
             patch = (inside & (block==inner)).astype(np.uint8)
             _, labels, stats, _ = cv2.connectedComponentsWithStats(patch, connectivity=8)
             # Classify before picking the largest. A gap and a real poke can coexist in one view.
@@ -36,10 +43,13 @@ def islands(ids, palette, depth=None, openings=None):
                 if size < 4:
                     continue
                 gap = False
-                if inner == SKIN and depth is not None and openings is not None:
+                if backing is not None and openings is not None:
                     region = np.s_[top-1:top+height+1, left-1:left+width+1]
-                    roi = depth[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
-                    gap = is_opening(labels[region] == label, block[region] == outer, roi, outer)
+                    roi = backing[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
+                    front = None
+                    if inner != SKIN and depth is not None:
+                        front = depth[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
+                    gap = is_opening(labels[region] == label, block[region] == outer, roi, outer, front, inner)
                 if gap not in best or size > best[gap]["pixels"]:
                     best[gap] = dict(outer=info["item"], inner=None if inner == SKIN else palette[inner]["item"],
                                      pixels=size, box=[x+left, y+top, width, height])
@@ -50,7 +60,7 @@ def islands(ids, palette, depth=None, openings=None):
 
 
 # //#GPT: Only clear space or a distinctly farther wall qualifies. Keep ambiguous borders flagged.
-def is_opening(component, outer_mask, depth, outer):
+def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN):
     rim = cv2.dilate(component.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & outer_mask
     if not rim.any():
         return False
@@ -66,7 +76,18 @@ def is_opening(component, outer_mask, depth, outer):
     if ids[behind].min() < 1 or ids[behind].max() > 26 or z[behind].max() >= 4094:
         return False
     # Compare the closest backing pixel to the farthest rim, with 2.5% of character height in reserve.
-    return bool(z[behind].min() > z[rim].max() + 52)
+    if front is None or inner == SKIN:
+        return bool(z[behind].min() > z[rim].max() + 52)
+    # A bent strap can span much more depth than the gap. Check every ray against
+    # the visible cloth as well as the nearest rim. Never average away a contact.
+    if z[behind].min() <= z[rim].min() + 32:
+        return False
+    pixels = front[behind].astype(np.int32)
+    visible = ((pixels[:, 1]+2)//4)*64 + (pixels[:, 0]+2)//4
+    separation = z[behind] - visible
+    # Require at least 1/64 of body height everywhere and 2.5% for most of the opening.
+    return bool(np.all((pixels[:, 2]+4)//8 == inner) and visible.min() > 1
+                and separation.min() > 32 and np.median(separation) > 52)
 
 
 # //#GPT: Reject unreadable frames rather than silently reporting zero hits.
@@ -98,6 +119,22 @@ def annotate(folder, out, hit):
         hit[key] = str(path)
 
 
+# //#GPT: Lazy load only the extra depth passes needed by enclosed pairs in this view.
+def depth_cuts(folder, index, levels, shape):
+    cache = {}
+
+    def read(n):
+        if n not in cache:
+            image = read_image(folder/f"{index:03d}_cut{n}.png")
+            if image.shape[:2] != shape:
+                raise ValueError(t("web.scan_incomplete"))
+            cache[n] = image
+        return cache[n]
+
+    return {level: (lambda n=n: read(n)) for n, level in enumerate(levels)}
+
+
+# //#GPT: Keep likely gaps in the report without using them for layer advice.
 def summarize(folder, out, selected):
     data = json.loads((folder/"scan.json").read_bytes())
     palette = {int(k):v for k,v in data["palette"].items()}
@@ -117,7 +154,8 @@ def summarize(folder, out, selected):
         if depth is not None and depth.shape[:2] != ids.shape:
             raise ValueError(t("web.scan_incomplete"))
         openings = []
-        hits = list(islands(ids, palette, depth, openings))
+        cuts = depth_cuts(folder, i, data.get("cuts", []), ids.shape)
+        hits = list(islands(ids, palette, depth, openings, cuts))
         flagged += int(bool(hits))
         gap_views += int(bool(openings))
         for hit in openings:
@@ -149,7 +187,7 @@ def summarize(folder, out, selected):
 def capture(cfg, preview, selected, root, extra=(), example=None):
     project = Path(preview["project"])
     with TemporaryDirectory(dir=root) as tmp:
-        args = [cfg["godot_exe"],"--path",str(project),"--resolution","840x840","--position","-2200,-2200",
+        args = [cfg["godot_exe"],"--path",str(project),"--disable-vsync","--resolution","840x840","--position","-2200,-2200",
                 "--audio-driver","Dummy","--script","res://sf3d_layer_scan.gd","--",tmp,*preview["flags"],*extra]
         proc = subprocess.run(args,capture_output=True,timeout=420,encoding="utf-8",errors="replace",
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))

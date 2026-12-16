@@ -1492,6 +1492,20 @@ static func _press_cloth(skel: Node) -> void:
 		mi.mesh = out
 
 
+# //#GPT: Interpolate the SF3D profile on the current cloth instead of matching pressed vertices.
+static func _waist_offset(profiles: Array, v: Vector3) -> Vector3:
+	var best := 0.0
+	for p in profiles:
+		var t: float = (v.y - p.start) / p.step
+		var i := floori(t)
+		var values: Array = p.front if v.z > p.z else p.back
+		if i < 0 or i + 1 >= values.size(): continue
+		var fade := smoothstep(0.0, 0.25, float(p.edge) - absf(v.x - p.x) / float(p.span))
+		var shift: float = (v.z - p.z) * lerpf(values[i], values[i+1], t-i) * fade
+		if absf(shift) > absf(best): best = shift
+	return Vector3(0, 0, best)
+
+
 ## A piece's baked clearance (<piece>.clearance.json beside its file: the offsets found by tool/blender_cloth_bake.py,
 ## in the piece's own axes, by vertex index). It is applied to the mesh the steps before made (pressed, hidden), kept
 ## aside as «sf3d_clearance_out», so a re-press or a re-hide starts from the same base and the offsets are not applied
@@ -1539,7 +1553,11 @@ static func _apply_clearance(skel: Node) -> void:
 			for name in data["pairs"]:
 				if visible_items.has(name):
 					active.append(name)
-		if (outer != "" and not visible_items.has(outer)) or (data.has("pairs") and active.is_empty()):
+		var profiles := []
+		for name in data.get("profiles", {}):
+			if visible_items.has(name):
+				profiles.append(data.profiles[name])
+		if (data.has("profiles") and profiles.is_empty()) or (outer != "" and not visible_items.has(outer)) or (data.has("pairs") and active.is_empty()):
 			if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
 				mi.mesh = mi.get_meta("sf3d_clearance_base")
 			continue
@@ -1564,13 +1582,13 @@ static func _apply_clearance(skel: Node) -> void:
 							rim[key] = move
 				data["_active"] = active
 				data["_rim_lookup"] = rim
-		if rim.is_empty() and int(data.get("verts", -1)) != total:
+		if profiles.is_empty() and rim.is_empty() and int(data.get("verts", -1)) != total:
 			continue
 		var offs := {}
 		for e in data.get("offsets", []):
 			if e.size() >= 4:
 				offs[int(e[0])] = Vector3(float(e[1]), float(e[2]), float(e[3]))
-		if offs.is_empty() and rim.is_empty():
+		if offs.is_empty() and rim.is_empty() and profiles.is_empty():
 			continue
 		var base: Mesh = mi.mesh
 		if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
@@ -1588,6 +1606,8 @@ static func _apply_clearance(skel: Node) -> void:
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			for i in verts.size():
 				var d = offs.get(at + i, null) if rim.is_empty() else rim.get(Vector3i((verts[i]*10000.0).round()))
+				if not profiles.is_empty():
+					d = _waist_offset(profiles, verts[i])
 				if d != null:
 					verts[i] += d
 			arrays[Mesh.ARRAY_VERTEX] = verts
