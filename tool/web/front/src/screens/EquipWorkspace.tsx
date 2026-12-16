@@ -10,6 +10,7 @@ import { Button, Group, SegmentedControl, Stack, Text, useMantineColorScheme } f
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconPhoto } from '@tabler/icons-react';
+import FitBar from './FitBar';
 import { WearPanel, OutfitPanel } from './EquipTools';
 import { CatalogPage, CheckPanel, FittingPage, ReleasePage, type CatBlock, type Made, type PieceOn } from './EquipSteps';
 import { get, onTaskFinished } from '../api';
@@ -36,7 +37,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   const [tab, setTab] = useLocalStorage<Tab>({ key: 'sf3d.eq_tab', defaultValue: 'shape' });
   const [catalog, setCatalog] = useLocalStorage<CatBlock[]>({ key: 'sf3d.eq_catalog', defaultValue: [] });
   const [piece, setPiece] = useState<PieceOn | null>(null);
-  const [refit, setRefit] = useState<{ rig: string; item: string } | null>(null);
+  const [refit, setRefit] = useState<{ rig: string; item: string; revision: number } | null>(null);
   useEffect(() => { if (step !== 'ready') setRefit(null); }, [step]);
   const [made, setMade] = useState<Made | null>(null);
   const [shots, setShots] = useState<Shot[]>([]);
@@ -85,7 +86,15 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   };
   useEffect(() => { setMade(null); setHairMade(null); setBrowse(false); setPicking(false); loadMade(); }, [rigged]); // eslint-disable-line react-hooks/exhaustive-deps
   const goStep = (s: string) => go({ section: 'equipment', step: s });
+  //#GPT: Both creation paths lead to one refit target, scoped to this character.
+  const fit = (item: string) => {
+    if (!rigged) return;
+    setRefit(prev => ({ rig: rigged, item, revision: (prev?.revision ?? 0) + 1 }));
+    goStep('ready');
+  };
   useEffect(() => onTaskFinished((tk) => {
+    if (tk.kind === 'char' && tk.meta?.what === 'wear') { loadMade(); return; }
+    if (tk.meta?.rigged && tk.meta.rigged !== rigged) return;
     if (tk.kind !== 'equip') return;
     loadMade();
     if (tk.result?.shots?.length && tk.meta?.action !== 'qa') { setShots(tk.result.shots); setShowShots(true); }
@@ -93,6 +102,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
     else if (tk.status === 'done' && tk.meta?.action === 'generate')   // the bake made: the check is next
       notifications.show({ color: 'patina', title: tk.title, message: (
         <Group gap="xs" justify="space-between"><Text size="sm">{t('web.eq_baked_next')}</Text>
+          {tk.meta?.item && <Button size="compact-xs" onClick={() => fit(tk.meta.item)}>{t('web.eq_refit')}</Button>}
           <Button size="compact-xs" onClick={() => goStep('check')}>{t('web.eq_to_check')}</Button></Group>) });
   }), [rigged, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -124,7 +134,11 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         {(editing || !PICK.includes(step)) && step !== 'release' && step !== 'fitting' && pieceName}
         {editing && <SegmentedControl size="xs" value={editorStep} onChange={(v) => setTab(v as Tab)}
           data={TABS.map((k) => ({ value: k, label: t(`web.eq_tab_${k}`) }))} />}
-        <Text size="xs" c="dimmed" truncate style={{ flex: 1 }}>{about}</Text>
+        {step === 'ready' && rigged ?
+          <FitBar key={rigged} rows={made?.rows ?? []} rigged={rigged} select={fit} generate={open} room={() => goStep('fitting')} />
+          : <Text size="xs" c="dimmed" truncate style={{ flex: 1 }}>{about}</Text>}
+        {editing && piece && made?.rows.some(r => r.item === piece.item && r.editable && r.canFit) &&
+          <Button size="compact-sm" onClick={() => fit(piece.item)}>{t('web.fit_saved')}</Button>}
         {editing && piece?.piece && <Button size="compact-sm" variant="subtle" color="gray" onClick={() => setBrowse(true)}>{t('web.eq_change_piece')}</Button>}
         {(editing || step === 'look') && shots.length > 0 && <Button size="compact-sm" variant={showShots ? 'light' : 'subtle'} color="gray"
           leftSection={<IconPhoto size={14} />} onClick={() => setShowShots(!showShots)}>{t('web.shots', shots.length)}</Button>}
@@ -144,12 +158,12 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         {step === 'check' && rigged && <CheckPanel rigged={rigged} piece={piece} press={press} />}
         {src && cover && (
           <div className="eq-cover">
-            {step === 'ready' && <WearPanel ids={wear} item={refit && refit.rig === rigged ? refit.item : undefined} />}
+            {step === 'ready' && <WearPanel key={refit?.revision} ids={wear} item={refit && refit.rig === rigged ? refit.item : undefined} />}
             {step === 'outfit' && <OutfitPanel />}
-            {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} back={() => setBrowse(false)} />}
-            {step === 'release' && <ReleasePage rigged={rigged} made={made} reload={loadMade} open={open} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}
+            {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} fit={fit} back={() => setBrowse(false)} />}
+            {step === 'release' && <ReleasePage rigged={rigged} made={made} reload={loadMade} open={open} fit={fit} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}
             {step === 'fitting' && rigged && (loadError ? <Stack p="md"><Text c="rust">{loadError}</Text><Button onClick={loadMade}>{t('web.eq_retry')}</Button></Stack>
-              : <FittingPage key={rigged} reload={loadMade} rigged={rigged} made={made} hair={hairMade} open={open} fit={item => { setRefit({rig: rigged, item}); goStep('ready'); }} />)}
+              : <FittingPage key={rigged} reload={loadMade} rigged={rigged} made={made} hair={hairMade} open={open} fit={fit} />)}
           </div>)}
       </div>
       <div id={bridge[0]} hidden><textarea defaultValue="" /></div>

@@ -36,9 +36,9 @@ export function QaBadge({ qa }: { qa: MadeRow['qa'] }) {
 // ------------------------------------------------------------------ Catalog: what to make, the pieces made
 // (one step with the Workshop since 2026-12-11: a tile or a piece made opens the editor - shape, fit, materials - in
 // this same step; «back» returns to the piece open there)
-export function CatalogPage({ catalog, made, current, pick, open, back }:
+export function CatalogPage({ catalog, made, current, pick, open, fit, back }:
   { catalog: CatBlock[]; made: Made | null; current: PieceOn | null; pick: (piece: string, style: string | null) => void; open: (item: string) => void;
-    back?: () => void }) {
+    fit: (item: string) => void; back?: () => void }) {
   const { t } = useI18n();
   const mine = (made?.rows ?? []).filter((r) => r.editable);
   return (
@@ -53,8 +53,11 @@ export function CatalogPage({ catalog, made, current, pick, open, back }:
             <Text fw={600}>{t('web.eq_made')}</Text>
             <Group gap={6}>
               {mine.map((r) => (
-                <Button key={r.item} size="compact-sm" variant="default" leftSection={<PieceIcon piece={r.piece} style={r.style} size={20} />} onClick={() => open(r.item)}
-                  title={r.label}>{r.item}</Button>))}
+                <Button.Group key={r.item}>
+                  <Button size="compact-sm" variant="default" leftSection={<PieceIcon piece={r.piece} style={r.style} size={20} />} onClick={() => open(r.item)}
+                    title={t('web.fit_parameters')}>{r.item}</Button>
+                  {r.canFit && <Button size="compact-sm" variant="light" onClick={() => fit(r.item)}>{t('web.eq_refit')}</Button>}
+                </Button.Group>))}
             </Group>
           </Stack>)}
         {catalog.filter((b) => !b.hair && b.items.length).map((b) => (
@@ -172,8 +175,8 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
                   <span><Text size="sm" span fw={500}>{r.item}</Text> <Text size="xs" span c="dimmed">{r.label}{r.layer != null ? ` · ${t('web.eq_rel_layer')} ${r.layer}` : ''}</Text></span></Group>} />
               {['cuirass','pauldron','footwear'].includes(r.piece||'') &&
                 <Button size="compact-xs" variant="light" onClick={()=>setPaint(r)}>{t('web.zones')}</Button>}
-              {r.editable ? <Button size="compact-xs" variant="subtle" onClick={() => open(r.item)}>{t('web.eq_rel_open')}</Button>
-                : r.canFit && <Button size="compact-xs" variant="subtle" onClick={() => fit(r.item)}>{t('web.eq_refit')}</Button>}
+              {r.canFit && <Button size="compact-xs" variant="light" onClick={() => fit(r.item)}>{t('web.eq_refit')}</Button>}
+              {r.editable && <Button size="compact-xs" variant="subtle" onClick={() => open(r.item)}>{t('web.fit_parameters')}</Button>}
             </Group>))}
         </Stack>
       </ScrollArea>
@@ -271,8 +274,8 @@ export function CheckPanel({ rigged, piece, press }: { rigged: string; piece: Pi
 
 // ------------------------------------------------------------------ Release: the character's pieces
 //#GPT: Keep file diagnostics separate from the last animation report.
-export function ReleasePage({ rigged, made, reload, open, check, press, toCatalog }:
-  { rigged: string | null; made: Made | null; reload: () => void; open: (item: string) => void; check: (item: string) => void; press: (id: string) => void; toCatalog: () => void }) {
+export function ReleasePage({ rigged, made, reload, open, fit, check, press, toCatalog }:
+  { rigged: string | null; made: Made | null; reload: () => void; open: (item: string) => void; fit: (item: string) => void; check: (item: string) => void; press: (id: string) => void; toCatalog: () => void }) {
   const { t, lang } = useI18n();
   const rows = made?.rows ?? [];
   const [files, setFiles] = useState<Record<string, string[]> | null>(null);
@@ -328,7 +331,8 @@ export function ReleasePage({ rigged, made, reload, open, check, press, toCatalo
                 </Table.Td>
                 <Table.Td><Text size="xs" c="dimmed">{r.when ? new Date(r.when * 1000).toLocaleString(lang) : ''}</Text></Table.Td>
                 <Table.Td><Group gap={4} justify="flex-end" wrap="nowrap">
-                  {r.editable && <Button size="compact-xs" variant="default" onClick={() => open(r.item)}>{t('web.eq_rel_open')}</Button>}
+                  {r.canFit && <Button size="compact-xs" variant="light" onClick={() => fit(r.item)}>{t('web.eq_refit')}</Button>}
+                  {r.editable && <Button size="compact-xs" variant="default" onClick={() => open(r.item)}>{t('web.fit_parameters')}</Button>}
                   {r.editable && <Button size="compact-xs" variant="subtle" onClick={() => check(r.item)}>{t('web.eq_rel_check')}</Button>}
                 </Group></Table.Td>
               </Table.Tr>))}

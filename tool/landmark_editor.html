@@ -6893,6 +6893,8 @@ async function wearLoad(buf, name, state, keepPart = false, ready = false) {
   wearGroup.visible = true;
   wearShowOthers();
   wearHistReset();
+  //#GPT: Keep the shared toolbar in sync even when a file or a library tile is opened inside this frame.
+  if (parent !== window) parent.postMessage({type:'sf3d-wear-active',item:state || ready ? wear.item : ''},location.origin);
 }
 function wearListFits() {
   if (isBelt()) beltList();
@@ -7114,6 +7116,7 @@ async function wearSend(action, extra, wait, out = $('wStatus')) {   // out: whe
       const i = wearFits.findIndex((f) => f.item === js.fit.item);
       if (i >= 0) wearFits[i] = js.fit; else wearFits.push(js.fit);
       wearListFits(); $('wSaved').value = String(wearFits.findIndex((f) => f.item === js.fit.item));
+      if (parent !== window && wear?.item === js.fit.item) parent.postMessage({type:'sf3d-wear-active',item:wear.item},location.origin);
     }
     return js;
   }
@@ -7594,6 +7597,12 @@ $('wOpen').onclick = async () => {
     // a procedural piece: as made (its corrections, when there are any, over it)
     const ready = f.procedural, state = ready ? (st.state && st.state.part === 'ready' ? st.state : null) : st.state;
     await wearLoad(await (await fetch(fileUrl(f.src) + '?t=' + Date.now())).arrayBuffer(), f.item, state, false, ready);
+    if (ready && !state && Array.isArray(st.state?.under)) {
+      wear.under = new Set(st.state.under);
+      wearUnderList();
+      wearShowOthers();
+      wearHistReset();
+    }
     if (ready) $('wStatus').textContent = '{{js:ed.ready_opened}}';
     if (f.glb) await wearShowFitted(f.glb);
   } catch (e) { $('wStatus').textContent = '{{js:ed.could_not_open_the_saved_fitting}}' + e.message; }

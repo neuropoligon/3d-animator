@@ -562,16 +562,15 @@ def _face_edit(req, rigged: Path) -> dict:
 
 
 # //#GPT: preserve the manual layer across fitted edits.
+# //#GPT: Refitting a generated item must retain its recipe and manually positioned buckle.
 def _save_fit(rigged: Path, item: str, piece: bytes, state) -> dict:
     src = WF.path(rigged, item, ".src.glb", make=True)   # (a piece fitted here: with the armour, unless made elsewhere)
     fit = WF.path(rigged, item, ".fit.json")
+    previous = json.loads(fit.read_bytes()) if fit.exists() else {}
     src.write_bytes(piece)
-    try:   # a piece made in «Equipment: procedural» and corrected here keeps its parameters (it opens there again)
-        made = json.loads(fit.read_text(encoding="utf-8")).get("procedural") if fit.exists() else None
-    except (OSError, ValueError):
-        made = None
+    retained = {k: previous[k] for k in ("procedural", "buckle") if k in previous}
     fit.write_text(json.dumps({"item": item, "src": src.name, "saved": datetime.now().isoformat(timespec="seconds"),
-                               **({"procedural": made} if made else {}), "state": state,
+                               **retained, "state": state,
                                **({"layer": layer} if (layer := WF.layer_of(fit)) is not None else {})}, ensure_ascii=False, indent=1), encoding="utf-8")
     return _fit_entry(fit)
 
