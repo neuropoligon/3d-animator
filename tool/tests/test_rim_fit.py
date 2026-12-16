@@ -42,6 +42,74 @@ class RimFit(unittest.TestCase):
                       np.vstack([tube([.8, .82], .12), tube([.9], .22)])):
             self.assertFalse(fit.rim(shell, under, self.start, self.end, False).any())
 
+    # //#GPT: A flared boot shortens the lower rim but preserves overlap and axial order.
+    def test_boot_height(self):
+        shell = tube(np.linspace(.1, .94, 40), .12)
+        shaft = tube(np.arange(.74, .88, .01), .10)
+        wide = np.vstack([shaft, tube(np.arange(.88, 1.08, .01), .2)])
+        for size in (.15, 2.):
+            move = fit.boot_height(shell*size, wide*size, self.start*size, self.end*size) / size
+            y = (shell + move)[::48, 1]
+            self.assertTrue(np.all(np.diff(y) > 0))
+            self.assertAlmostEqual(y[0], .1)
+            self.assertTrue(.78 <= y[-1] < .88)
+        self.assertFalse(fit.boot_height(shell, shaft, self.start, self.end).any())
+        self.assertFalse(fit.boot_height(shell, wide, self.start, self.start).any())
+
+    # //#GPT: A long cuisse stops above the knee, while an ordinary one stays unchanged.
+    def test_thigh(self):
+        long = tube(np.linspace(.1, 1.12, 30), .14)
+        move = fit.thigh_end(long, self.start, self.end)
+        self.assertAlmostEqual((long + move)[:, 1].max(), .96)
+        self.assertFalse(move[:48].any())
+        self.assertFalse(fit.thigh_end(long + move, self.start, self.end).any())
+
+    # //#GPT: Keep the upper thigh and opposite side out of the knee contact zone.
+    def test_knee(self):
+        for zone, depths in (("knee_cuisse", [.84, .88, .92]), ("knee_greave", [.05, .09, .12]),
+                             ("cuisse", [.55, .63, .68])):
+            shell = tube(depths, .12)
+            other = tube(depths, .124)
+            move = fit.rim(np.vstack([shell, -shell]), other, self.start, self.end, False, zone)
+            self.assertGreater(move[48, 0], 0)
+            self.assertFalse(move[len(shell):].any())
+        hip = tube([.1, .2, .3], .12)
+        self.assertFalse(fit.rim(hip, hip, self.start, self.end, False, "cuisse").any())
+
+    # //#GPT: Recess both adjoining rims only when enough knee coverage remains.
+    def test_knee_stop(self):
+        for lower in (True, False):
+            depths = np.linspace(.035, .9, 30)
+            shell = tube(depths if lower else 1-depths, .12)
+            cap = tube(np.linspace(-.19, .19, 20) + (0 if lower else 1), .16)
+            move = fit.knee_stop(shell, cap, self.start, self.end, lower)
+            y = (shell + move)[::48, 1]
+            gap = y if lower else 1-y
+            self.assertTrue(.07 < gap[0] < .16)
+            self.assertTrue(np.all(np.diff(gap) > 0))
+            self.assertFalse(move[-48:].any())
+            self.assertFalse(fit.knee_stop(shell, cap + [0, 1, 0], self.start, self.end, lower).any())
+
+    # //#GPT: Python and Godot must agree on signed half cells for seam vertices.
+    def test_rim_keys(self):
+        data = np.array([[.00025, -.00025, .00005]] * 2, dtype=np.float32)
+        rows = fit.pack(data, np.ones_like(data) * .001)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][:3], [3, -3, 1])
+
+    # //#GPT: Shortening a shell restores skin only on the shortened side.
+    def test_mask(self):
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            source = p/"greave.mask.json"
+            dest = p/"wear_greave.mask.json"
+            original = b'[[1000,900,0],[1000,400,0],[-1000,900,0]]'
+            source.write_bytes(original)
+            dest.write_bytes(original)
+            fit.trim_mask(p, p/"greave.glb", [(self.start, self.end, tube([.2, .8], .1))])
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(dest.read_bytes(), b'[[1000, 400, 0], [-1000, 900, 0]]')
+
     # //#GPT: Explicit bakes, reversed layers and ambiguous selections take precedence.
     def test_manual(self):
         with TemporaryDirectory() as tmp, patch.object(fit, "geometry") as read:

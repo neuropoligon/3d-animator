@@ -1498,6 +1498,14 @@ static func _press_cloth(skel: Node) -> void:
 ## twice. No file: nothing happens (the pieces made before this stay as they were).
 # //#GPT: clearance belongs to a pair. Restore the pressed mesh when its outer layer comes off.
 static func _apply_clearance(skel: Node) -> void:
+	# //#GPT: Volume setup replaces meshes. Apply offsets only after it has built the rest mesh.
+	var owner_node := skel
+	while owner_node != null:
+		if owner_node.has_meta("sf3d_outfit_cache"):
+			if owner_node.get_meta("sf3d_outfit_cache").building:
+				return
+			break
+		owner_node = owner_node.get_parent()
 	var visible_items := {}
 	for part in skel.get_children():
 		if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
@@ -1525,7 +1533,13 @@ static func _apply_clearance(skel: Node) -> void:
 		if not (data is Dictionary):
 			continue
 		var outer := String(data.get("outer", ""))
-		if outer != "" and not visible_items.has(outer):
+		# //#GPT: The knee spans two plates. Resolve each independently, without stacking pushes.
+		var active: Array = []
+		if data.has("pairs"):
+			for name in data["pairs"]:
+				if visible_items.has(name):
+					active.append(name)
+		if (outer != "" and not visible_items.has(outer)) or (data.has("pairs") and active.is_empty()):
 			if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
 				mi.mesh = mi.get_meta("sf3d_clearance_base")
 			continue
@@ -1539,6 +1553,17 @@ static func _apply_clearance(skel: Node) -> void:
 				rim[Vector3i(row[0], row[1], row[2])] = Vector3(row[3], row[4], row[5])
 			data["_rim_lookup"] = rim
 			data.erase("rim")
+		if not active.is_empty():
+			if active != data.get("_active", []):
+				rim = {}
+				for name in active:
+					for row in data["pairs"][name]:
+						var key := Vector3i(row[0], row[1], row[2])
+						var move := Vector3(row[3], row[4], row[5])
+						if not rim.has(key) or move.length_squared() > rim[key].length_squared():
+							rim[key] = move
+				data["_active"] = active
+				data["_rim_lookup"] = rim
 		if rim.is_empty() and int(data.get("verts", -1)) != total:
 			continue
 		var offs := {}
