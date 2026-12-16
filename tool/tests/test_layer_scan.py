@@ -14,6 +14,42 @@ LAYERS = {3:dict(item="mail",layer=4),4:dict(item="belt",layer=5)}
 
 
 class LayerScan(unittest.TestCase):
+    # //#GPT: The tagged strap only relaxes separation for an actual, consistently distant wall.
+    def test_strap_depth(self):
+        component = np.zeros((12, 12), bool)
+        component[1:-1, 1:-1] = True
+        front = np.full((12, 12, 3), [0, 120, 24], np.uint8)
+        depth = np.full_like(front, [0, 120, 32])
+        depth[component] = [120, 120, 32]  # 30 depth steps
+        def opening():
+            return scan.is_opening(component, ~component, depth, 4, front, 3)
+        self.assertFalse(opening())
+        depth[0, :, 2] += 2
+        self.assertTrue(opening())
+        self.assertFalse(scan.is_opening(component, ~component, depth, 4, front, 3, allow_straps=False))
+        for pixel in ([48,120,32], [0,120,32], [120,120,40], [255,0,255]):
+            depth[6, 6] = pixel
+            self.assertFalse(opening())
+        depth[6, 6] = 0
+        front[7, 7, 2] = 32
+        self.assertFalse(opening())
+        front[:, :, 2] = 64
+        self.assertFalse(scan.is_opening(component, ~component, depth, 4, front))
+
+    # //#GPT: An exposed boot between straps is still visible in the openings report.
+    def test_strap_with_clear_sky(self):
+        ids = np.full((18,18), 4, np.uint8)
+        ids[4:14,4:14] = 3
+        front = np.full((18,18,3), [0,120,24], np.uint8)
+        cut = np.full_like(front, [0,120,34])
+        cut[4:14,4:14] = [64,120,32]
+        cut[4:14,4:8] = 0
+        gaps = []
+        self.assertFalse(list(scan.islands(ids,LAYERS,front,gaps,{5: lambda: cut})))
+        self.assertEqual(gaps[0]["pixels"],100)
+        cut[7,9] = [4,120,32]
+        self.assertEqual(list(scan.islands(ids,LAYERS,front,[],{5: lambda: cut}))[0]["pixels"],100)
+
     # //#GPT: A strap opening to the edge is not an enclosed breakthrough.
     def test_islands(self):
         ids = np.full((30,30),4,np.uint8)

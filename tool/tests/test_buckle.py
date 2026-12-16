@@ -34,6 +34,21 @@ class BuckleTests(unittest.TestCase):
         self.assertLessEqual(abs(auto["angle"]), 10)
         self.assertTrue(20 <= auto["width"] <= 55)
 
+    # //#GPT: Off-centre pouch and fastening studs must not dictate the buckle sector.
+    def test_generated_pouch(self):
+        from unittest.mock import patch
+        band = ring(False)
+        sides = np.array([[x,y,z] for x in (-.26,.26) for y in (-.1,.1) for z in (1.04,1.08)])
+        details = np.vstack([sides,sides,[1.6,-.6,0]])
+        doc = {"materials":[{"name":"belt_strap"},{"name":"belt_detail"}]}
+        parts = [{"p":{"material":0},"V":np.vstack([band,[1.6,-.6,0]])},
+                 {"p":{"material":1},"V":details}]
+        with patch("wear_belt_fit.components",return_value=[np.arange(len(band))]):
+            arc = wear_buckle.generated_profile(doc,parts)
+        self.assertEqual(arc["angle"],0)
+        self.assertAlmostEqual(arc["cx"],0)
+        self.assertTrue(25 <= arc["width"] <= 35)
+
     def test_save(self):
         with tempfile.TemporaryDirectory() as work:
             cfg = {"work_dir": work}

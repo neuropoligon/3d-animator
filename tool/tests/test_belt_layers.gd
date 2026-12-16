@@ -39,12 +39,13 @@ func weight_error(belt) -> float:
 				worst = maxf(worst, absf(total-1.0))
 	return worst
 
+# //#GPT: Exercise a generated set as well as a fused belt, including its non-first surfaces.
 func test():
 	var room = load("res://wardrobe.tscn").instantiate()
 	root.add_child(room)
 	await process_frame
-	var belt = room._worn.belt_knight3
-	var chest = room._worn.cuirass_plate_mail
+	var belt = room._worn[OS.get_environment("SF3D_TEST_BELT") if OS.has_environment("SF3D_TEST_BELT") else "belt_knight3"]
+	var chest = room._worn[OS.get_environment("SF3D_TEST_CHEST") if OS.has_environment("SF3D_TEST_CHEST") else "cuirass_plate_mail"]
 	# //#GPT: The default belt must match the explicit outer layer and survive repeated toggles.
 	var automatic = belt[0].has_meta("sf3d_belt_layers")
 	var auto_ok = true
@@ -88,7 +89,10 @@ func test():
 	ok = ok and distance(bare2,above) > 1e-5 and distance(bare2,restored) < 1e-6
 	if belt[0].has_meta("sf3d_buckle"):
 		var arc = belt[0].get_meta("sf3d_buckle")
-		var base = belt[0].get_meta("sf3d_cinch_base").surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var mesh = belt[0].get_meta("sf3d_cinch_base")
+		var base := PackedVector3Array()
+		for sfc in mesh.get_surface_count():
+			base.append_array(mesh.surface_get_arrays(sfc)[Mesh.ARRAY_VERTEX])
 		var shifts := PackedVector3Array()
 		for i in base.size():
 			var p = base[i]

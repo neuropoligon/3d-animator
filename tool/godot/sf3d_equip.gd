@@ -2394,8 +2394,8 @@ static func _is_body_surface(mi: Node) -> bool:
 	return not (nm.begins_with("MagicEye_") or nm.begins_with("MagicHalo_") or nm.begins_with("EyeSocket_"))
 
 
-# //#GPT: use SF3D's rigid sector in GLB coordinates. Ease back into the flexible band over 14 degrees.
-static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: PackedInt32Array, dirs: PackedVector3Array, moves: PackedFloat32Array) -> void:
+# //#GPT: Share the rigid band shift with separate buckle hardware at the same height.
+static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: PackedInt32Array, dirs: PackedVector3Array, moves: PackedFloat32Array) -> PackedInt32Array:
 	var arc: Dictionary = it.get_meta("sf3d_buckle")
 	var angle := deg_to_rad(float(arc.angle))
 	var inv := it.transform.affine_inverse()
@@ -2404,6 +2404,9 @@ static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: 
 	var outer := -INF
 	var count := 0
 	var weights := {}
+	var rigid := PackedInt32Array()
+	var low := INF
+	var high := -INF
 	for k in band:
 		var p: Vector3 = inv * points[k]
 		var a := atan2(p.x - float(arc.cx), p.z - float(arc.cz))
@@ -2411,21 +2414,36 @@ static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: 
 		if d < 14.0:
 			weights[k] = 1.0 - smoothstep(0.0, 14.0, d)
 		if d <= 0.0:
+			rigid.append(k)
+			low = minf(low, p.y)
+			high = maxf(high, p.y)
 			var delta := dirs[k] * moves[k]
 			shift += delta
 			outer = maxf(outer, delta.dot(normal))
 			count += 1
 	if count == 0:
-		return
+		return rigid
+	for k in points.size():
+		if weights.has(k):
+			continue
+		var p: Vector3 = inv * points[k]
+		if absf(p.y - (low+high)*0.5) > (high-low)*0.8:
+			continue
+		var a := atan2(p.x - float(arc.cx), p.z - float(arc.cz))
+		if absf(rad_to_deg(angle_difference(angle, a))) <= float(arc.width)*0.5:
+			rigid.append(k)
+			weights[k] = 1.0
 	shift /= count
 	shift += normal * (outer - shift.dot(normal))
 	for k in weights:
 		var delta := (dirs[k] * moves[k]).lerp(shift, weights[k])
 		dirs[k] = delta.normalized()
 		moves[k] = delta.length()
+	return rigid
 
 
 # //#GPT: exclude outside garments from the belt clearance map.
+# //#GPT: Bind waist bands to the visible mail below them, retaining body weights outside the hem.
 static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dictionary, level: float) -> void:
 	var mm: float = ax["mm"]
 	var NA := CINCH_NA
@@ -2453,6 +2471,8 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 	var flay := _cells(NR, NA, -1.0)   # (the layer of the piece outermost there; the body: -1)
 	var add := func(m: Mesh, tr: Transform3D, ly: float, sft: bool) -> void:
 		for sfc in m.get_surface_count():
+			# A rigid cuirass can include a separate flexible mail backing.
+			var shell := not is_inf(level) and ly >= 0.0 and _waist_surface(m, sfc)
 			for v in m.surface_get_arrays(sfc)[Mesh.ARRAY_VERTEX]:
 				var c := _cyl(ax, tr * v)
 				var i := int((c.x - S0) / ds)
@@ -2461,8 +2481,8 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 					if c.z > flo[i][j]:
 						flo[i][j] = c.z
 						flay[i][j] = ly
-					if sft:
-						flos[i][j] = maxf(flos[i][j], c.z)
+					if sft or shell:
+						flos[i][j] = maxf(flos[i][j], c.z + (2.0 * mm if shell else 0.0))
 	for node in skel.get_children():
 		if node is MeshInstance3D and node.has_meta("sf3d_piece") and node.visible and not node in items and not node.has_meta("sf3d_hold"):
 			var kd := String(node.get_meta("sf3d_kind", ""))
@@ -2669,8 +2689,9 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 				for k in ks:
 					move[k] = clampf(mk, -40.0 * mm, OVER_MAX * mm)
 					dirs[k] = dk
+		var rigid := PackedInt32Array()
 		if grp.size() == 1 and grp[0].has_meta("sf3d_buckle"):
-			_buckle_shift(grp[0], P, bandk, dirs, move)
+			rigid = _buckle_shift(grp[0], P, bandk, dirs, move)
 		var n0: int = sizes[0]
 		for k in range(n0, n):   # (an arrow: as the main mesh's point nearest to it)
 			var best := 0
@@ -2687,10 +2708,40 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 			var at := PackedVector3Array()
 			for k in bandk:
 				at.append(P[k] + dirs[k] * move[k])
-			var w := _under_weights(skel, items, at, mm, true)
+			var w := _under_weights(skel, items, at, mm)
+			if not is_inf(level):
+				# Use the stable upper edge in front, above the fold at the hips.
+				# Behind the pelvis keep the centreline to prevent stretching in a deep bend.
+				var mid := at.duplicate()
+				for q in mid.size():
+					var c := _cyl(ax, mid[q])
+					var j := _col(c.y)
+					var lo: float = ctx["b0"][j]
+					var hi: float = ctx["b1"][j]
+					if is_finite(lo) and is_finite(hi):
+						var front := smoothstep(-0.2, 0.85, -cos(c.y))
+						mid[q] += ax["u"] * (lerpf(lo, hi, 0.5 + 0.45 * front) - c.x)
+				var support := _under_weights(skel, items, mid, mm, level)
+				w.merge(support, true)
+				if not support.is_empty():
+					print("SF3D_BELT_MAIL ", support.size(), "/", at.size())
 			for q in bandk.size():
 				if w.has(q):
 					wts[bandk[q]] = w[q]
+			if not rigid.is_empty():
+				var centre := Vector3.ZERO
+				for k in rigid:
+					centre += P[k]
+				centre /= rigid.size()
+				var nearest := -1
+				var distance := INF
+				for k in rigid:
+					if wts.has(k) and P[k].distance_squared_to(centre) < distance:
+						nearest = k
+						distance = P[k].distance_squared_to(centre)
+				if nearest >= 0:
+					for k in rigid:
+						wts[k] = wts[nearest]
 		var off := 0
 		for g in grp.size():
 			var it: MeshInstance3D = grp[g]
@@ -2836,17 +2887,36 @@ static func _band_over(ctx: Dictionary, flo: Array, S0: float, NR: int, gap: flo
 static var _body_grid := {}   # skeleton's id -> [grid, points, their weights] (the body's: made once)
 
 
-static func _under_weights(skel: Skeleton3D, items: Array, pts: PackedVector3Array, mm: float, body := false) -> Dictionary:
+# //#GPT: Match the exported material slot, not the name of the whole item.
+static func _waist_surface(m: Mesh, sfc: int) -> bool:
+	var mat := m.surface_get_material(sfc)
+	if not mat:
+		return false
+	var slot := mat.resource_name.to_lower().get_slice(".", 0)
+	if slot.ends_with("_mail"):
+		return true
+	if slot.ends_with("_plate"):
+		for i in m.get_surface_count():
+			var other := m.surface_get_material(i)
+			if other and other.resource_name.to_lower().get_slice(".", 0).ends_with("_mail"):
+				return true
+	return false
+
+
+# //#GPT: Keep the cached body grid separate from transient support surfaces of a mixed cuirass.
+static func _under_weights(skel: Skeleton3D, items: Array, pts: PackedVector3Array, mm: float, level := INF) -> Dictionary:
+	var body := is_inf(level)
 	var h := 20.0 * mm
 	var cand := []
 	if not body:
 		for node in skel.get_children():
 			if node is MeshInstance3D and node.has_meta("sf3d_piece") and node.visible and not node in items:
 				var k := String(node.get_meta("sf3d_kind", ""))
-				if k in CINCH_SOFT or (k == "tassets" and "mail" in String(node.name).to_lower()):
-					cand.append([node, node.get_meta("sf3d_full_mesh") if node.has_meta("sf3d_full_mesh") else node.mesh, node.transform])
-	if cand.is_empty():
-		body = true
+				if k in ["cuirass", "torso", "hauberk", "tassets"] and _supports_band(node, level):
+					cand.append([node, node.mesh, node.transform])
+	if not body and cand.is_empty():
+		return {}
+	if body:
 		for node in skel.find_children("*", "MeshInstance3D", true, false):
 			if _is_body_surface(node):
 				cand.append([node, node.get_meta("sf3d_body_mesh") if node.has_meta("sf3d_body_mesh") else node.mesh, _relative(skel, node)])
@@ -2872,6 +2942,8 @@ static func _under_weights(skel: Skeleton3D, items: Array, pts: PackedVector3Arr
 			for i in skel.get_bone_count():
 				names.append(skel.get_bone_name(i))
 		for sfc in m.get_surface_count():
+			if not body and not _waist_surface(m, sfc):
+				continue
 			var arrays := m.surface_get_arrays(sfc)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var bones = arrays[Mesh.ARRAY_BONES]
@@ -2916,7 +2988,7 @@ static func _under_weights(skel: Skeleton3D, items: Array, pts: PackedVector3Arr
 									best = i
 			if best >= 0:
 				break
-		if best < 0 or (src[best][0] as PackedStringArray).is_empty():
+		if best < 0 or (not body and bd > h*h*2.25) or (src[best][0] as PackedStringArray).is_empty():
 			continue
 		# (the points round it within 1.5 cells, nearer ones more - the nearest alone jumped from one to the next: the
 		# clothes bent in streaks)
@@ -3510,7 +3582,7 @@ static func _cinch_mesh(skel: Skeleton3D, mi: MeshInstance3D, base: Mesh, ctx: D
 	var at2 := PackedVector3Array()
 	for h in held:
 		at2.append(h[3])
-	var bw := _under_weights(skel, [], at2, mm, true)
+	var bw := _under_weights(skel, [], at2, mm)
 	var reweighted := false
 	for q in held.size():
 		if not bw.has(q):

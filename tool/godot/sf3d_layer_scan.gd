@@ -12,7 +12,8 @@ var cuts := []
 
 # //#GPT: Orthographic camera at 1.6 heights. Pack item ID and 12-bit view depth into sRGB.
 # The same vertex deformation and fragment discard are used in both passes.
-func depth_material(mat, item):
+# //#GPT: Reserve two units inside each 8-step ID bin to identify actual strap edges.
+func depth_material(mat, item, strap := false):
 	if not mat is ShaderMaterial or not mat.shader.code.contains("void fragment() {"):
 		return flat(Color.MAGENTA)
 	var copy = mat.duplicate()
@@ -30,7 +31,7 @@ func depth_material(mat, item):
 	float q = floor(clamp((scan_z / h - 0.6) * 2048.0, 1.0, 4094.0));
 	vec3 rgb = vec3(%f, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
 	ALBEDO = OUTPUT_IS_SRGB ? rgb : mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
-""" % float(item*8) + code.substr(code.find(";",pos)+1)
+""" % float(item*8 + (2 if strap else 0)) + code.substr(code.find(";",pos)+1)
 	copy.shader = shader
 	return copy
 
@@ -86,6 +87,7 @@ func capture_depth():
 	return result
 
 # //#GPT: Retain the actual shader instances updated by shoulder and joint callbacks.
+# //#GPT: Use original material slots for the depth pass, not the replacement shader.
 func register_surface(mi: MeshInstance3D, color: Color, item := 0):
 	if not mi.mesh:
 		return
@@ -103,7 +105,9 @@ func register_surface(mi: MeshInstance3D, color: Color, item := 0):
 		var entry = [mi,i,whole,before[i][0],id_mat]
 		replacements.append(entry)
 		if item:
-			depth_materials.append([entry,depth_material(id_mat,item)])
+			var material := mi.mesh.surface_get_material(i)
+			var strap := material != null and material.resource_name.to_lower().get_slice(".", 0).ends_with("_strap")
+			depth_materials.append([entry,depth_material(id_mat,item,strap)])
 		else:
 			bodies[mi] = mi.layers
 			if id_mat is BaseMaterial3D and id_mat.albedo_color == Color.CYAN:
@@ -193,6 +197,11 @@ func run():
 			if level >= threshold:
 				if level > levels_used[0] and not cuts.has(level): cuts.append(level)
 				break
+	# //#GPT: An automatic belt can lie between the cuirass and the helmet.
+	for info in palette.values():
+		if info.get("autoBelt", false) and not cuts.has(info.layer):
+			cuts.append(info.layer)
+	cuts.sort()
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	room._cam.size = room._h * 1.60
 	room._dist = room._h * 1.6

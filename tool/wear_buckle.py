@@ -63,13 +63,53 @@ def settings(fit):
     return {"buckle": value} if value is not None else {}
 
 
+# //#GPT: Separate generated straps and hardware before measuring the arc. A side pouch
+# extends well past the waist and biases both the centre and the thickest sector.
+def generated_profile(doc, parts):
+    import numpy as np
+    from wear_belt_fit import components
+    slots = {}
+    for part in parts:
+        index = part["p"].get("material")
+        if index is None:
+            continue
+        slot = doc["materials"][index].get("name", "").lower().split(".")[0].split("_")[-1]
+        if slot in ("strap", "detail"):
+            slots.setdefault(slot, []).append(part)
+    if not slots.get("strap") or not slots.get("detail"):
+        return {}
+    for part in slots["strap"]:
+        for group in components(part):
+            band = part["V"][group]
+            if len(band) < 72:
+                continue
+            width, height, depth = np.ptp(band, axis=0)
+            if min(width, depth) < 2*height or height <= 0:
+                continue
+            auto = detect(band)
+            if not auto:
+                continue
+            detail = np.vstack([p["V"] for p in slots["detail"]])
+            middle = (band[:, 1].min()+band[:, 1].max())*.5
+            near = detail[np.abs(detail[:, 1]-middle) < height*.8]
+            if len(near) < 12:
+                continue
+            angle = np.arctan2(near[:, 0]-auto["cx"], near[:, 2]-auto["cz"])
+            mean = np.angle(np.exp(1j*angle).mean())
+            offsets = np.degrees(np.angle(np.exp(1j*(angle-mean))))
+            span = int(np.ceil(np.ptp(offsets)))+2
+            if 5 <= span <= 70 and np.ptp(near[:, 1]) >= height*.6:
+                centre = np.degrees(mean)+(offsets.min()+offsets.max())*.5
+                return dict(auto, angle=(round(float(centre))+180)%360-180, width=span)
+    return {}
+
+
 # //#GPT: the editor and wardrobe use the same result, including manual corrections.
 def profile(path: Path):
     try:
         import glb_edit
-        _, _, parts = glb_edit.load(path)
-        v, _ = glb_edit.joined(parts)
-        auto = detect(v)
+        doc, _, parts = glb_edit.load(path)
+        auto = generated_profile(doc, parts) or detect(glb_edit.joined(parts)[0])
         manual = settings(path.with_suffix(".fit.json")).get("buckle")
         return {"auto": auto, "manual": manual}
     except (OSError, KeyError, ValueError, TypeError, IndexError, ImportError) as exc:

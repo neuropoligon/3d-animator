@@ -50,7 +50,8 @@ def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None)
                     surface = skin_depth if inner == SKIN else depth
                     if surface is not None:
                         front = surface[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
-                    gap = is_opening(labels[region] == label, block[region] == outer, roi, outer, front, inner)
+                    gap = is_opening(labels[region] == label, block[region] == outer, roi, outer, front, inner,
+                                     allow_straps=not info.get("autoBelt", False))
                 if gap not in best or size > best[gap]["pixels"]:
                     best[gap] = dict(outer=info["item"], inner=None if inner == SKIN else palette[inner]["item"],
                                      pixels=size, box=[x+left, y+top, width, height])
@@ -60,8 +61,9 @@ def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None)
                 yield best[False]
 
 
-# //#GPT: Only clear space or a distinctly farther wall qualifies. Keep ambiguous borders flagged.
-def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN):
+# //#GPT: A tagged strap may frame an opening in front of the opposite wall of a limb.
+# Require clearance on every ray. Skin and untagged plates retain the conservative test.
+def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN, *, allow_straps=True):
     rim = cv2.dilate(component.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & outer_mask
     if not rim.any():
         return False
@@ -79,16 +81,24 @@ def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN):
     # Compare the closest backing pixel to the farthest rim, with 2.5% of character height in reserve.
     if front is None or (inner == SKIN and z[behind].min() > z[rim].max() + 52):
         return bool(z[behind].min() > z[rim].max() + 52)
-    # A bent strap can span much more depth than the gap. Check every ray against
-    # the visible cloth as well as the nearest rim. Never average away a contact.
-    if z[behind].min() <= z[rim].min() + 32:
-        return False
+    strap = np.count_nonzero(pixels[:, :, 2][rim] == outer*8 + 2)
     pixels = front[behind].astype(np.int32)
     visible = ((pixels[:, 1]+2)//4)*64 + (pixels[:, 0]+2)//4
     separation = z[behind] - visible
-    # Require at least 1/64 of body height everywhere and 2.5% for most of the opening.
-    return bool(np.all((pixels[:, 2]+4)//8 == inner) and visible.min() > 1
-                and separation.min() > 32 and np.median(separation) > 52)
+    if not np.all((pixels[:, 2]+4)//8 == inner) or visible.min() <= 1:
+        return False
+    closest = separation.min()
+    if allow_straps and inner != SKIN and strap >= 2 and closest > 12 and np.all(ids[behind] == outer):
+        # Depth is quantized in 1/2048 heights. Require ~0.6% at the closest ray
+        # and either open sky or twice that clearance over most of the aperture.
+        # A tiny exposed strap fragment beside hardware needs stronger evidence.
+        if strap * 4 >= rim.sum():
+            if behind.sum() * 4 <= component.sum() * 3 or np.median(separation) > 24:
+                return True
+        elif closest > 24 and np.median(separation) > 52:
+            return True
+    return bool(z[behind].min() > z[rim].min() + 32
+                and closest > 32 and np.median(separation) > 52)
 
 
 # //#GPT: Reject unreadable frames rather than silently reporting zero hits.
