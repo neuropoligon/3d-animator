@@ -1532,13 +1532,20 @@ static func _apply_clearance(skel: Node) -> void:
 		var total := 0
 		for s in mi.mesh.get_surface_count():
 			total += mi.mesh.surface_get_array_len(s)
-		if int(data.get("verts", -1)) != total:
+		# //#GPT: Generated rim offsets use bind positions, manual bakes retain their index contract.
+		var rim: Dictionary = data.get("_rim_lookup", {})
+		if data.has("rim"):
+			for row in data["rim"]:
+				rim[Vector3i(row[0], row[1], row[2])] = Vector3(row[3], row[4], row[5])
+			data["_rim_lookup"] = rim
+			data.erase("rim")
+		if rim.is_empty() and int(data.get("verts", -1)) != total:
 			continue
 		var offs := {}
 		for e in data.get("offsets", []):
 			if e.size() >= 4:
 				offs[int(e[0])] = Vector3(float(e[1]), float(e[2]), float(e[3]))
-		if offs.is_empty():
+		if offs.is_empty() and rim.is_empty():
 			continue
 		var base: Mesh = mi.mesh
 		if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
@@ -1555,7 +1562,7 @@ static func _apply_clearance(skel: Node) -> void:
 			var arrays := base.surface_get_arrays(s)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			for i in verts.size():
-				var d = offs.get(at + i, null)
+				var d = offs.get(at + i, null) if rim.is_empty() else rim.get(Vector3i((verts[i]*10000.0).round()))
 				if d != null:
 					verts[i] += d
 			arrays[Mesh.ARRAY_VERTEX] = verts

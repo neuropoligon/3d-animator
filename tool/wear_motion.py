@@ -12,6 +12,9 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
     import logging
     import shutil
     # //#GPT: reset even when switched off. Reusing the previous preview would accumulate weight edits.
+    # //#GPT: Pair-specific rim offsets are shared by motion preview and portable export.
+    import wear_rim_fit
+    wear_rim_fit.prepare(project, pieces, selected)
     report = {}
     jobs = []
     for piece in pieces:
