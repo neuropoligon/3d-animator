@@ -48,7 +48,7 @@ def boot_height(shell, boot, knee, foot):
         ankle = r[np.abs(u - z) < .02]
         wide = min(len(shaft), len(ankle)) >= 12 and np.percentile(ankle, 90) > 1.3 * np.percentile(shaft, 90)
         if wide and prev:
-            limit = max(top + .04, z - .075, edge - .13)
+            limit = max(top + .04, z - .09, edge - .13)
             if limit >= edge:
                 break
             # Smooth axial compression keeps the upper rim fixed and never reverses the profile.
@@ -293,6 +293,8 @@ def prepare(project, pieces, selected):
                 logging.info("SF3D rim %s with %s: %d points", shell.stem, backing.stem, len(rows))
         except (ImportError, ValueError, KeyError, IndexError, OSError, TypeError, np.linalg.LinAlgError) as exc:
             logging.warning("SF3D rim skipped for %s: %s", shell.stem, exc)
+    import wear_shell_fit
+    wear_shell_fit.add_profiles(project, groups, profiles, geometry)
     for path, mappings in profiles.items():
         path.write_bytes(json.dumps(dict(profiles=mappings)).encode())
     for path, mappings in pairs.items():

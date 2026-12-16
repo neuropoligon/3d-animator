@@ -14,7 +14,7 @@ SKIN = 8
 
 
 # //#GPT: Enclosed islands only. Exposed hems and unconnected single pixels are not evidence.
-def islands(ids, palette, depth=None, openings=None, cuts=None):
+def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None):
     for outer, info in palette.items():
         mask = (ids == outer).astype(np.uint8)
         x,y,w,h = cv2.boundingRect(mask)
@@ -47,8 +47,9 @@ def islands(ids, palette, depth=None, openings=None, cuts=None):
                     region = np.s_[top-1:top+height+1, left-1:left+width+1]
                     roi = backing[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
                     front = None
-                    if inner != SKIN and depth is not None:
-                        front = depth[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
+                    surface = skin_depth if inner == SKIN else depth
+                    if surface is not None:
+                        front = surface[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
                     gap = is_opening(labels[region] == label, block[region] == outer, roi, outer, front, inner)
                 if gap not in best or size > best[gap]["pixels"]:
                     best[gap] = dict(outer=info["item"], inner=None if inner == SKIN else palette[inner]["item"],
@@ -76,7 +77,7 @@ def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN):
     if ids[behind].min() < 1 or ids[behind].max() > 26 or z[behind].max() >= 4094:
         return False
     # Compare the closest backing pixel to the farthest rim, with 2.5% of character height in reserve.
-    if front is None or inner == SKIN:
+    if front is None or (inner == SKIN and z[behind].min() > z[rim].max() + 52):
         return bool(z[behind].min() > z[rim].max() + 52)
     # A bent strap can span much more depth than the gap. Check every ray against
     # the visible cloth as well as the nearest rim. Never average away a contact.
@@ -155,7 +156,10 @@ def summarize(folder, out, selected):
             raise ValueError(t("web.scan_incomplete"))
         openings = []
         cuts = depth_cuts(folder, i, data.get("cuts", []), ids.shape)
-        hits = list(islands(ids, palette, depth, openings, cuts))
+        skin = read_image(folder/f"{i:03d}_front.png") if data.get("skinDepth") else None
+        if skin is not None and skin.shape[:2] != ids.shape:
+            raise ValueError(t("web.scan_incomplete"))
+        hits = list(islands(ids, palette, depth, openings, cuts, skin))
         flagged += int(bool(hits))
         gap_views += int(bool(openings))
         for hit in openings:

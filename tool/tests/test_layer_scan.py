@@ -73,6 +73,21 @@ class LayerScan(unittest.TestCase):
             cut[6, 6] = pixel
             self.assertEqual(list(scan.islands(ids, LAYERS, front, [], {5: lambda: cut}))[0]['pixels'], 100)
 
+    # //#GPT: Inside a slanted visor the rear wall can be level with one side of the rim.
+    def test_visor_depth(self):
+        ids = np.full((24, 24), 4, np.uint8)
+        ids[8:11, 6:10] = scan.SKIN
+        layer = np.full((24, 24, 3), [0, 120, 32], np.uint8)
+        layer[7:11, 6:10] = [0, 132, 32]
+        face = np.full_like(layer, [0, 124, 64])
+        self.assertTrue(list(scan.islands(ids, LAYERS, layer, [])))
+        gaps = []
+        self.assertFalse(list(scan.islands(ids, LAYERS, layer, gaps, skin_depth=face)))
+        self.assertEqual(gaps[0]["pixels"], 12)
+        for pixel in ([0, 132, 64], [0, 124, 32], [255, 0, 255]):
+            face[8, 7] = pixel
+            self.assertTrue(list(scan.islands(ids, LAYERS, layer, [], skin_depth=face)))
+
     # //#GPT: Cut images must be registered to the corresponding ID frame.
     def test_cut_shape(self):
         with tempfile.TemporaryDirectory() as tmp:

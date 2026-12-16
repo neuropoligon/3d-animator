@@ -46,13 +46,16 @@ def waist_profile(mail, cloth, joints, tuck):
         weight = ease*ease*(3-2*ease)
         # Clear the breastplate at the front. Allow more space over the seat.
         # The front is already underneath the rigid groin plate.
-        front = np.zeros_like(y)
+        front = .105 * weight * np.clip((joints["hips"][1] + .32*width - y) / (.2*width), 0, 1)
         back = .19 * weight
     active = cloth if tuck else mail
     if high < center[1]-.49*width or low > center[1]+.49*width:
         return None
     if np.max(abs(active[:, 1]-center[1])) < 1e-7:
         return None
-    return dict(x=float(center[0]), z=float(center[2]), span=width, start=float(start),
+    result = dict(x=float(center[0]), z=float(center[2]), span=width, start=float(start),
                 step=step, edge=.77 if tuck else 1.1,
                 front=front.tolist(), back=back.tolist())
+    if not tuck:
+        result.update(side_start=.23*width, side_end=.45*width, lateral=.058)
+    return result

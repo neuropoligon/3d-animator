@@ -1493,17 +1493,38 @@ static func _press_cloth(skel: Node) -> void:
 
 
 # //#GPT: Interpolate the SF3D profile on the current cloth instead of matching pressed vertices.
-static func _waist_offset(profiles: Array, v: Vector3) -> Vector3:
+static func _profile_offset(profiles: Array, v: Vector3) -> Vector3:
+	var correction := Vector3.ZERO
 	var best := 0.0
+	var lateral := 0.0
 	for p in profiles:
+		if p.has("shell"):
+			for piece in p.shell:
+				if piece.side * v.x < 0: continue
+				var relative: Vector3 = v - piece.center
+				var distance: float = relative.dot(piece.axis)
+				var radial: Vector3 = relative - piece.axis * distance
+				var change: Vector3 = radial * piece.gain + piece.shift
+				var limits = piece.limits
+				if limits != null:
+					change *= smoothstep(limits[0],limits[1],distance) * (1.0-smoothstep(limits[2],limits[3],distance))
+				# //#GPT: Summing independent smooth fields avoids a crease where their magnitudes cross.
+				correction += change
+			continue
 		var t: float = (v.y - p.start) / p.step
 		var i := floori(t)
 		var values: Array = p.front if v.z > p.z else p.back
 		if i < 0 or i + 1 >= values.size(): continue
 		var fade := smoothstep(0.0, 0.25, float(p.edge) - absf(v.x - p.x) / float(p.span))
 		var shift: float = (v.z - p.z) * lerpf(values[i], values[i+1], t-i) * fade
+		if p.has("lateral"):
+			var front := smoothstep(-0.18, 0.06, (v.z-p.z)/p.span)
+			var band := 1.0 - smoothstep(0.27, 0.45, absf(t-(values.size()-1)*0.5)*p.step/p.span)
+			lateral = maxf(lateral, p.lateral * front * band)
+		if p.has("side_start") and v.z > p.z:
+			shift *= smoothstep(p.side_start, p.side_end, absf(v.x-p.x))
 		if absf(shift) > absf(best): best = shift
-	return Vector3(0, 0, best)
+	return correction + Vector3(lateral*v.x, 0, best)
 
 
 ## A piece's baked clearance (<piece>.clearance.json beside its file: the offsets found by tool/blender_cloth_bake.py,
@@ -1556,7 +1577,13 @@ static func _apply_clearance(skel: Node) -> void:
 		var profiles := []
 		for name in data.get("profiles", {}):
 			if visible_items.has(name):
-				profiles.append(data.profiles[name])
+				var profile = data.profiles[name]
+				# //#GPT: Decode SF3D vectors once per mesh, before visiting vertices.
+				for piece in profile.get("shell", []):
+					for key in ["center","axis","gain","shift"]:
+						var value = piece[key]
+						if value is Array: piece[key] = Vector3(value[0],value[1],value[2])
+				profiles.append(profile)
 		if (data.has("profiles") and profiles.is_empty()) or (outer != "" and not visible_items.has(outer)) or (data.has("pairs") and active.is_empty()):
 			if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
 				mi.mesh = mi.get_meta("sf3d_clearance_base")
@@ -1607,7 +1634,7 @@ static func _apply_clearance(skel: Node) -> void:
 			for i in verts.size():
 				var d = offs.get(at + i, null) if rim.is_empty() else rim.get(Vector3i((verts[i]*10000.0).round()))
 				if not profiles.is_empty():
-					d = _waist_offset(profiles, verts[i])
+					d = _profile_offset(profiles, verts[i])
 				if d != null:
 					verts[i] += d
 			arrays[Mesh.ARRAY_VERTEX] = verts

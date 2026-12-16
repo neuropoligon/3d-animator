@@ -5,6 +5,7 @@ var palette := {}
 var output: String
 var frames := []
 var bodies := {}
+var skin_surfaces := []
 var depth_materials := []
 var scan_layers := {}
 var cuts := []
@@ -33,10 +34,29 @@ func depth_material(mat, item):
 	copy.shader = shader
 	return copy
 
+# //#GPT: Record the visible skin depth before removing it to inspect a visor opening.
+func skin_material(source):
+	var mat := ShaderMaterial.new()
+	var cull := "cull_back"
+	if source is BaseMaterial3D:
+		if source.cull_mode == BaseMaterial3D.CULL_DISABLED: cull = "cull_disabled"
+		if source.cull_mode == BaseMaterial3D.CULL_FRONT: cull = "cull_front"
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode unshaded, %s;
+void fragment() {
+	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.28);
+	float q = floor(clamp((-VERTEX.z / h - 0.6) * 2048.0, 1.0, 4094.0));
+	vec3 rgb = vec3(64.0, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
+	ALBEDO = OUTPUT_IS_SRGB ? rgb : mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
+}""" % cull
+	mat.shader = shader
+	return mat
+
 # //#GPT: Hide lower layers from the camera only. Do not trigger refitting or change pose.
 func capture_depth():
-	for mi in bodies:
-		mi.layers = 0
+	for entry in skin_surfaces:
+		entry[0].set_surface_override_material(entry[1], entry[2])
 	for pair in depth_materials:
 		var entry = pair[0]
 		var mat = pair[1]
@@ -44,6 +64,11 @@ func capture_depth():
 			for param in entry[4].shader.get_shader_uniform_list():
 				mat.set_shader_parameter(param.name,entry[4].get_shader_parameter(param.name))
 		entry[0].set_surface_override_material(entry[1],mat)
+	await RenderingServer.frame_post_draw
+	if root.get_texture().get_image().save_png(output.path_join("%03d_front.png" % frames.size())) != OK:
+		return FAILED
+	for mi in bodies:
+		mi.layers = 0
 	await RenderingServer.frame_post_draw
 	var result = root.get_texture().get_image().save_png(output.path_join("%03d_depth.png" % frames.size()))
 	for cut in cuts:
@@ -81,6 +106,8 @@ func register_surface(mi: MeshInstance3D, color: Color, item := 0):
 			depth_materials.append([entry,depth_material(id_mat,item)])
 		else:
 			bodies[mi] = mi.layers
+			if id_mat is BaseMaterial3D and id_mat.albedo_color == Color.CYAN:
+				skin_surfaces.append([mi, i, skin_material(id_mat)])
 		mi.set_surface_override_material(i,before[i][0])
 	mi.material_override = whole
 
@@ -204,7 +231,7 @@ func run():
 			switch_ids(false)
 			room.process_mode = Node.PROCESS_MODE_INHERIT
 	var log_file := FileAccess.open(output.path_join("scan.json"),FileAccess.WRITE)
-	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames,"depth":1,"cuts":cuts}))
+	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames,"depth":1,"cuts":cuts,"skinDepth":true}))
 	log_file.close()
 	print("LAYER_SCAN_OK ",frames.size())
 	quit(0 if not frames.is_empty() else 2)

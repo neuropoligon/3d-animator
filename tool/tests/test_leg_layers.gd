@@ -64,16 +64,6 @@ func run():
 		var on = points(group)
 		for other in neighbours:
 			room.Equip.show(room._worn[other], false)
-			var single = points(group)
-			room.Equip.show(room._worn[other], true)
-			if single == on or points(group) != on:
-				push_error(name + " failed toggle " + other)
-				quit(1)
-				return
-			print("RIM_TOGGLE_OK ", name, " ", other)
-			checked += 1
-		for other in neighbours:
-			room.Equip.show(room._worn[other], false)
 		for mi in group:
 			# //#GPT: Pressed clothing can acquire a different underlying mesh after a toggle.
 			var expected = mi.get_meta("sf3d_press_out") if mi.has_meta("sf3d_press_out") else mi.get_meta("sf3d_clearance_base", mi.mesh)
@@ -81,6 +71,18 @@ func run():
 				push_error(name + " failed base restore")
 				quit(1)
 				return
+		# //#GPT: Isolate each support. A thicker neighbour may dominate when both are worn.
+		var off = points(group)
+		for other in neighbours:
+			room.Equip.show(room._worn[other], true)
+			var single = points(group)
+			room.Equip.show(room._worn[other], false)
+			if single == off or points(group) != off:
+				push_error(name + " failed toggle " + other)
+				quit(1)
+				return
+			print("RIM_TOGGLE_OK ", name, " ", other)
+			checked += 1
 		for other in neighbours:
 			room.Equip.show(room._worn[other], true)
 		if points(group) != on:
