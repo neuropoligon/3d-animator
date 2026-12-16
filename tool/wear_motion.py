@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 from i18n import t
 import wear_files as wf
+import wear_hem
 from wear_qa_inputs import signature
 
 
@@ -28,7 +29,12 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
         if kind == "cuirass" and piece.stem in interior:
             try:
                 import wear_belt_fit
-                wear_belt_fit.prepare(piece, dest)
+                from tempfile import TemporaryDirectory
+                with TemporaryDirectory() as temp:
+                    source = wear_hem.prepared(piece, Path(temp) / piece.name)
+                    if source != piece:
+                        shutil.copy2(source, dest)
+                    wear_belt_fit.prepare(source, dest)
             except (ImportError, ValueError, IndexError, KeyError, OSError) as exc:
                 logging.warning("SF3D belt fit skipped for %s: %s", piece.stem, exc)
         # //#GPT: Use the same elbow clearance for collision tracks and the rendered copy.
@@ -156,7 +162,9 @@ def preview(cfg, req, open_window=True, *, release_dir=None):
     versions = {p: signature(cfg, rigged, p) for p in shells}
     for p in shells:
         source = p.with_suffix(".mask.json")
-        job = {"piece": str(p), "character": str(anim), "mask": str(source), "shots": False,
+        # //#GPT: An old mask computed on a rigid hem is unsafe after changing the skin.
+        mesh = wear_hem.prepared(p, work / p.name) if wf.fitted_kind(p) == "cuirass" else p
+        job = {"piece": str(mesh), "character": str(anim), "mask": str(source), "shots": False,
                "motion": wf.fitted_kind(p), "step": 1, "out": str(work / (p.stem + ".qa.json"))}
         job["inputs"] = versions[p]
         path = work / (p.stem + ".job.json")

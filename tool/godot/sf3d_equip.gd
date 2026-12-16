@@ -1989,7 +1989,19 @@ static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, array
 
 ## The body's meshes without the triangles whose three corners every shown piece's mask hides (the full mesh is kept
 ## aside, so pieces can come off again).
-# //#GPT: mark the shoulder region in rest space so only armhole cuts get extra lining.
+# //#GPT: Never cut a triangle spanning unrelated masks. Overlapping owners remain independent.
+static func _add_zone(zones: Dictionary, mask: Dictionary, owner: int) -> void:
+	for key in mask:
+		if not zones.has(key): zones[key] = []
+		zones[key].append(owner)
+
+static func _covered_face(owners: Array, a: int, b: int, c: int) -> bool:
+	if owners[a] == null or owners[b] == null or owners[c] == null: return false
+	for item in owners[a]:
+		if item in owners[b] and item in owners[c]: return true
+	return false
+
+# //#GPT: Collect active body modules and build lining only at their actual cut edges.
 static func _hide_body(character: Node) -> void:
 	var skel := skeleton_of(character)
 	if skel == null:
@@ -1998,6 +2010,7 @@ static func _hide_body(character: Node) -> void:
 	if cache and cache.building:
 		return
 	var lining := {}
+	var cuffs := {}
 	var armholes := false
 	var boots := {}
 	var greaves := {}
@@ -2016,17 +2029,19 @@ static func _hide_body(character: Node) -> void:
 			if node.get_meta("sf3d_kind", "") in ["pauldron", "cuirass", "rerebrace", "hauberk"]:
 				guard_head = true
 			else:
-				head_hide.merge(node.get_meta("sf3d_mask"))
+				_add_zone(head_hide, node.get_meta("sf3d_mask"), node.get_instance_id())
 				_merge_deeper(head_press, node.get_meta("sf3d_press", {}))
 				head_weld.merge(node.get_meta("sf3d_weld", {}))
 			if cache:
 				outfit.append([node.get_instance_id(), node.get_meta("sf3d_kind", ""), node.has_meta("sf3d_line_cut"),
 					hash(node.get_meta("sf3d_mask")), hash(node.get_meta("sf3d_press", {})), hash(node.get_meta("sf3d_weld", {}))])
-			hide.merge(node.get_meta("sf3d_mask"))
+			_add_zone(hide, node.get_meta("sf3d_mask"), node.get_instance_id())
 			if make_band.is_valid():
 				var kind := str(node.get_meta("sf3d_kind", ""))
 				var marked := node.has_meta("sf3d_line_cut")
-				if marked or kind in ["greave", "pauldron"]:
+				var cuff := kind in ["cuisse","bracer","rerebrace","glove","brayette","hauberk"]
+				if cuff: cuffs.merge(node.get_meta("sf3d_mask"))
+				if marked or cuff or kind in ["greave", "pauldron"]:
 					lining.merge(node.get_meta("sf3d_mask"))
 				# //#GPT: The pauldron cuts the shoulder even after the cuirass comes off.
 				if (marked and kind == "cuirass") or kind == "pauldron":
@@ -2088,11 +2103,15 @@ static func _hide_body(character: Node) -> void:
 			var idx = arrays[Mesh.ARRAY_INDEX]
 			if idx == null or (idx as PackedInt32Array).is_empty():
 				idx = PackedInt32Array(range(verts.size()))
+			var owners := []
+			owners.resize(verts.size())
+			var removed := PackedByteArray()
 			var hid := PackedByteArray()
 			hid.resize(verts.size())
 			var head := _head_mask(mi, skel, s, arrays) if guard_head else PackedByteArray()
 			for i in verts.size():
-				hid[i] = 1 if _in_mask(head_hide if not head.is_empty() and head[i] else hide, verts[i]) else 0
+				owners[i] = _mask_value(head_hide if not head.is_empty() and head[i] else hide, verts[i], false)
+				hid[i] = 1 if owners[i] != null else 0
 			if not lining.is_empty() and hid.has(1):
 				var eligible := hid.duplicate()
 				var paired := not boots.is_empty() and not greaves.is_empty()
@@ -2107,11 +2126,13 @@ static func _hide_body(character: Node) -> void:
 						if _in_mask(greaves, verts[i]):
 							eligible[i] |= 4
 					if eligible[i] != 0:
+						if _in_mask(cuffs, verts[i]): eligible[i] |= 16
 						for pit in pits:
 							if verts[i].distance_squared_to(pit[0]) < pit[1]:
 								eligible[i] |= 8
 								break
-				seams.append([s, idx, eligible])
+				removed.resize(idx.size()/3)
+				seams.append([s, idx, eligible, removed])
 			if not weld.is_empty() and arrays[Mesh.ARRAY_BONES] != null and arrays[Mesh.ARRAY_WEIGHTS] != null:
 				var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]   # (welded to a plate: its weights there - at rest, before the moves)
 				var wgt: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
@@ -2144,7 +2165,8 @@ static func _hide_body(character: Node) -> void:
 				arrays[Mesh.ARRAY_VERTEX] = verts
 			var keep := PackedInt32Array()
 			for t in range(0, idx.size(), 3):
-				if hid[idx[t]] and hid[idx[t + 1]] and hid[idx[t + 2]]:
+				if _covered_face(owners,idx[t],idx[t + 1],idx[t + 2]):
+					if not removed.is_empty(): removed[t/3] = 1
 					taken += 1
 					continue
 				keep.append(idx[t]); keep.append(idx[t + 1]); keep.append(idx[t + 2])
@@ -2155,7 +2177,7 @@ static func _hide_body(character: Node) -> void:
 				{}, full.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 			am.surface_set_material(s, full.surface_get_material(s))
 		for seam in seams:
-			make_band.call(am, seam[0], seam[1], seam[2])
+			make_band.call(am, seam[0], seam[1], seam[2], seam[3])
 		mi.mesh = am if taken > 0 else full
 		if cache:
 			mi.set_meta("sf3d_last_body", mi.mesh.get_instance_id())

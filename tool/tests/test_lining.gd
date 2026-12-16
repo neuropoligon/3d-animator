@@ -16,6 +16,15 @@ func _initialize():
 
 # //#GPT: verify both removal orders and the full mesh after taking everything off.
 func test():
+	# //#GPT: The same item must own the complete face, including shared boundary vertices.
+	var owners = [[1,2],[1],[2]]
+	if E._covered_face(owners,0,1,2):
+		quit(5)
+		return
+	owners[2].append(1)
+	if not E._covered_face(owners,0,1,2):
+		quit(6)
+		return
 	var room = load("res://wardrobe.tscn").instantiate()
 	root.add_child(room)
 	await process_frame
@@ -48,6 +57,17 @@ func test():
 		printerr("BODY_RESTORE_FAILED ", counts)
 		quit(1)
 		return
+	# //#GPT: Each cuff must add a seam on its own and restore the same source resource.
+	for nm in ["bracer","cuisse"]:
+		if not room._worn.has(nm): continue
+		E.show(room._worn[nm], true)
+		var cuff := count_band(body)
+		E.show(room._worn[nm], false)
+		if cuff <= 0 or body.mesh != full:
+			printerr("CUFF_FAILED ",nm," ",cuff)
+			quit(7)
+			return
+		print("CUFF_OK ",nm," ",cuff)
 	E.show(room._worn.boot, true)
 	var boot = count_band(body)
 	E.show(room._worn.greave, true)

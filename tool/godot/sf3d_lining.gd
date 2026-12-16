@@ -21,8 +21,8 @@ static func compact(arrays: Array, ids: PackedInt32Array, count: int) -> void:
 					dst[i * stride + j] = src[offset + j]
 		arrays[attr] = dst
 
-# //#GPT: widen only the lining within the shoulder radius (bit 8), keeping the ankle unchanged.
-static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Array, eligible: PackedByteArray) -> void:
+# //#GPT: Follow actual cuts. Leave bridges between modules intact and deepen flexible cuffs.
+static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Array, eligible: PackedByteArray, removed: PackedByteArray) -> void:
 	var arrays := mesh.surface_get_arrays(surface)
 	if arrays[Mesh.ARRAY_NORMAL] == null or mesh.get_surface_count() >= 256:
 		return
@@ -34,7 +34,7 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 		var a := original[t]
 		var b := original[t+1]
 		var c := original[t+2]
-		if eligible[a] and eligible[b] and eligible[c]:
+		if removed[t/3] and eligible[a] and eligible[b] and eligible[c]:
 			cut.append(t)
 			# Bits 2 and 4 identify a boot/greave contact across or inside a triangle.
 			if ((eligible[a] | eligible[b] | eligible[c]) & 6) == 6:
@@ -56,12 +56,14 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 			var a := original[t]
 			var b := original[t+1]
 			var c := original[t+2]
-			if ring > RINGS and ((eligible[a] | eligible[b] | eligible[c]) & 8) == 0:
+			var flags := eligible[a] | eligible[b] | eligible[c]
+			var limit := ARMHOLE_RINGS if flags & 8 else (6 if flags & 16 else RINGS)
+			if ring > limit:
 				continue
 			if not (rim.has(verts[a]) or rim.has(verts[b]) or rim.has(verts[c])):
 				pending.append(t)
 				continue
-			var sleeve := ((eligible[a] | eligible[b] | eligible[c]) & 8) != 0
+			var sleeve := (flags & (8 | 16)) != 0
 			for i in [a,b,c]:
 				if sleeve:
 					sleeves.append(i)
@@ -76,7 +78,7 @@ static func append_band(mesh: ArrayMesh, surface: int, original: PackedInt32Arra
 		add_fabric(mesh,surface,mesh.surface_get_arrays(surface),sleeves,rim,true)
 
 
-# //#GPT: blend into the existing rim only on the armhole, leaving leg materials intact.
+# //#GPT: Match exposed cuff and armhole edges to the source texture, darkening toward the inside.
 static func add_fabric(mesh: ArrayMesh, surface: int, arrays: Array, band: PackedInt32Array, rim: Dictionary, sleeve: bool) -> void:
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
@@ -119,7 +121,7 @@ static func add_fabric(mesh: ArrayMesh, surface: int, arrays: Array, band: Packe
 		tint.resize(ids.size())
 		for i in ids.size():
 			var ring := int(rim.get(source[ids[i]],0))
-			var light := lerpf(1.0,0.07,smoothstep(0.0,3.0,float(ring)))
+			var light := lerpf(1.0,0.07,smoothstep(1.0,5.0,float(ring)))
 			tint[i] = Color(light,light,light)
 		arrays[Mesh.ARRAY_COLOR] = tint
 	mat.roughness = 0.95
