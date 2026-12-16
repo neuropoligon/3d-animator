@@ -38,6 +38,123 @@ var joints := []
 var covers := []
 var h: float
 
+# //#GPT: Rotate the lower front around the belt separately for each thigh. Leave the back hanging.
+const DRAPE = """
+uniform mat4 hem_frame;
+uniform vec3 hem_bend;
+uniform vec2 hem_lag;
+uniform vec3 hem_down;
+void drape_mail(inout vec3 p, inout vec3 n) {
+	if (hem_bend.z <= 0.0) return;
+	vec3 q = (hem_frame * vec4(p,1.0)).xyz / hem_bend.z;
+	if (q.y > 0.36 || q.y < -2.0) return;
+	float flex = mix(hem_bend.y,hem_bend.x,smoothstep(-0.33,0.33,q.x));
+	float panel = smoothstep(-0.52,0.38,q.z);
+	float slack = 1.0-smoothstep(-0.37,0.39,q.y);
+	float lag = mix(hem_lag.y,hem_lag.x,smoothstep(-0.33,0.33,q.x));
+	float angle = (flex+lag*slack)*panel*slack;
+	float c = cos(angle), s = sin(angle);
+	mat2 bend = mat2(vec2(c,-s),vec2(s,c));
+	vec2 offset = q.yz - vec2(0.24,clamp(q.z*0.68,0.0,0.42));
+	mat3 local = mat3(hem_frame);
+	mat3 back = inverse(local);
+	// Ease the sides toward the raised leg and let the loose rear edge hang inward.
+	vec2 move = bend*offset-offset;
+	float fold = flex*slack*slack;
+	move.y += 0.095*fold*(1.0-panel);
+	float gather = -0.07*q.x*fold*(1.0-panel);
+	// The belt pins the top. Gravity pulls the free edge down, away from contact.
+	float load = smoothstep(0.12,1.22,flex);
+	float free_edge = slack*slack*(1.0-panel*load);
+	vec3 drop = hem_down*(0.059*free_edge);
+	float phase = 17.0*q.y + 2.4*abs(q.x) + 1.8*lag;
+	float amplitude = 0.034*load*panel*slack*(1.0-smoothstep(0.62,1.22,-q.y));
+	vec3 ridge = normalize(vec3(0.55*q.x,0.0,0.62));
+	vec3 ripple = ridge*amplitude*(0.65+sin(phase));
+	p += back*(vec3(gather,move)+drop+ripple)*hem_bend.z;
+	vec3 normal = local*n;
+	normal.y -= dot(normal,ridge)*17.0*amplitude*cos(phase);
+	normal.yz = bend*normal.yz;
+	n = normalize(back*normal);
+}
+"""
+var knees := []
+var mail_materials: Array[ShaderMaterial] = []
+
+var player: AnimationPlayer
+var hem_time := -1.0
+var hem_clip := ""
+var hanging := Vector2.ZERO
+var speed := Vector2.ZERO
+var previous := Vector2.ZERO
+
+# //#GPT: Track contact without lag on lift. Let the lower edge settle on release.
+func settle(target: Vector2, clip: String, time: float) -> Vector2:
+	var dt := time - hem_time
+	var reset := hem_time < 0.0 or clip != hem_clip or dt < 0.0 or dt > 0.12
+	hem_clip = clip
+	hem_time = time
+	if reset or (is_zero_approx(dt) and not previous.is_equal_approx(target)):
+		hanging = target
+		speed = Vector2.ZERO
+	elif dt > 0.000001:
+		# Interpolate the drive in short substeps, also at low frame rates.
+		var steps := ceili(dt*180.0)
+		var step := dt / steps
+		for k in steps:
+			var contact := previous.lerp(target,float(k+1)/steps)
+			speed += ((contact-hanging)*390.0-speed*30.0)*step
+			hanging += speed*step
+			for i in 2:
+				var bound := minf(1.42,contact[i]+0.24)
+				if hanging[i] < contact[i]:
+					hanging[i] = contact[i]
+					speed[i] = maxf(0.0,speed[i])
+				elif hanging[i] > bound:
+					hanging[i] = bound
+					speed[i] = minf(0.0,speed[i])
+	previous = target
+	return hanging-target
+
+# //#GPT: Never reuse the previous outfit's motion after an equipment change.
+func reset_hem() -> void:
+	hem_time = -1.0
+	if part.visible: update_hem()
+
+# //#GPT: Signed flexion in the pelvis frame ignores root rotation and neutral leg splay.
+func update_hem() -> void:
+	if not is_inside_tree() or not rig.is_inside_tree(): return
+	var origin := rig.get_bone_global_rest(hips)
+	var frame := origin * rig.get_bone_global_pose(hips).affine_inverse()
+	var bend := Vector3(0,0,span)
+	for i in 2:
+		var rest := rig.get_bone_global_rest(knees[i]).origin-rig.get_bone_global_rest(thighs[i]).origin
+		var axis := frame.basis*(rig.get_bone_global_pose(knees[i]).origin-rig.get_bone_global_pose(thighs[i]).origin)
+		var angle := wrapf(atan2(axis.z,-axis.y)-atan2(rest.z,-rest.y),-PI,PI)
+		bend[i] = clampf((angle-0.05)*0.84,0.0,1.38)
+	var lag := Vector2.ZERO
+	if is_instance_valid(player) and player.assigned_animation != "":
+		lag = settle(Vector2(bend.x,bend.y), player.assigned_animation, player.current_animation_position)
+	else:
+		hem_time = -1.0
+	var down := (frame.basis * rig.global_transform.basis.inverse() * Vector3.DOWN).normalized()
+	var tr := frame * rig.global_transform.affine_inverse() * part.global_transform
+	tr.origin -= origin.origin
+	for mat in mail_materials:
+		mat.set_shader_parameter("hem_frame",tr)
+		mat.set_shader_parameter("hem_bend",bend)
+		mat.set_shader_parameter("hem_lag",lag)
+		mat.set_shader_parameter("hem_down",down)
+
+# //#GPT: Skip rigs without both hip and knee pairs.
+func setup_hem() -> bool:
+	hips = E._bone_named(rig,"hips")
+	thighs = [E._bone_named(rig,"leftupleg"), E._bone_named(rig,"rightupleg")]
+	knees = [E._bone_named(rig,"leftleg"), E._bone_named(rig,"rightleg")]
+	if hips < 0 or thighs.has(-1) or knees.has(-1): return false
+	span = rig.get_bone_global_rest(thighs[0]).origin.distance_to(rig.get_bone_global_rest(thighs[1]).origin)
+	return span > 0.001
+
 # //#GPT: Tuck the upper front of the trousers under mail in the moving pelvic frame.
 const HIP_PATCH = """
 uniform mat4 sf_pelvis;
@@ -105,7 +222,7 @@ static func soft(kind: String, label: String) -> bool:
 	return tag in ["mail","cloth","fabric","leather","strap"] or (kind in FABRIC and tag not in ["plate","metal","steel","buckle"])
 
 # //#GPT: sample each higher layer once at rest, including hidden pieces for later toggles.
-static func install(worn: Dictionary, sk: Skeleton3D) -> void:
+static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer = null) -> void:
 	if not sk: return
 	var parts := []
 	for group in worn.values():
@@ -120,6 +237,7 @@ static func install(worn: Dictionary, sk: Skeleton3D) -> void:
 		node.rig = sk
 		node.h = E._height(sk)
 		var tuck := kind == "trousers" and node.setup_mail(parts)
+		var drape := kind in ["cuirass","hauberk"] and node.setup_hem()
 		for s in mi.mesh.get_surface_count():
 			var m = mi.mesh.surface_get_material(s)
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
@@ -129,7 +247,12 @@ static func install(worn: Dictionary, sk: Skeleton3D) -> void:
 			var sh := Shader.new()
 			var code := "for(int k=0;k<8;k++){ fit_joint(VERTEX,NORMAL,k); }"
 			if tuck: code += " tuck_waist(VERTEX);"
-			sh.code = sm.shader.code.replace(key,(HIP_PATCH+PATCH if tuck else PATCH) + key + "\n " + code + "\n")
+			var patch := HIP_PATCH+PATCH if tuck else PATCH
+			if drape and m.resource_name.to_lower().ends_with("_mail"):
+				patch += DRAPE
+				code += " drape_mail(VERTEX,NORMAL);"
+				node.mail_materials.append(sm)
+			sh.code = sm.shader.code.replace(key,patch + key + "\n " + code + "\n")
 			sm.shader = sh
 			node.surfaces.append(sm)
 		if node.surfaces.is_empty():
@@ -138,6 +261,11 @@ static func install(worn: Dictionary, sk: Skeleton3D) -> void:
 		mi.add_child(node)
 		node.setup(parts,kind)
 		if tuck: node.update_mail()
+		if not node.mail_materials.is_empty():
+			node.player = animation
+			mi.visibility_changed.connect(node.reset_hem)
+			sk.skeleton_updated.connect(node.update_hem)
+			node.update_hem()
 
 # //#GPT: two elbows, knees, proximal thighs and shoulders, with separate left and right coverage.
 func setup(parts: Array, kind: String) -> void:

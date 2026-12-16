@@ -915,6 +915,11 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
         import wear_motion
         report = wear_motion.prepare_tracks(proj, pieces, interior, selected, strap_strength)
         note += wear_motion.strap_note(report)
+        # //#GPT: Validate each additional zone on the prepared mesh before adding any cuts.
+        import wear_body_zones
+        zones = wear_body_zones.calculate(dict(cfg, blender_exe=cfg.get("blender_exe") or _P.blender()),
+                                         proj, pieces, selected or [])
+        interior = {**interior, **zones}
         (proj / "lining.json").write_text(json.dumps(list(interior)), encoding="utf-8")
         for item, keys in interior.items():
             dest = proj / f"wear_{item}.mask.json"

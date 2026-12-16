@@ -5,6 +5,7 @@ import subprocess
 from i18n import t
 import wear_files as wf
 import wear_hem
+from wear_body_zones import REGIONS
 from wear_qa_inputs import signature
 
 
@@ -146,7 +147,7 @@ def preview(cfg, req, open_window=True, *, release_dir=None):
         raise ValueError(t("web.motion_empty"))
     pieces = [p for p in wf.pieces(rigged) if p.stem in selected]
     shells = [p for p in pieces if wf.fitted_kind(p) in ("cuirass", "footwear") and not wf.open_shoe(p)]
-    flex = [p for p in pieces if wf.fitted_kind(p) in ["hauberk","undercloth","trousers","skirt","tassets","bracer","rerebrace","elbow","greave","cuisse","poleyn","pauldron","footwear"]]
+    flex = [p for p in pieces if wf.fitted_kind(p) in {*REGIONS, "undercloth","trousers","skirt","footwear"}]
     strength = req.get("strap_strength",100)
     if type(strength) is not int or not 0 <= strength <= 100:
         raise ValueError("strap_strength")

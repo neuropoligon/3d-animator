@@ -102,6 +102,7 @@ func _ready() -> void:
 			_model.set_meta("sf3d_buckles", arcs)
 	var cache := preload("res://sf3d_outfit_cache.gd").new()
 	_model.set_meta("sf3d_outfit_cache", cache)
+	var players := _model.find_children("*", "AnimationPlayer", true, false)
 	var volume = null
 	if _args.has("lining") and not _args.has("novolume"):
 		volume = preload("res://sf3d_volume.gd").install(_model)
@@ -123,7 +124,8 @@ func _ready() -> void:
 							volume.add_mesh(mi,true)
 				volume.drive()
 			if not _args.has("nojoints"):
-				preload("res://sf3d_joints.gd").install(_worn, Equip.skeleton_of(_model))
+				# //#GPT: Share the actual clip clock with the hem, including manual pose previews.
+				preload("res://sf3d_joints.gd").install(_worn, Equip.skeleton_of(_model), players[0] if not players.is_empty() else null)
 			_model.set_meta("sf3d_lining", preload("res://sf3d_lining.gd").append_band)
 	var under = JSON.parse_string(FileAccess.get_file_as_string("res://under.json")) if FileAccess.file_exists("res://under.json") else {}
 	if under is Dictionary:   # (the lower layers' parts out over the higher ones: hidden while those are shown)
@@ -136,7 +138,6 @@ func _ready() -> void:
 			Equip.show(_worn[n], false)
 	cache.building = false
 	Equip._hide_body(_model)
-	var players := _model.find_children("*", "AnimationPlayer", true, false)
 	if players.size() > 0:
 		_player = players[0]
 		if _args.has("lining") and not _args.has("noarmfit"):
