@@ -17,6 +17,28 @@ test('turn only the bent leg, independent of character scale and yaw',async()=>{
   }
 });
 
+//#GPT: Do not pivot the leading leg away from its own cloth on a backward stride.
+test('pelvic relief distinguishes a stride, landing and raised knee',async()=>{
+  const {pelvicRelief}=await import('../wear_thigh_fit.mjs');
+  const {Q}=await import('../anim_fix_core.mjs');
+  const side=[1,0,0],q=[0,0,0,1],limit=.024;
+  const up=a=>[0,-Math.cos(a),Math.sin(a)];
+  const legs=[up(-.6),up(0)];
+  const stride=pelvicRelief(legs,q,side,limit);
+  assert.ok(Math.hypot(...stride[0])>0);
+  for(const turn of stride) assert.ok(Math.abs(Math.hypot(...turn)-limit)<1e-8);
+  const partial=pelvicRelief([up(-.6),up(.1)],q,side,limit);
+  assert.ok(Math.hypot(...partial[0])>0 && Math.hypot(...partial[0])<limit);
+  for(const pair of [[up(0),up(0)],[up(1.3),up(-.65)]])
+    assert.ok(pelvicRelief(pair,q,side,limit).every(v=>Math.hypot(...v)===0));
+  const wide=[[.6,-.8,0],[-.6,-.8,0]];
+  const turns=pelvicRelief(wide,q,side,limit);
+  assert.ok(turns[0][2]*turns[1][2]<0);
+  const yaw=[0,Math.sin(.6),0,Math.cos(.6)];
+  const rotated=pelvicRelief(wide.map(x=>Q.rot(yaw,x)),yaw,Q.rot(yaw,side),limit);
+  turns.forEach((v,i)=>Q.rot(yaw,v).forEach((x,j)=>assert.ok(Math.abs(rotated[i][j]-x)<1e-7)));
+});
+
 test('roll preserves old tracks when timing differs or no contact is present',async()=>{
   const {hingeTracks}=await import('../wear_plate_fit.mjs');
   const base={fps:30,start:0,offsets:[[[1,0,0],[0,0,0]]]};

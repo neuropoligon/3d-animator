@@ -5,6 +5,7 @@ var paired: Dictionary
 var chest: MeshInstance3D
 var player: AnimationPlayer
 var surfaces := []
+var panels := []
 
 # //#GPT: bind only the specific fitted item that supplied the contact samples.
 static func attach(room, pl: AnimationPlayer, worn: Dictionary) -> void:
@@ -36,6 +37,7 @@ static func _attach_track(room, pl: AnimationPlayer, worn: Dictionary, path: Str
 		if path == "res://thigh_fit.json":
 			if not (mi.name.ends_with("_L") or mi.name.ends_with("_R")): continue
 			side = 0 if mi.name.ends_with("_L") else 1
+			driver.panels.append([mi,side])
 		elif bounds.position.x < 0 and bounds.end.x > 0:
 			continue
 		for i in mi.mesh.get_surface_count():
@@ -86,6 +88,19 @@ func _process(_delta: float) -> void:
 				var y = clip.hinges[b][side]
 				pivots[side] = Vector3(x[0],x[1],x[2]).lerp(Vector3(y[0],y[1],y[2]),f-a)
 				turns[side] = Vector3(x[3],x[4],x[5]).lerp(Vector3(y[3],y[4],y[5]),f-a)
+	# //#GPT: Publish the sampled rigid transform to the lining in the same frame.
+	var refresh := {}
+	for panel in panels:
+		var mi: MeshInstance3D = panel[0]
+		if not is_instance_valid(mi): continue
+		var side: int = panel[1]
+		var turn: Vector3 = turns[side]
+		var rot := Basis(turn.normalized(),turn.length()) if turn.length()>0.00001 else Basis.IDENTITY
+		var pivot: Vector3 = pivots[side]
+		mi.set_meta("sf3d_panel_pose",Transform3D(rot,pivot-rot*pivot+offsets[side]))
+		for watcher in mi.get_meta("sf3d_panel_watch",[]):
+			if is_instance_valid(watcher): refresh[watcher]=true
+	for watcher in refresh: watcher.update_pose()
 	for pair in surfaces:
 		pair[0].set_shader_parameter("sf_head_clearance",offsets[pair[1]])
 		pair[0].set_shader_parameter("sf_cap_turn",turns[pair[1]])

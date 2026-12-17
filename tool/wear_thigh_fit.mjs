@@ -12,6 +12,27 @@ export function thighTurn(rest,axis,pelvis,side,limit) {
   return V.mul(V.norm(V.cross(side,axis)),limit*t*t*(3-2*t));
 }
 
+//#GPT: During extension the upper inside rim swings into the pelvic guard.
+// Share the available clearance between both sides and keep the knee pivot fixed.
+export function pelvicRelief(axes,pelvis,across,limit){
+  const smooth=(x,a,b)=>{
+    const t=Math.max(0,Math.min(1,(x-a)/(b-a)));
+    return t*t*(3-2*t);
+  };
+  const bend=axes.map(v=>{
+    const d=Q.rot(Q.conj(pelvis),v);
+    return Math.atan2(d[2],-d[1]);
+  });
+  const spread=V.dot(V.sub(axes[0],axes[1]),across);
+  const extended=1-smooth(Math.max(...bend),0.05,0.38);
+  const wide=smooth(spread,0.48,0.96);
+  // Move both rims together so the leading leg does not catch the trailing panel.
+  const stride=smooth(-Math.min(...bend),0.20,0.55);
+  const load=extended*Math.max(wide,stride);
+  return axes.map((axis,k)=>V.mul(V.norm(V.cross(V.mul(across,k?-1:1),axis)),limit*load));
+}
+
+//#GPT: Bake the correction into the same paired hinge tracks as deep flexion.
 function bake(model,item,waist,limit) {
   const rig=new Rig(model.json), S=rig.sem, rest=rig.rest, clips={};
   if([S.hips,S.thigh_L,S.thigh_R,S.shin_L,S.shin_R].includes(undefined)) throw Error('Missing leg joints');
@@ -22,11 +43,13 @@ function bake(model,item,waist,limit) {
       const w=rig.world(pose(rig,clip,i)), p=w.pos;
       const pelvis=Q.mul(w.rot[S.hips],Q.conj(rest.rot[S.hips]));
       const across=V.norm(V.sub(p[S.thigh_L],p[S.thigh_R]));
+      const axes=['L','R'].map(s=>V.norm(V.sub(p[S['shin_'+s]],p[S['thigh_'+s]])));
+      const relief=pelvicRelief(axes,pelvis,across,limit);
       hinges.push(['L','R'].map((side,k)=>{
         const id=S['thigh_'+side], end=S['shin_'+side];
         const turn=thighTurn(V.sub(rest.pos[end],rest.pos[id]),V.sub(p[end],p[id]),
                              pelvis,V.mul(across,k?-1:1),limit);
-        return [...p[end],...turn];
+        return [...p[end],...V.add(turn,relief[k])];
       }));
       offsets.push([[0,0,0],[0,0,0]]);
     }

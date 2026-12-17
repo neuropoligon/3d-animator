@@ -252,7 +252,10 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 		for s in mi.mesh.get_surface_count():
 			var m = mi.mesh.surface_get_material(s)
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
-			if not m or not sm or not sm.shader or not soft(kind,m.resource_name): continue
+			if not m or not sm or not sm.shader: continue
+			# //#GPT: Prefix-tagged kit fabric has its own baked rest fit. Only add the motion pass.
+			var dynamic_only := not soft(kind,m.resource_name)
+			if dynamic_only and (kind!="trousers" or not m.resource_name.to_lower().ends_with("_trousers_plate") or not node.contact or node.contact.spans.is_empty()): continue
 			var key := "void vertex() {"
 			if not sm.shader.code.contains(key): continue
 			var sh := Shader.new()
@@ -261,7 +264,7 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 			var patch := HIP_PATCH+PATCH if tuck else PATCH
 			if node.contact and not node.contact.spans.is_empty():
 				patch += Contact.PATCH
-				code += " seat_cloth(VERTEX);"
+				code = " seat_cloth(VERTEX,0.0);" if dynamic_only else code+" seat_cloth(VERTEX,1.0);"
 			if drape and m.resource_name.to_lower().ends_with("_mail"):
 				patch += DRAPE + Support.PATCH
 				code += " drape_mail(VERTEX,NORMAL); support_mail(VERTEX);"
