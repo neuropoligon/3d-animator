@@ -597,6 +597,10 @@ def fit_limb(me, limb, tight=(), foreign=(), tube=True):
     need = [[n + (o - n) * edited[i][j] for j, (n, o) in enumerate(zip(rn, ro))] for i, (rn, ro) in enumerate(zip(need, own))]
     want = soften([[min(cap, max(.6, w)) for w in row] for row in fill(want)], keep_max=False)
     grid = [[max(w, n) for w, n in zip(rw, rn)] for rw, rn in zip(want, need)]
+    # //#GPT: Use the same clearance bounds as the limb preview, before final collision checks.
+    if tube and job.get("auto_gap") and not tight and not job.get("rings"):
+        import wear_gap
+        grid = wear_gap.refine(grid, need, skin, inner, wall, edited, offset, t0, t1)
     scale_radially(me, limb, t0, t1, grid)
     # what is still too close (the skin varies inside a cell, or the limb is no tube there, as at the ankle under
     # a shoe): pushed out along the skin's normal, not away from the axis. Not a boot: each vertex under the skin went

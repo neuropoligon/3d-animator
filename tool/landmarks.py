@@ -636,7 +636,7 @@ def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
     job = {"character": str(rigged), "armour": str(piece if keep else clean_glb(piece)), "out": str(out), "item": item,
            "keep_weights": keep, "mask_keep": str(work / "mask_made.json") if keep else None,
            "placements": req["placements"], "offset": float(req.get("offset", 0.0)), "deforms": req.get("deforms", []),
-           "conform": float(req.get("conform", 0.5)), "rigidity": float(req.get("rigidity", 0.8)), "wall": req.get("wall"),
+           "auto_gap": req.get("auto_gap") is True, "conform": float(req.get("conform", 0.5)), "rigidity": float(req.get("rigidity", 0.8)), "wall": req.get("wall"),
            "rings": req.get("rings", []), "under": _under(rigged, item, req.get("under") or []),
            "replace": bool(req.get("replace")),   # («Заменить стопу»: as placed, the foot under it taken away whole)
            "bend": req.get("bend"),   # (a boot bent at the ankle onto the shin: the editor's bootBend)

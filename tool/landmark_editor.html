@@ -5568,12 +5568,19 @@ function pvPush(S, L, um, off, med) {
     }
   }
 }
+//#GPT: Keep as-is, replacements and custom edge rings free from automatic reshaping.
+function wearGapEligible(){
+  return wear&&['forearm','arm','upleg','leg'].includes($('wPart').value)&&!$('wAsIs').checked&&
+    !replaceOn()&&!wear.rings?.length;
+}
 function fitPreview(c) {   // -> geometries per part (the piece's own space) for this copy, or null
   const L = c.L; if (!L || (wear.pca && wear.pca.cap)) return null;
   const M = c.M, inv = M.clone().invert(), off = wearGapDist(L), conform = wv('wConform'), um = underMesh(L);
-  const key = `${wear.ver || 0}|${off}|${conform}|${L.underKey}|${M.elements.join(',')}`;
+  const autoGap=wearGapEligible()&&wear.autoGap!==false&&!!window.SF3DGap;
+  const key = `${autoGap}|${wear.ver || 0}|${off}|${conform}|${L.underKey}|${M.elements.join(',')}`;
   wear.pvCache = wear.pvCache || {};
-  const old = wear.pvCache[c.side]; if (old && old.key === key) return old.geos;
+  const old = wear.pvCache[c.side];
+  if (old && old.key === key) { if(old.blocked)wear.gapBlocked=true;return old.geos; }
   // how much each vertex the points moved (their falloff, as blender_wear_fit _edited): those cells are not drawn in
   const moved = handlesAll().map(({ h }) => h).filter((h) => h.d.lengthSq() > 0);
   const per = wear.parts.map((p) => {
@@ -5632,6 +5639,8 @@ function fitPreview(c) {   // -> geometries per part (the piece's own space) for
   need = pvSoften(pvFill(need).map((row) => row.map((n) => Math.min(1.8, n))), true);
   want = pvSoften(pvFill(want).map((row) => row.map((w) => Math.min(1.8, Math.max(.6, w)))), false);
   const grid = want.map((row, i) => row.map((w, j) => Math.max(w, need[i][j])));
+  let blocked=false;
+  if(autoGap)SF3DGap.ready(THREE,wear.parts,M,L,skin,grid,need,ed,rs,off,t0,t1,()=>{wear.gapBlocked=blocked=true});
   const S = per.map(({ W, C }) => {   // stage 1: every vertex scaled from the axis by its cell (world)
     const s = new Float32Array(W.length);
     for (let k = 0; k < W.length; k += 3) {
@@ -5658,7 +5667,7 @@ function fitPreview(c) {   // -> geometries per part (the piece's own space) for
     return g;
   });
   if (old) old.geos.forEach((g) => g.dispose());
-  wear.pvCache[c.side] = { key, geos, over, grid };
+  wear.pvCache[c.side] = { key, geos, over, grid, blocked };
   return geos;
 }
 const previewOn = () => !!(wear && $('wPreview').checked && !wear.points && !wear.contour && !wear.ringMode);
@@ -6284,10 +6293,11 @@ function wearDraw() {
       if(part==='ready'||part==='belt')delete p.wGap;
       const roots=wearGroup.children.filter(g=>g.isGroup),skins=new Map();
       if(part==='ready')for(const root of roots)root.children.forEach((m,i)=>skins.set(m,wear.parts[i]?.skin));
-      return {kind,ready:true,p,roots,skins,
+      return {kind,ready:true,gapBlocked:wear.gapBlocked,autoGap:wearGapEligible()?wear.autoGap!==false:null,p,roots,skins,
         layers:wearOthers.children.filter(g=>wear.under?.has(g.userData.item))
           .map(g=>({id:g.userData.item,kind:items[g.userData.item],roots:[g]}))};
     },
+    setGap:on=>{wear.autoGap=on;$('wPreview').checked=true;wearEdited();wearHistCommit()},
     fix:values=>{
       for(const [id,value] of Object.entries(values)){
         $(id).value=value;
@@ -6297,6 +6307,7 @@ function wearDraw() {
       wearHistCommit();
     }
   });
+  if(wear)wear.gapBlocked=false;
   wearGuide?.schedule();
   for (const g of [...wearGroup.children]) { wearGroup.remove(g); if (g.isPoints) g.geometry.dispose(); }
   if (!wear) return;
@@ -6731,7 +6742,7 @@ function wearSelect(i, copy = wear.selCopy || 0, tw = false) {
 // a fitting as it is now: what «Сохранить» writes to <stem>_wear_<item>.fit.json and «Открыть» puts back
 //#GPT: retain the guard across undo and saved fittings.
 function wearState() {
-  const st = { part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
+  const st = { autoGap:wear.autoGap!==false, part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
                off: (wear.off || new V3()).toArray(), q: wearHelper.quaternion.toArray(), sc: wearHelper.scale.toArray(),
                fit: Object.fromEntries(Object.entries(wear.fit || {}).map(([k, m]) => [k, Array.from(m.elements)])),
                handles: wear.handles.map((h) => ({ p: h.p.toArray(), d: h.d.toArray(), r: h.r })),
@@ -6745,6 +6756,7 @@ function wearState() {
 }
 //#GPT: legacy fittings keep their original length until explicitly refitted.
 function wearRestore(st) {
+  wear.autoGap=st.autoGap!==false;
   $('wPart').value = st.part; $('wSide').value = st.side; $('wMirror').checked = st.mirror !== false;
   wear.under = st.under ? new Set(st.under) : null;
   wear.anchor = st.anchor ?? 4;
@@ -6915,6 +6927,7 @@ async function wearLoad(buf, name, state, keepPart = false, ready = false) {
   if (!state) $('wSymPts').checked = !!WEAR_MID[$('wPart').value];   // (one piece on the body's middle: its two sides alike)
   replaceUi();
   if (state ? wearRestore(state) : wearAuto()) {
+    if(wearGapEligible()&&wear.autoGap!==false)$('wPreview').checked=true;
     wearDraw();
     $('wStatus').textContent = state ? '{{js:ed.saved_fitting_opened}}' : '{{js:ed.the_piece_is_in_place_adjust_it_with}}';
     if (wear.tooLong && !isSkelMode()) $('wStatus').textContent = '{{js:ed.the_piece_is_much_longer_than_this}}' + (wear.skel ? '{{js:ed.choose_the_whole_piece_by_its_own}}' : '');
@@ -7196,7 +7209,7 @@ async function wearRequest() {   // the piece, where it sits and how to fit it: 
 }
 //#GPT: pass each shoulder's own joint limits to the fitter.
 function wearRequestLimb(L, mid, boneOf) {
-  return { item: wear.item, glb: wear.b64, offset: wv('wGap') * .5 * L.r, conform: wv('wConform'), rigidity: wv('wRigid'),
+  return { item: wear.item, glb: wear.b64, auto_gap:!!wearGapEligible()&&wear.autoGap!==false&&!!window.SF3DGap, offset: wv('wGap') * .5 * L.r, conform: wv('wConform'), rigidity: wv('wRigid'),
            wall: { k: wv('wWall'), mid: wear.pca.mid.toArray(), axis: wear.pca.axis.toArray() },
            deforms: deformList(),
            rings: ringList().map((g) => ({ c: g.c.toArray(), n: g.n.toArray(), r: g.r, s: g.s, b: g.b })),
@@ -7646,6 +7659,7 @@ $('wMirror').addEventListener('input', () => { if (wear && isSkelMode()) wearRet
 $('wWall').addEventListener('input', () => { if (wear) { wearDeform(); wearEdited(); } });
 $('wInside').addEventListener('change', () => { if (wear) wearDraw(); });
 // (the fit preview follows its sliders at once; the gap redraws through wearEdited already)
+$('wAsIs').addEventListener('change', () => { if(wear)wearDraw(); });
 $('wPreview').addEventListener('change', () => { if (wear) wearDraw(); });
 let _pvFrame = 0;   // (a slider dragged: the preview once a frame, not once per step)
 $('wConform').addEventListener('input', () => {

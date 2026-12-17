@@ -1,5 +1,5 @@
 //#GPT: One non-blocking guide for both editors. No scene scans in the input handler.
-globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
+globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,setGap,ready=false}){
   const msg={title:'{{js:web.guide_title}}',
     loading:'{{js:web.guide_loading}}',
     failed:'{{js:web.guide_failed}}',
@@ -42,6 +42,11 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
   title.textContent=msg.title;legend.textContent=msg.legend;apply.textContent=msg.fix;
   const auto=document.createElement('input'),label=document.createElement('label');
   auto.type='checkbox';label.append(auto,' '+msg.auto);panel.append(label);
+  //#GPT: One per-item switch for the limb profile in either editor.
+  const gapRow=document.createElement('label'),gap=document.createElement('input');
+  gap.type='checkbox';gapRow.title='{{js:web.gap_note}}';
+  gapRow.append(gap,' {{js:web.gap_auto}}');panel.append(gapRow);
+  gap.onchange=()=>setGap?.(gap.checked);
   const preference='sf3d.scan.'+rigged;
   try{auto.checked=localStorage.getItem(preference)==='1'}catch{}
   auto.onchange=()=>{try{localStorage.setItem(preference,auto.checked?'1':'0')}catch{}};
@@ -122,6 +127,8 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
       if(el){el.style.removeProperty('--band');el.classList.remove('fitBand');el.removeAttribute('aria-description')}
     }
     bands={};apply.hidden=toggle.hidden=true;
+    gapRow.hidden=!setGap||state?.autoGap==null;
+    gap.checked=!!state?.autoGap;
     if(panel.hidden)return;
     if(!map){status.textContent=error?msg.failed:msg.loading;return}
     title.textContent=msg.title+' · '+msg.approx.replace('{0}',map.samples.length);
@@ -144,7 +151,8 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
       el.setAttribute('aria-description',info);
       if(b.level)lines.push(info+' → '+b.target);
     }
-    apply.hidden=!lines.length||conflict;toggle.hidden=!hit;
+    apply.hidden=!lines.length||conflict||state.gapBlocked;toggle.hidden=!hit;
+    if(state.gapBlocked)lines.unshift('{{js:web.gap_block}}');
     const contacts=hit?[...(hit.layer?[hit.label]:[]),...hit.nearby]:[];
     const joint={pauldron:['rerebrace','shoulder'],rerebrace:['pauldron','shoulder'],
       glove:['bracer','wrist'],bracer:['glove','wrist'],cuisse:['codpiece','hip'],codpiece:['cuisse','hip']}[state.kind];
@@ -158,7 +166,7 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
       if(apply.hidden)lines.push(msg.adjust);
     }
     if(!lines.length)lines.push(waiting?msg.check:Object.keys(bands).length?msg.ok:msg.none);
-    status.dataset.level=Math.max(conflict?2:0,...Object.values(bands).map(b=>b.level),...(hit?.hits||[]).map(h=>h.level));
+    status.dataset.level=Math.max(conflict||state.gapBlocked?2:0,...Object.values(bands).map(b=>b.level),...(hit?.hits||[]).map(h=>h.level));
     status.textContent=lines.join('\n');
   }
   let revision=0;

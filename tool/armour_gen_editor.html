@@ -946,6 +946,7 @@ class Profile {   // the skin around an axis: distances from it, rows along, the
       g = g.map((row) => row.map((x, j) => (Number.isNaN(x) || Number.isNaN(med[j]) || x <= 1.4 * med[j] ? x : NaN)));
     }
     g.forEach((row, i) => row.forEach((x, j) => { if (Number.isNaN(x)) faces[i][j] = -1; }));
+    if(o.limbOnly)this.measured=g.map(row=>row.map(Number.isFinite));
     this.skin = fill(g);
     if (o.skirt) for (let i = this.ts.length - 2; i >= 0; i--) for (let j = 0; j < NA; j++) this.skin[i][j] = Math.max(this.skin[i][j], this.skin[i + 1][j]);
     // going down from the top row, the widest the skin has been so far (loose trousers hang from it)
@@ -7650,7 +7651,15 @@ function buildPiece(kind, sides, p) {
     // over pieces worn under it (a sleeve): the outermost of the surfaces round the limb, not the skin under them
     const under = [...WORN.values()].some((w) => w.on && layerOf(w) && !isOuter(w));
     const { limb } = limbOf(kind, side), P = profile(kind + side, limb, tA, tB, { foreign: P0.foreign, limbOnly: true, ...(under ? { over: 1.6 } : {}) });
-    P.shell(p.gap, p.relief, TUBED.includes(kind));   // (a bracer, a greave, a cuisse, a rerebrace: their own smooth tube, the limb hidden in it)
+    //#GPT: Fit the base wall before adding intentional flare, seams and fasteners.
+    P.shell(p.gap, p.relief, TUBED.includes(kind));
+    if(TUBED.includes(kind)&&p.auto_gap!==false&&window.SF3DGap){
+      const ceil=P.ceil(),cost=UNDER_T*P.R+.01*P.R;
+      const support=P.skin.map((row,i)=>row.map((r,j)=>P.measured[i][j]?r:null));
+      P.inner=SF3DGap.solve(P.inner,support,p.gap*P.R,{times:P.ts,onConflict:()=>{gapBlocked=true},
+        ceiling:ceil?.map((row,i)=>row.map((r,j)=>Math.min(r,row[(j+1)%row.length],row[(j+row.length-1)%row.length],
+          ceil[Math.max(0,i-1)][j],ceil[Math.min(ceil.length-1,i+1)][j])-cost))});
+    }   // (a bracer, a greave, a cuisse, a rerebrace: their own smooth tube, the limb hidden in it)
     const acc = new Acc(); acc.w = weigher(fam, PB[P0.joints[2] + '_' + side], p.rigidity);
     const mid = look(limb, side), R = P.R, thick = p.thickness * R;
     // a greave's bottom level with the floor, not square to the shin (it leans forward and out, and the edge went
@@ -9403,6 +9412,7 @@ var wornListed = false;   // var: setPiece may run before this line
 
 // ------------------------------------------------------------------ rebuilding on every change (once per frame)
 const pieceGroup = new THREE.Group(); scene.add(pieceGroup);
+let gapBlocked=false;
 let parts = [], lastBuild = null, pending = false, framed = false, resultRoot = null, showResult = false;
 function fistPose() {   // the fist that holds it shown (from the rest pose only: another pose chosen stays)
   if (pose !== 'rest') return;
@@ -9534,6 +9544,7 @@ function rebuildNow() {
   const warn = [];
   let info = null;
   try {
+    gapBlocked=false;
     const p = fractions(S.p);
     UNDER_T = (p.surface === 'mail' ? .5 : 1) * (p.thickness || 0) + (p.straps ? .08 : 0);
     applyLook(S.p, LOOK.R);
@@ -12211,7 +12222,8 @@ try {
   await loadCharacter();
   //#GPT: Use the same enabled layers and preview geometry as the generator.
   guide = window.SF3DFitGuide?.mount({THREE, scene, rigged:DATA.rigged,
-    get:()=>({kind:S.idle?null:S.piece,p:S.p,sides:[...S.sides],
+    setGap:on=>{S.p.auto_gap=on;changed('fit')},
+    get:()=>({kind:S.idle?null:S.piece,gapBlocked,autoGap:TUBED.includes(S.piece)?S.p.auto_gap!==false:null,p:S.p,sides:[...S.sides],
       roots:!lastBuild?[]:isMade()?[helmetObj].filter(Boolean):[pieceGroup],
       layers:[...WORN].filter(([id,w])=>w.on&&id!==itemName()&&layerOf(w))
         .map(([id,w])=>({id,kind:w.piece,roots:[w.root]}))}),
