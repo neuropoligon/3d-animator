@@ -22,6 +22,14 @@ class FeedbackTests(unittest.TestCase):
         self.after = dict(self.base,flagged=1,hits=[dict(self.hit,count=1,pixels=4)])
         self.plan = dict(items=["shin"],axes={"shin":[[0,0,0,0,1,0,.002]]})
 
+    # //#GPT: Never accept an extra triangle crossing hidden by fewer screen alerts.
+    def test_geometry_guard(self):
+        hit = dict(index=2,outer="shin",inner=None,trianglePairs=3)
+        before = dict(self.base,triangleChecks=[hit])
+        self.assertFalse(fb.better(before,self.after))
+        self.assertFalse(fb.better(before,dict(self.after,triangleChecks=[dict(hit,index=3)])))
+        self.assertTrue(fb.better(before,dict(self.after,triangleChecks=[])))
+
     def test_require_strict_improvement(self):
         self.assertTrue(fb.better(self.base,self.after))
         for bad in [dict(views=80),dict(cropped=1),dict(flagged=4),dict(unseen=["shin"]),

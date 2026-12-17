@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 import cv2
 import numpy as np
 from i18n import t
+from wear_triangles import Posed, CaptureError
 
 ROOT = Path(__file__).parent
 SKIN = 8
@@ -151,6 +152,9 @@ def decode(img):
 def annotate(folder, out, hit):
     image = read_image(folder / ("%03d.png" % hit.pop("index")))
     x,y,w,h = hit["box"]
+    for line in hit.pop("_segments", []):
+        a, b = np.rint(line).astype(int)
+        cv2.line(image, tuple(a), tuple(b), (36, 44, 255), 1, cv2.LINE_AA)
     radius = max(55,w,h)
     cx,cy = x+w//2,y+h//2
     crop = image[max(0,cy-radius):cy+radius,max(0,cx-radius):cx+radius].copy()
@@ -178,12 +182,16 @@ def depth_cuts(folder, index, levels, shape):
 
 
 # //#GPT: Keep likely gaps in the report without using them for layer advice.
+# //#GPT: Add local triangle confirmation without hiding unresolved projection alerts.
 def summarize(folder, out, selected):
     data = json.loads((folder/"scan.json").read_bytes())
     palette = {int(k):v for k,v in data["palette"].items()}
     frames = data["frames"]
     if not frames or {v["item"] for v in palette.values()} != set(selected):
         raise ValueError(t("web.scan_incomplete"))
+    # //#GPT: Keep projection alerts, but distinguish confirmed physical crossings.
+    posed = Posed(folder,palette) if (folder/"triangles.json").exists() else None
+    checked = []
     best, visible, counts = {}, set(), {}
     cropped = flagged = gap_views = 0
     for i,frame in enumerate(frames):
@@ -202,6 +210,13 @@ def summarize(folder, out, selected):
         if skin is not None and skin.shape[:2] != ids.shape:
             raise ValueError(t("web.scan_incomplete"))
         hits = list(islands(ids, palette, depth, openings, cuts, skin))
+        if posed is not None:
+            for hit in hits:
+                geometry = posed.inspect(i,hit,len(ids),skin if hit["inner"] is None else depth)
+                hit["_segments"] = geometry.pop("lines", [])
+                hit["trianglePairs"] = geometry["segments"]
+                hit["crossingLengthMm"] = geometry["length"]
+                checked.append(dict(index=i,**{k:v for k,v in hit.items() if k!="_segments"}))
         flagged += int(bool(hits))
         gap_views += int(bool(openings))
         for hit in openings:
@@ -225,6 +240,8 @@ def summarize(folder, out, selected):
     result = dict(openings=openings, openingViews=gap_views, layers=layers, autoBelts=auto_belts,
                   views=len(frames),clips=len({r["clip"] for r in frames}),cropped=cropped,
                   flagged=flagged,hits=hits,selected=sorted(selected),unseen=sorted(set(selected)-visible))
+    if posed is not None:
+        result.update(triangleChecks=checked,crossingViews=len({v["index"] for v in checked if v["trianglePairs"]}))
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result
 
@@ -235,6 +252,7 @@ def capture(cfg, preview, selected, root, extra=(), example=None):
     with TemporaryDirectory(dir=root) as tmp:
         args = [cfg["godot_exe"],"--path",str(project),"--disable-vsync","--resolution","1050x1050","--position","-2200,-2200",
                 "--audio-driver","Dummy","--script","res://sf3d_layer_scan.gd","--",tmp,*preview["flags"],*extra]
+        if (project/"sf3d_tri_capture.gd").exists(): args.append("--triangles")
         proc = subprocess.run(args,capture_output=True,timeout=420,encoding="utf-8",errors="replace",
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         if proc.returncode or "LAYER_SCAN_OK" not in proc.stdout:
@@ -242,7 +260,12 @@ def capture(cfg, preview, selected, root, extra=(), example=None):
         folder = Path(tmp)
         frames = json.loads((folder/"scan.json").read_bytes())["frames"]
         out = Path(mkdtemp(dir=root,prefix="outfit_"))
-        result = summarize(folder,out,selected)
+        try:
+            result = summarize(folder,out,selected)
+        except CaptureError as exc:
+            (folder/"triangles.json").rename(folder/"invalid_triangles.json")
+            result = summarize(folder,out,selected)
+            result["triangleError"] = str(exc)
         if example:
             index = next(i for i,f in enumerate(frames) if all(f[k]==example[k] for k in ("clip","frame","yaw")))
             shutil.copyfile(folder/f"{index:03d}.png",out/"after.png")
@@ -272,7 +295,7 @@ def run(cfg, req, progress=None):
     if progress: progress(t("web.auto_prepare"))
     preview = wear_motion.preview(cfg,req,open_window=False)
     project = Path(preview["project"])
-    for name in ("sf3d_qa_probe.gd","sf3d_layer_scan.gd"):
+    for name in ("sf3d_qa_probe.gd","sf3d_layer_scan.gd","sf3d_tri_capture.gd"):
         shutil.copy2(ROOT/"godot"/name,project/name)
     root = Path(cfg["work_dir"]).resolve()/"layer_scans"
     root.mkdir(exist_ok=True,parents=True)

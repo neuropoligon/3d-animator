@@ -150,6 +150,7 @@ func samples(player):
 	return chosen
 
 # //#GPT: Use 3 channel levels. Reserve black for the background, blue for lining and cyan for skin.
+# //#GPT: Collect optional posed triangles with the same cameras and animation samples.
 func run():
 	output = OS.get_cmdline_user_args()[0]
 	var room = load("res://wardrobe.tscn").instantiate()
@@ -209,6 +210,21 @@ func run():
 		if info.get("belt", false) and info.layer > levels_used[0] and not cuts.has(info.layer):
 			cuts.append(info.layer)
 	cuts.sort()
+	# //#GPT: Optional posed mesh readback shares a pose across the three camera angles.
+	var tri = null
+	if "--triangles" in OS.get_cmdline_user_args():
+		tri=load("res://sf3d_tri_capture.gd").new()
+		var stream := FileAccess.open(output.path_join("faces.bin"),FileAccess.WRITE)
+		for mi in bodies:
+			if mi.is_visible_in_tree() and mi.skin: tri.add(mi,8,stream)
+		for mi in scan_layers:
+			for key in palette:
+				if mi in room._worn[palette[key].item]: tri.add(mi,int(key),stream)
+		stream.close()
+		room._cam.cull_mask &= ~tri.MASK
+		if not tri.supported or tri.total==0 or tri.total>root.size.x*root.size.y:
+			push_warning("Triangle capture unavailable, keeping projection scan")
+			tri=null
 	room._cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	room._cam.size = room._h * 1.60
 	room._dist = room._h * 1.6
@@ -236,6 +252,7 @@ func run():
 			for angle in [0,55,180]:
 				room._yaw = deg_to_rad(angle)
 				room._place_camera()
+				if tri: tri.camera(room._cam,room._target,room._h)
 				for ids in [false,true]:
 					switch_ids(ids)
 					await RenderingServer.frame_post_draw
@@ -248,7 +265,11 @@ func run():
 					return
 				frames.append({"clip":label,"frame":f,"yaw":angle})
 			switch_ids(false)
+			if tri and not await tri.save(room,root,output,frames.size()-3):
+				quit(6)
+				return
 			room.process_mode = Node.PROCESS_MODE_INHERIT
+	if tri: tri.finish(output)
 	var log_file := FileAccess.open(output.path_join("scan.json"),FileAccess.WRITE)
 	log_file.store_string(JSON.stringify({"palette":palette,"frames":frames,"depth":1,"cuts":cuts,"skinDepth":true}))
 	log_file.close()

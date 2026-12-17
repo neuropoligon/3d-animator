@@ -31,9 +31,14 @@ def belt_supports(pieces):
 
 
 # //#GPT: Trial only well-defined pairs, starting with the most frequently flagged inversion.
+# //#GPT: Reserve layer-order advice for pairs without a confirmed geometry conflict.
 def candidate(report, kinds):
     for hit in sorted(report["hits"],key=lambda h:(-h["count"],-h["pixels"])):
         inner,outer = hit["inner"],hit["outer"]
+        # //#GPT: A layer swap cannot separate triangles.
+        if any(c["trianglePairs"] and (c["inner"],c["outer"])==(inner,outer)
+               for c in report.get("triangleChecks",())):
+            continue
         # //#GPT: Avoid proposing unrelated layer changes from an individual item's editor.
         if report.get("focus") and report["focus"] not in (inner,outer):
             continue

@@ -1449,7 +1449,9 @@ const PRESSING := ["cuirass", "cuisse", "rerebrace", "bracer", "greave", "pauldr
 const PRESS_REACH := 0.04   # of the body's height: a cloth vertex this near a pressed skin vertex moves as it
 
 
+# //#GPT: Carry fitted hip coverage into the garment displacement cache.
 static func _press_cloth(skel: Node) -> void:
+	var guards := false
 	var pressers := []   # [its layer, its moves] of each shown pressing piece
 	var cloth := []
 	var character: Node = null
@@ -1459,6 +1461,7 @@ static func _press_cloth(skel: Node) -> void:
 		var k := String(node.get_meta("sf3d_kind"))
 		if node.has_meta("sf3d_character"):
 			character = node.get_meta("sf3d_character")
+		if k=="brayette" and node.visible: guards=true
 		if k in PRESSING and node.visible and not (node.get_meta("sf3d_press", {}) as Dictionary).is_empty():
 			pressers.append([float(node.get_meta("sf3d_layer", LAYER.get(k, 0.0))), node.get_meta("sf3d_press"),
 					node.get_meta("sf3d_press_reach", {})])
@@ -1479,12 +1482,25 @@ static func _press_cloth(skel: Node) -> void:
 			if float(p[0]) > own:
 				_merge_deeper(press, p[1], press_reach, p[2])
 		var out: Mesh = src
+		# //#GPT: Prevent nearest skin samples from tearing adjacent mail links apart.
+		var gain := -1.0
+		if mi.get_meta("sf3d_kind")=="brayette": gain=0.45
+		if mi.get_meta("sf3d_kind")=="trousers" and guards: gain=1.0
 		if not press.is_empty() and body != null and src != null:
-			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash()]
+			var fade := Vector2.ZERO
+			if gain==1.0 and skel is Skeleton3D:
+				var hip := _bone_named(skel,"leftupleg")
+				var knee := _bone_named(skel,"leftleg")
+				if hip>=0 and knee>=0:
+					var inv: Transform3D = mi.transform.affine_inverse()
+					var top: Vector3 = inv*skel.get_bone_global_rest(hip).origin
+					var end: Vector3 = inv*skel.get_bone_global_rest(knee).origin
+					fade=Vector2(lerpf(top.y,end.y,0.82),lerpf(top.y,end.y,0.42))
+			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash(),gain,fade]
 			if mi.get_meta("sf3d_press_key", []) == key:   # (the same mesh under the same presses: pressed already)
 				out = mi.get_meta("sf3d_press_done")
 			else:
-				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach)
+				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade)
 				mi.set_meta("sf3d_press_key", key)
 				mi.set_meta("sf3d_press_done", out)
 		mi.set_meta("sf3d_press_src", src)
@@ -1555,8 +1571,10 @@ static func _apply_clearance(skel: Node) -> void:
 			break
 		owner_node = owner_node.get_parent()
 	var visible_items := {}
+	var coif := false
 	for part in skel.get_children():
 		if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
+			if part.get_meta("sf3d_kind","")=="coif": coif=true
 			var item := String(part.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_")
 			visible_items[item] = true
 	var allowances := {}
@@ -1654,13 +1672,19 @@ static func _apply_clearance(skel: Node) -> void:
 		if base is ArrayMesh:
 			am.blend_shape_mode = (base as ArrayMesh).blend_shape_mode
 		var at := 0
+		# //#GPT: Extra clearance only at the junction of several active fitted shells.
+		var kind: String = mi.get_meta("sf3d_kind","")
+		var reserve := 1.0
+		if profiles.size()>1 and kind=="pauldron": reserve=1.55
+		if profiles.size()>1 and kind=="coif": reserve=1.25
+		if coif and kind=="helmet": reserve=1.8
 		for s in base.get_surface_count():
 			var arrays := base.surface_get_arrays(s)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			for i in verts.size():
 				var d = offs.get(at + i, null) if rim.is_empty() else rim.get(Vector3i((verts[i]*10000.0).round()))
 				if not profiles.is_empty():
-					d = _profile_offset(profiles, verts[i])
+					d = _profile_offset(profiles, verts[i])*reserve
 				if d != null:
 					verts[i] += d
 				if not axes.is_empty():
@@ -1719,7 +1743,8 @@ static func _skin_mesh(character: Node) -> MeshInstance3D:
 
 # `full` (a cloth mesh; `xf` its places into the skin mesh's) with each vertex moved as the nearest pressed skin place
 # within `reach` (a grid of cells that size over the pressed places)
-static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}) -> Mesh:
+# //#GPT: Keep original positions for smoothing pressure on the garment topology.
+static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO) -> Mesh:
 	var maxr := reach
 	for v in reach_map.values():
 		maxr = maxf(maxr, float(v))
@@ -1746,6 +1771,7 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 	for s in full.get_surface_count():
 		var arrays := full.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		if gain>=0.0: verts=verts.duplicate()
 		for i in verts.size():
 			var p := xf * verts[i]
 			if p.x < lo.x or p.y < lo.y or p.z < lo.z or p.x > hi.x or p.y > hi.y or p.z > hi.z:
@@ -1764,6 +1790,8 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 								d = e[1]
 			if d != null:
 				verts[i] += back * (d as Vector3)
+		if gain>=0.0 and full.surface_get_primitive_type(s)==Mesh.PRIMITIVE_TRIANGLES:
+			preload("sf3d_press.gd").relax(arrays[Mesh.ARRAY_VERTEX],verts,arrays[Mesh.ARRAY_INDEX],gain,fade)
 		arrays[Mesh.ARRAY_VERTEX] = verts
 		am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, _shapes_after(full, s, arrays[Mesh.ARRAY_VERTEX]))
 		am.surface_set_material(s, full.surface_get_material(s))

@@ -15,7 +15,7 @@ FILE = "fit_feedback.json"
 def cache_path(root, project, selected, strength, volume=True):
     digest = hashlib.sha256(json.dumps([sorted(selected), strength, volume, 1]).encode())
     paths = [project/name for name in ("character.glb", "sf3d_equip.gd", "sf3d_wardrobe.gd",
-                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_head_clearance.gd",
+                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_press.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_head_clearance.gd",
                                       "head_fit.json", "thigh_fit.json")]
     for item in sorted(selected):
         paths.extend(project/("wear_"+item+ext) for ext in (".glb",".mask.json",".clearance.json",".weld.json"))
@@ -60,6 +60,12 @@ def better(before, after):
     if (after["unseen"] or after["cropped"] > before["cropped"] or
             after["flagged"] >= before["flagged"] or before["views"] != after["views"]):
         return False
+    # //#GPT: Do not trade fewer silhouettes for new confirmed crossings.
+    if "triangleChecks" in before:
+        def confirmed(report):
+            return {(h["index"],h["outer"],h["inner"]) for h in report["triangleChecks"] if h["trianglePairs"]}
+        if "triangleChecks" not in after or not confirmed(after).issubset(confirmed(before)):
+            return False
     old = {(h["outer"],h["inner"]): h for h in before["hits"]}
     for hit in after["hits"]:
         previous = old.get((hit["outer"],hit["inner"]))
@@ -73,6 +79,10 @@ def propose(project, result, kinds, focus):
     axes = {}
     for hit in result["hits"]:
         item = hit["outer"]
+        if "triangleChecks" in result and not any(
+                h["outer"]==item and h["inner"]==hit["inner"] and h["trianglePairs"]
+                for h in result["triangleChecks"]):
+            continue
         if item in axes or (focus and focus not in (item,hit["inner"])):
             continue
         if kinds.get(item) == "footwear" and hit["inner"] is None and any(kinds.get(x) == 'greave' for x in result['selected']):
@@ -81,6 +91,10 @@ def propose(project, result, kinds, focus):
             continue
         elif kinds.get(item) == "belt" and kinds.get(hit["inner"]) in ("cuirass","torso"):
             sides, start, end, rate = [""], "hips", "neck", .015
+        elif hit.get("trianglePairs") and kinds.get(item)=="cuisse" and kinds.get(hit["inner"])=="trousers":
+            sides, start, end, rate = ["left","right"], "upleg", "leg", .007
+        elif hit.get("trianglePairs") and kinds.get(item)=="rerebrace" and kinds.get(hit["inner"])=="undercloth":
+            sides, start, end, rate = ["left","right"], "arm", "forearm", .006
         elif kinds.get(item) == "greave" and hit["inner"] is None:
             sides, start, end, rate = ["left","right"], "leg", "foot", .009
         else:
