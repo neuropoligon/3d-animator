@@ -143,9 +143,11 @@ func _process(_delta: float) -> void:
 		var pin: float = s[4]
 		var free: float = s[5]
 		var pressure := 0.0
+		var arch := Vector3.ZERO
 		if not s[2].is_empty() and panels.has(s[3]):
 			var cap: Vector3 = panels[s[3]]*point(s[2])
-			var gap := anchor.distance_to(cap)/span
+			arch=cap-anchor
+			var gap := arch.length()/span
 			pressure=(1.0-smoothstep(.04,.21,gap))*s[6]
 		var support := Vector3.ZERO
 		if not s[1].is_empty():
@@ -160,6 +162,8 @@ func _process(_delta: float) -> void:
 		var lip := smoothstep(.10,.24,q.z)*(1.0-smoothstep(-.05,.05,q.y))
 		if not s[1].is_empty():
 			settle-=down*span*.020*lip*margin*smoothstep(.15,.32,absf(q.x))
+		if not s[1].is_empty():
+			settle+=rear_cut(s[11],support,arch,span,down,pressure)
 		if rigid: settle*=.30
 		free*=rear*maxf(margin,smoothstep(.25,.42,q.z))
 		var target := anchor+pin*(settle+down*span*(.012*free+.003*pressure*rear))
@@ -201,3 +205,20 @@ func tension() -> void:
 			correction[j]+=force
 	for i in moves.size():
 		moves[i]+=correction[i].limit_length(grid.span*.016)*float(grid.samples[i][4])
+
+# //#GPT: Shape the fitted back panel, leaving the crown and front unaltered.
+# Slide the hem down the backing. Yield to the plate only along the backing
+# normal, so raising an arm cannot drag the edge sideways across the back.
+static func rear_cut(cut: float, support: Vector3, arch: Vector3, span: float, down: Vector3, pressure: float) -> Vector3:
+	if cut<=0.0 or span<=0.0: return Vector3.ZERO
+	var distance := support.length()/span
+	var ease := smoothstep(.036,.105,distance)*(1.0-smoothstep(.18,.28,distance))
+	var inward := support.normalized()
+	var fall := down.slide(inward)
+	var space := maxf(0.0,distance-.045)
+	var push := clampf(.029+arch.dot(inward)/span,0.0,.045)*pressure
+	var tuck := minf(space*.46,.019+push)
+	# A compressed side gusset folds up along the sleeve. The central
+	# panel still falls freely between the two arches.
+	var fold := smoothstep(.16,.68,pressure)
+	return ((inward*tuck+fall*.032)*ease-down*.047*fold)*span*cut

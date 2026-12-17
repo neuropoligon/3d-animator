@@ -25,3 +25,23 @@ test('coif seam repeats by whole tiles on rows of unequal circumference',()=>{
     assert.equal(uv[0][0][0],uv[0][1][0]);
   }
 });
+
+//#GPT: Both generators must retain the selected length at centre back and clear the arm roots.
+test('rear mantle arc broadens the blade area and preserves front, sides and seam',()=>{
+  const html=require('node:fs').readFileSync(require('node:path').join(__dirname,'../armour_gen_editor.html'),'utf8');
+  const start=html.indexOf('function mantleDrop(');
+  const drop=Function(html.slice(start,html.indexOf('\n}',start)+2)+';return mantleDrop')();
+  assert.equal(drop(Math.PI,3),3);
+  assert.equal(drop(0,3),3);
+  assert.equal(drop(Math.PI*.75,0),0);
+  assert.ok(drop(Math.PI/2,3)<1e-12);
+  for(let i=0;i<=90;i++){
+    const a=i*Math.PI/180;
+    assert.ok(Math.abs(drop(a,1)-Math.cos(a)**2)<1e-10);
+    assert.ok(Math.abs(drop(Math.PI-a,1)-drop(Math.PI+a,1))<1e-10);
+    assert.ok(drop(Math.PI-a,1)<=1);
+  }
+  assert.ok(drop(.75*Math.PI,1)>.6);
+  assert.match(html,/sN \+ cape \+ mantleDrop\(th, point\)/);
+  assert.match(html,/len \+ mantleDrop\(ths\[j\], pt\)/);
+});

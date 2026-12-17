@@ -89,6 +89,7 @@ func closest(bins: Dictionary, center: Vector3, step: float) -> Array:
 func build(mi: MeshInstance3D, surface: int, layers: Array) -> bool:
 	var cloth := {}
 	var base := {}
+	var seam := {}
 	var caps := {}
 	var vertices := PackedVector3Array()
 	var step := span*.082
@@ -103,6 +104,14 @@ func build(mi: MeshInstance3D, surface: int, layers: Array) -> bool:
 			var label := mat.resource_name.to_lower()
 			if not label.ends_with("_plate") and not label.ends_with("_mail"): continue
 			collect(layer,s,reach,caps if cap else base,PackedVector3Array())
+	# //#GPT: Preserve already seated rings at the rear seam. Dense shell
+	# vertices can be closer to the backing than their averaged grid point.
+	var radius := span*.048
+	for entries in base.values():
+		for entry in entries:
+			var cell := Vector3i((entry[0]/radius).round())
+			if not seam.has(cell): seam[cell]=PackedVector3Array()
+			seam[cell].append(entry[0])
 	var centers := PackedVector3Array()
 	for group in cloth.values():
 		var center := Vector3.ZERO
@@ -114,11 +123,16 @@ func build(mi: MeshInstance3D, surface: int, layers: Array) -> bool:
 		var coat := anchor(group,center,step)
 		if coat.is_empty(): continue
 		var support := closest(base,center,reach)
-		var plate := closest(caps,center,reach)
+		# //#GPT: Search from the lining side of the rear arch. This prefers
+		# the inner shell over the decorative ridges of the outer shell.
+		var back := smoothstep(.10,.30,-p.z)
+		var inset := Vector3(0,-.045,.04)*span*back
+		var plate := closest(caps,center+inset,reach)
+		var cut := back*smoothstep(.04,.31,-p.y)*(1.0-smoothstep(.40,.67,absf(p.x)))
 		var pinned := smoothstep(.16,.36,radial)*(1.0-smoothstep(.04,.18,p.y))
 		var free := smoothstep(.31,.60,radial)*smoothstep(.06,.32,-p.y)
 		var shoulder := smoothstep(.14,.32,absf(p.x))*smoothstep(-.32,-.17,p.y)
-		samples.append([coat,support[0],plate[0],plate[2],pinned,free,shoulder,support[1],plate[1],p])
+		samples.append([coat,support[0],plate[0],plate[2],pinned,free,shoulder,support[1],plate[1],p,cut])
 		centers.append(center)
 	if centers.size()<6 or centers.size()>2048: return false
 	# Link adjacent mantle cells for the tension pass. Leave opposite folds apart.
@@ -127,7 +141,7 @@ func build(mi: MeshInstance3D, surface: int, layers: Array) -> bool:
 		for j in i:
 			if centers[i].distance_squared_to(centers[j])<step*step*2.15:
 				neighbours.append(j)
-		samples[i].append(neighbours)
+		samples[i].insert(10,neighbours)
 	var image := Image.create_empty(WIDTH,2*ceili(float(vertices.size())/WIDTH),false,Image.FORMAT_RGBAF)
 	var best := PackedFloat32Array()
 	var ids := PackedInt32Array()
@@ -157,6 +171,16 @@ func build(mi: MeshInstance3D, surface: int, layers: Array) -> bool:
 			best[j]=x*x
 			total+=best[j]
 		var limit := (1.0-smoothstep(.04,.18,q.y))*smoothstep(.16,.33,Vector2(q.x,q.z).length())
+		if q.z<-.15 and q.y<-.12 and not seam.is_empty():
+			var cell := Vector3i((p/radius).round())
+			var near := radius*radius
+			for dx in range(-1,2):
+				for dy in range(-1,2):
+					for dz in range(-1,2):
+						for v in seam.get(cell+Vector3i(dx,dy,dz),[]):
+							near=minf(near,p.distance_squared_to(v))
+			var guard := smoothstep(.15,.26,-q.z)*smoothstep(.12,.25,-q.y)
+			limit*=lerpf(1.0,smoothstep(.011,.046,sqrt(near)/span),guard)
 		for j in 8:
 			best[j]=ids[j]+best[j]*(.5*limit/maxf(.25,total))
 		image.set_pixel(i%WIDTH,2*(i/WIDTH),Color(best[0],best[1],best[2],best[3]))

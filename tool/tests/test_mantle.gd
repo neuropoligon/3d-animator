@@ -8,6 +8,12 @@ func _initialize():
 # //#GPT: A pause must freeze the hem, a seek must remove momentum, and
 # toggling the plate must discard all contact samples from the old outfit.
 func run():
+	var solver = load("res://sf3d_mantle.gd")
+	var free = solver.rear_cut(1.0,Vector3.BACK*.12,Vector3.ZERO,1.0,Vector3.DOWN,0.0)
+	var held = solver.rear_cut(1.0,Vector3.BACK*.12,Vector3.UP*.04,1.0,Vector3.DOWN,1.0)
+	assert(free.y<0 and held.y>free.y and free.z>0 and held.z<.12)
+	assert(solver.rear_cut(0.0,Vector3.BACK*.12,Vector3.ZERO,1.0,Vector3.DOWN,1.0)==Vector3.ZERO)
+	assert(solver.rear_cut(1.0,Vector3.BACK*.24,Vector3.ZERO,2.0,Vector3.DOWN,0.0).is_equal_approx(free*2))
 	var room = load("res://wardrobe.tscn").instantiate()
 	root.add_child(room)
 	await process_frame

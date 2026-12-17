@@ -2330,6 +2330,14 @@ function hull2(pts) {   // the convex hull of 2D points [x, y], in order round
 }
 const COIF_SAG = .7;   // how much of the air under the hull a coif's mail falls in by (1: onto the body)
 //#GPT: Relax the hood below the neck while retaining the face and the rear seam.
+//#GPT: Spread the back point across both shoulder blades without changing
+// the centre length, front, or the arm opening. Tangents agree at the seam.
+function mantleDrop(angle, point) {
+  const facing = Math.cos(angle), t = facing * facing;
+  return point * (facing < 0 ? t * (1.5 - .5 * t) : t);
+}
+
+//#GPT: Shape the integral cape with the same rear arc as the standalone mantle.
 function mailCoif(p) {
   const J = (k) => joint(k), HJ = J('head'), NK = J('neck'), aL = J('arm_L'); if (!HJ || !NK || !PB.head) return [];
   const H = HEIGHT, D = THREE.MathUtils.degToRad, eyes = ['eye_L', 'eye_R'].map(J).filter(Boolean);
@@ -2363,7 +2371,7 @@ function mailCoif(p) {
     const len = [0]; for (let i = 1; i < chain.length; i++) len.push(len[i - 1] + Math.hypot(chain[i][0] - chain[i - 1][0], chain[i][1] - chain[i - 1][1]));
     const yn = NK.y - O.y; let sN = len[len.length - 1];
     for (let i = 1; i < chain.length; i++) if (chain[i][1] <= yn) { const y0 = chain[i - 1][1], y1 = chain[i][1]; sN = len[i - 1] + (len[i] - len[i - 1]) * (y0 - yn) / Math.max(1e-9, y0 - y1); break; }
-    let sH = Math.min(len[len.length - 1], sN + cape + point * Math.cos(th) ** 2);
+    let sH = Math.min(len[len.length - 1], sN + cape + mantleDrop(th, point));
     for (let i = 1; i < chain.length; i++) if (len[i] > sN && Math.abs(chain[i][0] * Math.sin(th)) >= xOut) {   // (over a shoulder: to the arm's root)
       const x0 = Math.abs(chain[i - 1][0] * Math.sin(th)), x1 = Math.abs(chain[i][0] * Math.sin(th));
       sH = Math.min(sH, Math.max(sN, len[i - 1] + (len[i] - len[i - 1]) * (xOut - x0) / Math.max(1e-9, x1 - x0))); break;
@@ -6382,6 +6390,7 @@ function cloak(p) {
 // root (in the rest pose the arm goes out from there). Rays from inside the upper chest out to the skin, at each
 // angle round from the neck's foot down so far along the skin; its rings in its UVs at the size of the rest of the mail
 //#GPT: Soften the shoulder transition and retain the opening between the buckles.
+//#GPT: Broaden the back point before the existing arm-root limit.
 function pelerine(p) {
   const N = joint('neck'), aL = joint('arm_L'), aR = joint('arm_R'), chest = PB.spine2 || PB.spine1; if (!N || !aL || !aR || !chest) return [];
   const H = HEIGHT, D = THREE.MathUtils.degToRad, Cz = (joint('spine2') || N).z;
@@ -6433,7 +6442,7 @@ function pelerine(p) {
     // down the skin its length (longer before and behind), but never shorter than to under the shoulders' joints'
     // height - it is there to cover the shoulders: before and behind them, and over them out to the arm's root (no
     // farther: the skin there runs out along the arm)
-    const L = len + pt * Math.cos(ths[j]) ** 2, xOut = Math.abs(aL.x - C.x) + .04 * H, yMin = Math.min(aL.y, aR.y) - .02 * H;
+    const L = len + mantleDrop(ths[j], pt), xOut = Math.abs(aL.x - C.x) + .04 * H, yMin = Math.min(aL.y, aR.y) - .02 * H;
     let sAcc = 0, prev = P(q0, j), q = q0 + .25, qL = -1, qM = -1;
     for (; q < NE - 1; q += .25) {
       const X = P(q, j); sAcc += X.distanceTo(prev); prev = X;
