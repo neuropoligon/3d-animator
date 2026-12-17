@@ -1394,7 +1394,14 @@ static func hide_under(lower: Array, upper: Array, keys: Array) -> void:
 
 
 # the pieces' meshes without their triangles with a corner out over a shown higher piece (the full mesh kept aside)
+# //#GPT: Drop the last mantle adjustment before reconstructing cloth and clearance.
 static func _hide_pieces(skel: Node) -> void:
+	for part in skel.get_children():
+		if part is MeshInstance3D and part.has_meta("sf3d_mantle_result"):
+			if part.mesh==part.get_meta("sf3d_mantle_result"):
+				part.mesh=part.get_meta("sf3d_mantle_source")
+			part.remove_meta("sf3d_mantle_source")
+			part.remove_meta("sf3d_mantle_result")
 	for node in skel.get_children():
 		if not (node is MeshInstance3D and node.has_meta("sf3d_under")):
 			continue

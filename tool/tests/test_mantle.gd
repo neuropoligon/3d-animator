@@ -62,5 +62,36 @@ func run():
 	d._process(.03)
 	assert(d.grid and d.state.size()==count)
 	assert(d.grid.samples.any(func(s): return not s[2].is_empty()))
+	# //#GPT: Use the actual wardrobe toggle. Layer changes must not
+	# accumulate offsets or require rebuilding a GLB.
+	var backing := ""
+	var shirt := ""
+	for name in room._worn:
+		for part in room._worn[name]:
+			var kind = part.get_meta("sf3d_kind","")
+			if kind in ["hauberk","cuirass"] and part.visible: backing=name
+			if kind=="undercloth" and part.visible: shirt=name
+	assert(backing!="")
+	var dressed = vertices(d)
+	room.Equip.show(room._worn[backing],false)
+	d._process(.03)
+	var light = vertices(d)
+	assert(light!=dressed)
+	if shirt!="":
+		room.Equip.show(room._worn[shirt],false)
+		d._process(.03)
+		var bare = vertices(d)
+		print("MANTLE_BARE ",bare!=light)
+		room.Equip.show(room._worn[shirt],true)
+		d._process(.03)
+		assert(vertices(d)==light)
+	room.Equip.show(room._worn[backing],true)
+	d._process(.03)
+	assert(vertices(d)==dressed)
+	print("MANTLE_RESTORED ",backing)
 	print("MANTLE_TEST_OK ",label)
 	quit()
+
+# //#GPT: Compare actual fitted positions, not resource IDs.
+func vertices(d):
+	return d.cloth.mesh.surface_get_arrays(d.surface)[Mesh.ARRAY_VERTEX].duplicate()

@@ -24,6 +24,7 @@ var surface: int
 var mat: ShaderMaterial
 var player: AnimationPlayer
 var pieces := []
+var body: MeshInstance3D
 var grid: Grid
 var state := []
 var field: Image
@@ -47,7 +48,9 @@ static func attach(room: Node, worn: Dictionary, sk: Skeleton3D, clock: Animatio
 			if not mi.mesh or not mi.skin: continue
 			var kind: String = mi.get_meta("sf3d_kind","")
 			if kind in ["coif","pelerine"]: mantles.append(mi)
-			if kind in ["hauberk","cuirass","pauldron"]: parts.append(mi)
+			if kind in ["hauberk","cuirass","pauldron","undercloth","tunic","vest","gambeson","wraps"]: parts.append(mi)
+	if mantles.is_empty(): return
+	var skin := E._skin_mesh(room.get("_model"))
 	for mi in mantles:
 		for s in mi.mesh.get_surface_count():
 			var base: Material = mi.mesh.surface_get_material(s)
@@ -65,6 +68,7 @@ static func attach(room: Node, worn: Dictionary, sk: Skeleton3D, clock: Animatio
 			d.surface=s
 			d.player=clock
 			d.pieces=parts
+			d.body=skin
 			room.add_child(d)
 			d._process(0.0)
 
@@ -81,7 +85,13 @@ func rebuild(layers: Array) -> void:
 	g.rig=rig
 	g.neck=rig.get_bone_global_rest(n).origin
 	g.span=rig.get_bone_global_rest(l).origin.distance_to(rig.get_bone_global_rest(r).origin)
-	if g.span<.00001 or not g.build(cloth,surface,layers): return
+	if g.span<.00001: return
+	if cloth.has_meta("sf3d_mantle_result") and cloth.mesh==cloth.get_meta("sf3d_mantle_result"):
+		cloth.mesh=cloth.get_meta("sf3d_mantle_source")
+	preload("sf3d_mantle_fit.gd").new().fit(cloth,surface,rig,g.neck,g.span,layers,body)
+	state[0]=cloth.mesh.get_instance_id()
+	var panels := layers.filter(func(p): return p.get_meta("sf3d_kind") in ["hauberk","cuirass","pauldron"])
+	if not g.build(cloth,surface,panels): return
 	grid=g
 	var count := grid.samples.size()
 	field=Image.create_empty(256,ceili(float(count+1)/256),false,Image.FORMAT_RGBAF)
