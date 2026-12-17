@@ -48,6 +48,8 @@ globalThis.SF3DFitProbe = async (T,map,state,cancelled=()=>false) => {
   const points=collect(roots,kind,1400);
   if(!points.length)return null;
   const close=layers.map(l=>({...l,points:collect(l.roots,l.kind,700)})).filter(l=>l.points.length);
+  //#GPT: Use the same sampled vertices as the asynchronous motion probe.
+  if(state.measure)state.measure(SF3DFitRules.seam(T,map,state,close));
   const cell=Math.max(.00001,(B.spine1?.radius||B.hips.radius)*.085);
   const nearby=new Map();
   let best=null;

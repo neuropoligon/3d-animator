@@ -30,6 +30,7 @@ globalThis.SF3DFitRules = (() => {
           const width=(hi-lo)/100;
           const half=Math.min(width/2-.006,span*p.wLen*p.wThick/2);
           add('wPos',lo/100+half,hi/100-half,start);
+          if(out.wPos)out.wPos.spanBounds=[lo/100,hi/100];
           const room=width/span;
           add('wLen',.5,Math.max(.5,room/clamp(p.wThick,.9,1.22)),end);
           add('wThick',.9,1.22,'layers');
@@ -85,5 +86,83 @@ globalThis.SF3DFitRules = (() => {
     const margin=Math.max(s,.06*(b-a));
     return {lo,hi,why:rule.why,level:delta>margin?2:delta>0?1:0,target:clamp(value,lo,hi),margin};
   }
-  return {limits,band};
+  //#GPT: Estimate the available length from the other rim, separately for each side.
+  // Leave a small sliding overlap. Never infer a hard collision from this estimate.
+  function seam(T,map,state,close){
+    const spec={
+      bracer:['glove','forearm','hand','wrist',false],
+      glove:['bracer','forearm','hand','wrist',true],
+      rerebrace:['pauldron','arm','forearm','shoulder',true],
+      pauldron:['rerebrace','arm','forearm','shoulder',false],
+      cuisse:['codpiece','thigh','shin','hip',true]
+    }[state.kind];
+    if(!spec)return null;
+    const [other,start,end,joint,fromStart]=spec;
+    let best=null;
+    for(const layer of close){
+      if(layer.kind!==other)continue;
+      for(const side of ['L','R']){
+        if(state.sides?.length&&!state.sides.includes(side))continue;
+        const a=map.bones[start+'_'+side],b=map.bones[end+'_'+side];
+        if(!a||!b)continue;
+        const origin=new T.Vector3().fromArray(a.pos),axis=new T.Vector3().fromArray(b.pos).sub(origin);
+        const len=axis.length();
+        if(!(len>1e-6))continue;
+        axis.normalize();
+        const samples=[],q=new T.Vector3();
+        for(const {v} of layer.points){
+          q.copy(v).sub(origin);
+          const t=q.dot(axis)/len;
+          if(t<-.5||t>1.5||q.addScaledVector(axis,-t*len).length()>.65*len)continue;
+          if(origin.x*v.x<0)continue;
+          samples.push(t);
+        }
+        if(samples.length<8)continue;
+        samples.sort((x,y)=>x-y);
+        const edge=samples[Math.floor((samples.length-1)*(fromStart ? .97 : .03))];
+        if(fromStart?edge<.05||edge>.65:edge<.08||edge>1.05)continue;
+        const bend=clamp((map.peaks[joint+'_'+side]||0)/Math.PI,0,1);
+        const allowance=(joint==='hip' ? .24 : .12)*(1-.5*bend);
+        const limit=fromStart?edge-allowance:edge+allowance;
+        if(!best||(fromStart?limit>best.limit:limit<best.limit))best={fromStart,limit,joint,id:layer.id};
+      }
+    }
+    return best;
+  }
+  //#GPT: Tighten a range only if the existing and proposed settings can both be met.
+  function paired(rules,state,edge){
+    if(!edge)return false;
+    const {p,ready,kind}=state;
+    let impossible=false;
+    function restrict(id,lo,hi){
+      const r=rules[id];
+      if(!r)return;
+      const min=Math.max(lo,r.min),max=Math.min(hi,r.max);
+      if(min>max){impossible=true;return}
+      if(min>r.min||max<r.max)rules[id]={min,max,why:edge.joint,pair:edge.id};
+    }
+    if(ready){
+      const span=p.span*p.wThick;
+      if(span>0){
+        const half=span*p.wLen/2;
+        if(!Number.isFinite(half)||!Number.isFinite(p.wPos))return false;
+        if(!rules.wPos||!rules.wLen)return false;
+        // A long item can often be moved without shrinking it. Solve both
+        // controls against the same available span, not the current centre.
+        const [start,end]=rules.wPos.spanBounds;
+        if(edge.fromStart?edge.limit<=start:edge.limit>=end)return false;
+        const left=Math.max(start,edge.fromStart?edge.limit:0);
+        const right=Math.min(end,edge.fromStart?1:edge.limit);
+        const maxLen=Math.min(rules.wLen.max,(right-left-.01)/span);
+        if(maxLen<rules.wLen.min)return true;
+        const fittedHalf=span*clamp(p.wLen,rules.wLen.min,maxLen)/2;
+        rules.wPos={min:left+fittedHalf,max:right-fittedHalf,why:edge.joint,pair:edge.id};
+        restrict('wLen',0,maxLen);
+      }
+    }else if(kind==='glove')restrict('cuff',0,100*(1-edge.limit));
+    else if(edge.fromStart)restrict('t0',100*edge.limit,Infinity);
+    else restrict('t1',0,100*edge.limit);
+    return impossible;
+  }
+  return {limits,band,seam,paired};
 })();

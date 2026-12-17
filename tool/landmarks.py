@@ -666,7 +666,8 @@ def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
         # //#GPT: The portable helper loads its belt attachment code beside itself.
         mount = equip.with_name("sf3d_mount.gd")
         (rigged.parent / mount.name).write_bytes(mount.read_bytes())
-        (rigged.parent / "sf3d_press.gd").write_bytes(equip.with_name("sf3d_press.gd").read_bytes())
+        for helper in ("sf3d_press.gd", "sf3d_edges.gd"):
+            (rigged.parent / helper).write_bytes(equip.with_name(helper).read_bytes())
         (rigged.parent / equip.name).write_bytes(equip.read_bytes())
     parts = []
     for k, v in rep.items():
@@ -939,7 +940,7 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
         (proj / "fist.json").write_text(json.dumps(fist), encoding="utf-8")
     else:
         (proj / "fist.json").unlink(missing_ok=True)
-    for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_outfit_cache.gd", "sf3d_arm_tracks.gd", "sf3d_head_clearance.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_press.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
+    for gd in ("sf3d_equip.gd", "sf3d_wardrobe.gd", "sf3d_magic_eyes.gd", "sf3d_lining.gd", "sf3d_outfit_cache.gd", "sf3d_arm_tracks.gd", "sf3d_head_clearance.gd", "sf3d_shoulder.gd", "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_press.gd", "sf3d_edges.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_pose_scan.gd", "sf3d_volume.gd"):   # the texts in the interface language
         (proj / gd).write_text(i18n.fill((ROOT / "godot" / gd).read_text(encoding="utf-8")), encoding="utf-8")
     _face_lines_to(proj, lines)
     # //#GPT: Preview and portable export restore the same verified allowances after all mesh bakes.

@@ -1561,6 +1561,7 @@ static func _fit_allowance(point: Vector3, axes: Array) -> Vector3:
 	return move
 
 
+# //#GPT: Rebuild paired edge relief only for visible neighbours, leaving manual bakes intact.
 static func _apply_clearance(skel: Node) -> void:
 	# //#GPT: Volume setup replaces meshes. Apply offsets only after it has built the rest mesh.
 	var owner_node := skel
@@ -1572,9 +1573,13 @@ static func _apply_clearance(skel: Node) -> void:
 		owner_node = owner_node.get_parent()
 	var visible_items := {}
 	var coif := false
+	var neighbours := {}
 	for part in skel.get_children():
 		if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
-			if part.get_meta("sf3d_kind","")=="coif": coif=true
+			var slot: String = part.get_meta("sf3d_kind","")
+			if slot=="coif": coif=true
+			if not neighbours.has(slot): neighbours[slot]=[]
+			if part.mesh: neighbours[slot].append(part)
 			var item := String(part.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_")
 			visible_items[item] = true
 	var allowances := {}
@@ -1596,8 +1601,9 @@ static func _apply_clearance(skel: Node) -> void:
 		for row in allowances.get(src.get_file().get_basename().trim_prefix("wear_"), []):
 			axes.append([Vector3(row[0],row[1],row[2]), Vector3(row[3],row[4],row[5]), row[6]])
 		var data = null
+		var edges = preload("sf3d_edges.gd").prepare(mi,skel,neighbours,_bone_named) if skel is Skeleton3D else null
 		if not FileAccess.file_exists(path):
-			if axes.is_empty():
+			if axes.is_empty() and not edges:
 				if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
 					mi.mesh = mi.get_meta("sf3d_clearance_base")
 				continue
@@ -1627,10 +1633,14 @@ static func _apply_clearance(skel: Node) -> void:
 						var value = piece[key]
 						if value is Array: piece[key] = Vector3(value[0],value[1],value[2])
 				profiles.append(profile)
+		if data.has("offsets"): edges=null
 		if (data.has("profiles") and profiles.is_empty()) or (outer != "" and not visible_items.has(outer)) or (data.has("pairs") and active.is_empty()):
-			if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
-				mi.mesh = mi.get_meta("sf3d_clearance_base")
-			continue
+			if edges:
+				data={}
+			else:
+				if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
+					mi.mesh = mi.get_meta("sf3d_clearance_base")
+				continue
 		var total := 0
 		for s in mi.mesh.get_surface_count():
 			total += mi.mesh.surface_get_array_len(s)
@@ -1653,13 +1663,13 @@ static func _apply_clearance(skel: Node) -> void:
 				data["_active"] = active
 				data["_rim_lookup"] = rim
 		# //#GPT: Extra clearance never makes stale vertex-index bakes safe.
-		if (axes.is_empty() or data.has("offsets")) and profiles.is_empty() and rim.is_empty() and int(data.get("verts", -1)) != total:
+		if not edges and (axes.is_empty() or data.has("offsets")) and profiles.is_empty() and rim.is_empty() and int(data.get("verts", -1)) != total:
 			continue
 		var offs := {}
 		for e in data.get("offsets", []):
 			if e.size() >= 4:
 				offs[int(e[0])] = Vector3(float(e[1]), float(e[2]), float(e[3]))
-		if axes.is_empty() and offs.is_empty() and rim.is_empty() and profiles.is_empty():
+		if not edges and axes.is_empty() and offs.is_empty() and rim.is_empty() and profiles.is_empty():
 			continue
 		var base: Mesh = mi.mesh
 		if mi.has_meta("sf3d_clearance_out") and mi.mesh == mi.get_meta("sf3d_clearance_out"):
@@ -1689,6 +1699,7 @@ static func _apply_clearance(skel: Node) -> void:
 					verts[i] += d
 				if not axes.is_empty():
 					verts[i] += _fit_allowance(verts[i], axes)
+				if edges: verts[i]=edges.fit(verts[i])
 			arrays[Mesh.ARRAY_VERTEX] = verts
 			am.add_surface_from_arrays(base.surface_get_primitive_type(s), arrays, _shapes_after(base, s, arrays[Mesh.ARRAY_VERTEX]))
 			am.surface_set_material(s, base.surface_get_material(s))

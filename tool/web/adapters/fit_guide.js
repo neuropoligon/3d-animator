@@ -11,6 +11,10 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
     risk:'{{js:web.guide_risk}}',
     ok:'{{js:web.guide_ok}}',
     check:'{{js:web.guide_check}}',
+    pair_shoulder:'{{js:web.guide_pair_shoulder}}',
+    pair_wrist:'{{js:web.guide_pair_wrist}}',
+    pair_hip:'{{js:web.guide_pair_hip}}',
+    pair_conflict:'{{js:web.guide_pair_conflict}}',
     layers:'{{js:web.guide_layers}}',
     knee:'{{js:web.guide_knee}}',
     hip:'{{js:web.guide_hip}}',
@@ -45,7 +49,7 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
     if(auto.checked&&!panel.hidden&&item)parent.postMessage({type:'sf3d-fit-saved',rigged,item,under:under||[]},location.origin);
   }
   if(ready)$('wearPanel').prepend(panel);else $('groups').before(panel);
-  let map,timer,error=false,hit,overlay,bands={},waiting=false;
+  let map,timer,edge=null,error=false,hit,overlay,bands={},waiting=false;
   const clear=()=>{
     if(overlay){
       scene.remove(overlay);
@@ -109,6 +113,7 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
     toggle.textContent=msg.hide;
   };
   apply.onclick=()=>fix(Object.fromEntries(Object.entries(bands).filter(([,b])=>b.level).map(([id,b])=>[id,b.target])));
+  //#GPT: Explain which neighbour drives the warning without forcing an edit.
   function paint(){
     const state=get(map?.items||{});
     panel.hidden=!state?.kind||['weapon','shield','hair','lashes','beard','brows','sheath'].includes(state.kind);
@@ -121,21 +126,31 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
     if(!map){status.textContent=error?msg.failed:msg.loading;return}
     title.textContent=msg.title+' · '+msg.approx.replace('{0}',map.samples.length);
     const lines=[];
-    for(const [id,rule] of Object.entries(SF3DFitRules.limits(map,state))){
+    const rules=SF3DFitRules.limits(map,state);
+    let conflict=SF3DFitRules.paired(rules,state,edge),pairRisk=false;
+    for(const [id,rule] of Object.entries(rules)){
       const el=$((ready?'':'i_')+id);
       if(!el||el.type!=='range'||(!ready&&$('r_'+id)?.hidden))continue;
-      const b=SF3DFitRules.band(rule,el,state.p[id]);if(!b)continue;
+      const b=SF3DFitRules.band(rule,el,state.p[id]);
+      if(!b){if(rule.pair)conflict=true;continue}
+      if(rule.pair&&b.level)pairRisk=true;
       bands[id]=b;
       const pct=v=>Math.min(100,Math.max(0,100*(v-el.min)/(el.max-el.min)))+'%';
       const stops=[b.lo-b.margin,b.lo,b.hi,b.hi+b.margin].map(pct);
       el.style.setProperty('--band','linear-gradient(to right,#dc6355 0 '+stops[0]+',#efb64d '+stops[0]+' '+stops[1]+',#56b985 '+stops[1]+' '+stops[2]+',#efb64d '+stops[2]+' '+stops[3]+',#dc6355 '+stops[3]+' 100%)');
       el.classList.add('fitBand');
       const name=(ready?el.closest('label')?.firstChild?.textContent:$('l_'+id)?.textContent)?.trim()||id;
-      const info=msg[b.why]+' · '+name+' '+b.lo+'–'+b.hi;
+      const info=(rule.pair?rule.pair+' · ':'')+msg[b.why]+' · '+name+' '+b.lo+'–'+b.hi;
       el.setAttribute('aria-description',info);
       if(b.level)lines.push(info+' → '+b.target);
     }
-    apply.hidden=!lines.length;toggle.hidden=!hit;
+    apply.hidden=!lines.length||conflict;toggle.hidden=!hit;
+    const contacts=hit?[...(hit.layer?[hit.label]:[]),...hit.nearby]:[];
+    const joint={pauldron:['rerebrace','shoulder'],rerebrace:['pauldron','shoulder'],
+      glove:['bracer','wrist'],bracer:['glove','wrist'],cuisse:['codpiece','hip'],codpiece:['cuisse','hip']}[state.kind];
+    const close=joint&&state.layers.find(l=>l.kind===joint[0]&&contacts.includes(l.id));
+    if(conflict)lines.unshift(msg.pair_conflict);
+    if(joint&&(close||pairRisk||conflict))lines.unshift((close?.id||edge?.id)+' · '+msg['pair_'+joint[1]]);
     if(hit){
       const s=hit.sample;
       lines.push((hit.layer?msg.contact:msg.risk)+' · '+(hit.layer?hit.label:msg[hit.label.split('_')[0]])+' · '+(s.clip||s.category)+' #'+s.frame);
@@ -143,21 +158,27 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,ready=false}){
       if(apply.hidden)lines.push(msg.adjust);
     }
     if(!lines.length)lines.push(waiting?msg.check:Object.keys(bands).length?msg.ok:msg.none);
-    status.dataset.level=Math.max(0,...Object.values(bands).map(b=>b.level),...(hit?.hits||[]).map(h=>h.level));
+    status.dataset.level=Math.max(conflict?2:0,...Object.values(bands).map(b=>b.level),...(hit?.hits||[]).map(h=>h.level));
     status.textContent=lines.join('\n');
   }
   let revision=0;
   //#GPT: Drop stale asynchronous results after a change of sliders, layers or item.
-  function live(){revision++;clearTimeout(timer);clear();hit=null;waiting=true;paint()}
+  function live(){
+    revision++;clearTimeout(timer);clear();hit=null;
+    const state=get(map?.items||{});
+    if(edge&&(edge.kind!==state?.kind||edge.sides!==String(state?.sides)||!state.layers.some(l=>l.id===edge.id)))edge=null;
+    waiting=true;paint();
+  }
   function schedule(){
     live();
     const version=revision,cancelled=()=>version!==revision;
     if(map&&!panel.hidden)timer=setTimeout(async()=>{
       const state=get(map.items||{});
-      let result=null;
+      let result=null,measured=null;
+      if(state)state.measure=value=>{if(value)measured={...value,kind:state.kind,sides:String(state.sides)}};
       if(state?.roots.length)try{result=await SF3DFitProbe(T,map,state,cancelled)}catch(e){console.warn('Fit probe',e)}
       if(cancelled())return;
-      hit=result;waiting=false;
+      edge=measured;hit=result;waiting=false;
       paint();
     },280);
   }

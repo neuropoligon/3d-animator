@@ -2,7 +2,47 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 require('../web/adapters/fit_rules.js');
 require('../web/adapters/fit_probe.js');
-const {limits,band}=globalThis.SF3DFitRules;
+const {limits,band,seam,paired}=globalThis.SF3DFitRules;
+
+//#GPT: The limit is measured on the enabled neighbour, not the item's name.
+test('cuff edge limits the bracer in both editors and respects the selected side',async()=>{
+  const T=await import('../web/front/node_modules/three/build/three.module.js');
+  const state={kind:'bracer',sides:['L'],p:{...p}};
+  const points=Array.from({length:32},(_,n)=>({v:new T.Vector3(.65+n*.005,.1,0)}));
+  const layers=[{id:'heavy',kind:'glove',points}];
+  const edge=seam(T,map,state,layers);
+  assert.equal(edge.id,'heavy');
+  const rules=limits(map,state);
+  assert.equal(paired(rules,state,edge),false);
+  assert.ok(rules.t1.max<75&&rules.t1.max>70);
+  assert.equal(rules.t1.pair,'heavy');
+  assert.equal(seam(T,map,state,[]),null);
+  assert.equal(seam(T,map,{...state,sides:['R']},layers),null);
+  const ready={...state,ready:true,p:{span:.44,wLen:1,wPos:.65,wThick:1}};
+  const range=limits(map,ready);
+  paired(range,ready,edge);
+  assert.ok(range.wPos.max<.6);
+  assert.equal(ready.p.wPos,.65);
+  assert.equal(range.wLen.max>=ready.p.wLen,true);
+  const low={...state,kind:'glove',p:{cuff:40}};
+  const glove=limits(map,low);
+  paired(glove,low,{fromStart:true,limit:.82,id:'arm',joint:'wrist'});
+  assert.equal(Math.round(glove.cuff.max),18);
+  for(const [kind,joint] of [['cuisse','hip'],['rerebrace','shoulder']]){
+    const active={...state,kind};
+    const controls=limits(map,active);
+    paired(controls,active,{fromStart:true,limit:.32,id:'shell',joint});
+    assert.equal(controls.t0.min,32);
+    assert.equal(controls.t0.why,joint);
+  }
+});
+test('overlap between fixed limits warns instead of applying an impossible adjustment',()=>{
+  const state={kind:'rerebrace',p:{...p,t1:45}};
+  const rules=limits(map,state);
+  const prev={...rules.t0};
+  assert.equal(paired(rules,state,{fromStart:true,limit:.44,id:'cap',joint:'shoulder'}),true);
+  assert.deepEqual(rules.t0,prev);
+});
 const map={bones:{forearm_L:{pos:[0,0,0],radius:.25},hand_L:{pos:[1,0,0],radius:.2}},
   peaks:{elbow_L:2.4,wrist_L:2.2}};
 const p={t0:5,t1:95,gap:3,thickness:6,flare:.3};
