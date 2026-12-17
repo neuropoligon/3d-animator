@@ -17,6 +17,7 @@ void fit_buckle(inout vec3 p) {
 """
 
 var band := preload("res://sf3d_band.gd").new()
+var animation: AnimationPlayer
 var rig: Skeleton3D
 var belt: MeshInstance3D
 var materials := []
@@ -31,9 +32,10 @@ var legs := []
 var hips := -1
 
 # //#GPT: Isolate per-belt shader state. The scan passes copy these uniforms too.
-static func install(mi: MeshInstance3D, sk: Skeleton3D) -> void:
+static func install(mi: MeshInstance3D, sk: Skeleton3D, player: AnimationPlayer = null) -> void:
 	if not (mi.has_meta("sf3d_buckle") or mi.get_meta("sf3d_band_tags",false)) or not mi.skin or mi.has_meta("sf3d_buckle_driver"): return
 	var driver := new()
+	driver.animation = player
 	driver.belt = mi
 	driver.rig = sk
 	driver.hips = E._bone_named(sk,"hips")
@@ -49,7 +51,7 @@ static func install(mi: MeshInstance3D, sk: Skeleton3D) -> void:
 		var key := "void vertex() {"
 		if not mat.shader.code.contains(key): continue
 		var shader := Shader.new()
-		shader.code = mat.shader.code.replace(key,PATCH + driver.band.PATCH + key + "\n fit_buckle(VERTEX); fit_band(VERTEX,UV2);")
+		shader.code = mat.shader.code.replace(key,PATCH + driver.band.PATCH + driver.band.pouch.PATCH + key + "\n swing_pouch(VERTEX,NORMAL,TANGENT,UV2); fit_buckle(VERTEX); fit_band(VERTEX,UV2);")
 		mat.shader = shader
 		driver.materials.append(mat)
 	if driver.materials.is_empty():

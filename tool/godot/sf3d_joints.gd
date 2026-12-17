@@ -236,7 +236,7 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 	for mi in parts:
 		var kind := str(mi.get_meta("sf3d_kind"))
 		if kind == "belt":
-			preload("res://sf3d_buckle.gd").install(mi,sk)
+			preload("res://sf3d_buckle.gd").install(mi,sk,animation)
 		if kind not in ARMS and kind not in LEGS: continue
 		var node := new()
 		node.part = mi

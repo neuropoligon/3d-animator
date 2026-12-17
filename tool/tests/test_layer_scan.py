@@ -55,6 +55,27 @@ class LayerScan(unittest.TestCase):
         self.assertEqual(list(scan.islands(ids,LAYERS,front,[],{5: lambda: cut}))[0]["pixels"],100)
 
     # //#GPT: A strap opening to the edge is not an enclosed breakthrough.
+    def test_pocket_aperture(self):
+        # //#GPT: Only a separate hanging part opens this silhouette. A solid
+        # strap, an internal decoration and any near backing ray remain flagged.
+        ids = np.full((18,18),4,np.uint8)
+        ids[4:14,4:14] = 3
+        front = np.full((18,18,3),[0,120,24],np.uint8)
+        cut = np.full_like(front,[0,120,34])
+        cut[4:14,4:14] = [160,120,34]
+        palette = {**LAYERS,4:{**LAYERS[4],"belt":True}}
+        def check():
+            gaps=[]
+            hits=list(scan.islands(ids,palette,front,gaps,{5:lambda:cut}))
+            return len(hits),len(gaps)
+        self.assertEqual(check(),(1,0))
+        cut[4:14,3,2]=30
+        self.assertEqual(check(),(1,0))
+        cut[4:14,:4,2]=30
+        self.assertEqual(check(),(0,1))
+        cut[7,8]=[12,120,34]
+        self.assertEqual(check(),(1,0))
+
     def test_islands(self):
         ids = np.full((30,30),4,np.uint8)
         ids[:8,5:7] = 3

@@ -12,7 +12,8 @@ var cuts := []
 
 # //#GPT: Orthographic camera at 1.6 heights. Pack item ID and 12-bit view depth into sRGB.
 # The same vertex deformation and fragment discard are used in both passes.
-# //#GPT: Reserve two units inside each 8-step ID bin to identify actual strap edges.
+# //#GPT: Within each ID bin distinguish real pouch vertices from leather and hardware.
+# No extra pass or removal of the attachment from the visible outfit.
 func depth_material(mat, item, strap := false):
 	if not mat is ShaderMaterial or not mat.shader.code.contains("void fragment() {"):
 		return flat(Color.MAGENTA)
@@ -26,12 +27,16 @@ func depth_material(mat, item, strap := false):
 	prefix = prefix.replace("POSITION = c;", "scan_z = -v.z;\nPOSITION = c;")
 	if not prefix.contains("scan_z = -v.z;"):
 		return flat(Color.MAGENTA)
+	var marker := str(float(item*8 + (2 if strap else 0)))
+	if code.contains("void swing_pouch("):
+		prefix = prefix.replace("void vertex() {","varying float scan_mount;\nvoid vertex() {\n scan_mount = UV2.y;")
+		marker = "(scan_mount > 1.5 ? " + str(float(item*8-2)) + " : " + marker + ")"
 	shader.code = prefix + """
 	float h = 2.0 / (abs(PROJECTION_MATRIX[1][1]) * 1.60);
 	float q = floor(clamp((scan_z / h - 0.6) * 2048.0, 1.0, 4094.0));
-	vec3 rgb = vec3(%f, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
+	vec3 rgb = vec3(%s, floor(q/64.0)*4.0, mod(q,64.0)*4.0) / 255.0;
 	ALBEDO = OUTPUT_IS_SRGB ? rgb : mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
-""" % float(item*8 + (2 if strap else 0)) + code.substr(code.find(";",pos)+1)
+""" % marker + code.substr(code.find(";",pos)+1)
 	copy.shader = shader
 	return copy
 

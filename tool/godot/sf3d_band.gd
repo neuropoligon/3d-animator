@@ -4,13 +4,19 @@ const E = preload("res://sf3d_equip.gd")
 const N := 32
 const PATCH = """
 uniform vec3 band_offsets[32];
+uniform bool soft_waist;
 void fit_band(inout vec3 p,vec2 band_uv) {
 	if (band_uv.y < 0.5) return;
 	float a = fract(band_uv.x)*32.0;
 	int i = int(floor(a));
-	p += mix(band_offsets[i],band_offsets[(i+1)%32],fract(a));
+	// On unplated mail do not add the whole ring lift to the rigid fastening.
+	float weight = 1.0;
+	if (soft_waist && buckle_axis.w > 0.0 && band_uv.y < 1.1)
+		weight = smoothstep(1.0,3.0,length(p-buckle_centre.xyz)/buckle_axis.w);
+	p += weight*mix(band_offsets[i],band_offsets[(i+1)%32],fract(a));
 }
 """
+var pouch := preload("res://sf3d_pouch.gd").new()
 var sections := {}
 var joints := {}
 var mm := 0.0
@@ -32,6 +38,8 @@ func posed(links: Array) -> Vector3:
 
 # //#GPT: Exclude unsupported layers, hanging accessories and the rigid buckle itself.
 func prepare(driver) -> void:
+	pouch.anchors.clear()
+	pouch.pivots.clear()
 	sections.clear()
 	joints.clear()
 	offsets.resize(N)
@@ -51,11 +59,14 @@ func prepare(driver) -> void:
 		for i in uv.size():
 			var k := posmod(roundi(uv[i].x*N),N)
 			if uv[i].y > 1.5:
-				mounts[k] = mounts.get(k,0)+1
+				if not mounts.has(k): mounts[k] = {"centre":Vector3.ZERO,"count":0,"phase":uv[i].x}
+				mounts[k].centre += verts[i]
+				mounts[k].count += 1
 			elif uv[i].y > 0.5:
 				if not samples.has(k): samples[k] = []
 				var c := E._cyl(ax,belt.transform*verts[i])
-				samples[k].append([c,a,i,verts[i]])
+				samples[k].append([c,a,i,verts[i],uv[i].x,uv[i].y>1.1])
+	pouch.prepare(driver,samples,mounts,ax)
 	for k in samples:
 		var low := INF
 		var high := -INF
@@ -78,6 +89,8 @@ func prepare(driver) -> void:
 			"h":(high-low)*0.5,"w":radius*PI/N,"grid":{}}
 	if sections.is_empty(): return
 	var level := E._cinch_level(belt)
+	var flexible := false
+	var short_mail := false
 	for part in driver.rig.get_children():
 		if not (part is MeshInstance3D and part.visible and part.skin and part.has_meta("sf3d_piece")): continue
 		if part.get_meta("sf3d_kind","") not in ["cuirass","torso","hauberk","brayette","fauld","tassets","hips","trousers","tunic","vest","undercloth"]: continue
@@ -87,6 +100,12 @@ func prepare(driver) -> void:
 			if not mat: continue
 			var tag := mat.resource_name.to_lower().get_slice(".",0)
 			if tag.ends_with("_detail"): continue
+			var mail: bool = tag.ends_with("_mail") and part.mesh.get_surface_count()==1
+			flexible = flexible or mail
+			# Spread pressure at the free edge of a short shirt. A full hauberk
+			# continues below the belt and needs the tighter curve on deep bends.
+			var rim: bool = mail and part.get_meta("sf3d_kind","") in ["cuirass","torso"]
+			short_mail = short_mail or rim
 			var a: Array = part.mesh.surface_get_arrays(s)
 			var verts: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 			for i in verts.size():
@@ -101,7 +120,7 @@ func prepare(driver) -> void:
 				if sec.grid.has(cell) and sec.grid[cell][0] >= q.z: continue
 				# Mail and plate edges share the buckle clearance. Keep soft lining closer.
 				var allowance := 6.0 if tag.ends_with("_plate") or tag.ends_with("_mail") else 2.0
-				sec.grid[cell] = [q.z,part,a,i,verts[i],allowance]
+				sec.grid[cell] = [q.z,part,a,i,verts[i],8.0 if rim else allowance]
 	for sec in sections.values():
 		var support := []
 		for v in sec.grid.values():
@@ -109,7 +128,10 @@ func prepare(driver) -> void:
 			if not links.is_empty(): support.append([v[1],links,v[5]])
 		sec.erase("grid")
 		sec.support = support
-	print("SF3D_BAND sections ",sections.size()," mounts ",mounts)
+		sec.falloff = 0.19 if short_mail else 0.35
+	for mat in driver.materials:
+		mat.set_shader_parameter("soft_waist",flexible)
+	print("SF3D_BAND sections ",sections.size()," pivots ",pouch.anchors.size())
 
 # //#GPT: Measure gaps along the local outward normal. Keep neighbouring sectors continuous.
 func drive(driver) -> void:
@@ -137,7 +159,8 @@ func drive(driver) -> void:
 	for k in sections:
 		var amount := lift[k]
 		for j in [-2,-1,1,2]:
-			amount = maxf(amount,lift[posmod(k+j,N)]*(1.0-0.35*abs(j)))
+			amount = maxf(amount,lift[posmod(k+j,N)]*(1.0-sections[k].falloff*abs(j)))
 		offsets[k] *= amount
+	pouch.drive(driver,offsets)
 	for mat in driver.materials:
 		mat.set_shader_parameter("band_offsets",offsets)

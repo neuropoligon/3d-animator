@@ -13,6 +13,23 @@ ROOT = Path(__file__).parent
 SKIN = 8
 
 
+# //#GPT: A projected pocket can close the silhouette under a belt. Require an
+# actual tagged rim and a path to the exterior when only the pocket is removed.
+def pocket_gap(mask, backing, outer, x, y, region, component):
+    slots = backing[y:y+mask.shape[0],x:x+mask.shape[1],2]
+    pouch = (mask != 0) & (slots == outer*8 - 2)
+    if not pouch.any():
+        return False
+    rim = cv2.dilate(component.astype(np.uint8), np.ones((3,3),np.uint8)).astype(bool)
+    if np.count_nonzero(rim & pouch[region]) < 2:
+        return False
+    if np.count_nonzero(rim & (slots[region] == outer*8 + 2) & (mask[region] != 0)) < 2:
+        return False
+    bare = np.pad(np.where(pouch, 0, mask).astype(np.uint8),1)
+    cv2.floodFill(bare,None,(0,0),2,flags=8)
+    return bool(np.all(bare[1:-1,1:-1][region][component] == 2))
+
+
 # //#GPT: Enclosed islands only. Exposed hems and unconnected single pixels are not evidence.
 def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None):
     for outer, info in palette.items():
@@ -50,8 +67,12 @@ def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None)
                     surface = skin_depth if inner == SKIN else depth
                     if surface is not None:
                         front = surface[y+top-1:y+top+height+1, x+left-1:x+left+width+1]
-                    gap = is_opening(labels[region] == label, block[region] == outer, roi, outer, front, inner,
-                                     allow_straps=not (info.get("belt") or info.get("autoBelt")))
+                    belt = info.get("belt") or info.get("autoBelt")
+                    component = labels[region] == label
+                    pocket = (belt and inner != SKIN and
+                              pocket_gap(mask[y:y+h,x:x+w], backing, outer, x,y,region,component))
+                    gap = is_opening(component, block[region] == outer, roi, outer, front, inner,
+                                     allow_straps=not belt, pocket=pocket)
                 if gap not in best or size > best[gap]["pixels"]:
                     best[gap] = dict(outer=info["item"], inner=None if inner == SKIN else palette[inner]["item"],
                                      pixels=size, box=[x+left, y+top, width, height])
@@ -63,7 +84,7 @@ def islands(ids, palette, depth=None, openings=None, cuts=None, skin_depth=None)
 
 # //#GPT: A tagged strap may frame an opening in front of the opposite wall of a limb.
 # Require clearance on every ray. Skin and untagged plates retain the conservative test.
-def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN, *, allow_straps=True):
+def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN, *, allow_straps=True, pocket=False):
     rim = cv2.dilate(component.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & outer_mask
     if not rim.any():
         return False
@@ -88,6 +109,11 @@ def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN, *, a
     if not np.all((pixels[:, 2]+4)//8 == inner) or visible.min() <= 1:
         return False
     closest = separation.min()
+    # Keep ambiguous contacts, even at an attachment. Only a clear opening
+    # or a distant opposite wall can pass the additional topology check.
+    if pocket and inner != SKIN and closest > 20 and np.all(ids[behind] == outer):
+        if behind.sum() < component.sum() or np.median(separation) > 32:
+            return True
     if allow_straps and inner != SKIN and strap >= 2 and closest > 12 and np.all(ids[behind] == outer):
         # Depth is quantized in 1/2048 heights. Require ~0.6% at the closest ray
         # and either open sky or twice that clearance over most of the aperture.

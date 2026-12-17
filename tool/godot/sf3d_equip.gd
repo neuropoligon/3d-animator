@@ -2531,6 +2531,7 @@ static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Arr
 				mount = m
 		if mount.is_empty(): continue
 		var k0: int = mount[1]
+		tags[k0] = Vector2(tags[k0].x,1.25) # Mark the exact leather pivot for swinging.
 		for k in piece[1]:
 			dirs[k] = mount[2].normalized()
 			move[k] = mount[2].length()
@@ -2540,7 +2541,7 @@ static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Arr
 
 
 # //#GPT: Retain both the rigid fastening and the flexible band coordinates for contact.
-# //#GPT: Bind waist bands to the visible mail below them, retaining body weights outside the hem.
+# //#GPT: Stabilize belts straddling a torso and hip shell, keeping the natural skin fallback elsewhere.
 static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dictionary, level: float) -> void:
 	var mm: float = ax["mm"]
 	var NA := CINCH_NA
@@ -2806,7 +2807,14 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 			var at := PackedVector3Array()
 			for k in bandk:
 				at.append(P[k] + dirs[k] * move[k])
-			var w := _under_weights(skel, items, at, mm)
+			# Across overlapping hip guards, adjacent leather edges can otherwise pick
+			# different thigh weights and tear apart when the hips flex.
+			var bridge := false
+			for guard in skel.get_children():
+				if guard is MeshInstance3D and guard.visible and guard.get_meta("sf3d_kind", "") in ["brayette","fauld","hips","tassets"] and _cinch_level(guard) < level:
+					bridge = true
+					break
+			var w := {}
 			if not is_inf(level):
 				# Use the stable upper edge in front, above the fold at the hips.
 				# Behind the pelvis keep the centreline to prevent stretching in a deep bend.
@@ -2819,10 +2827,13 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 					if is_finite(lo) and is_finite(hi):
 						var front := smoothstep(-0.2, 0.85, -cos(c.y))
 						mid[q] += ax["u"] * (lerpf(lo, hi, 0.5 + 0.45 * front) - c.x)
+				w = _under_weights(skel, items, mid if bridge else at, mm)
 				var support := _under_weights(skel, items, mid, mm, level)
 				w.merge(support, true)
 				if not support.is_empty():
 					print("SF3D_BELT_MAIL ", support.size(), "/", at.size())
+			else:
+				w = _under_weights(skel, items, at, mm)
 			for q in bandk.size():
 				if w.has(q):
 					wts[bandk[q]] = w[q]
