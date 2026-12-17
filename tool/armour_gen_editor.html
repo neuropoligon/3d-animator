@@ -1655,7 +1655,9 @@ function pauldron(acc, p, s, o) {
   const sh = prepShell({ limb, P, ta: o.t0, tb: o.t1, top: 'a', arcs: arcsOf(limb.angOf(up), o.span, 0), R: P.R, thick: p.thickness * P.R,
     r: (t, a) => P.rIn(t, a) + o.under + (plated ? shoulderCrown(t, o.t0, o.t1, o.n, o.cap, P.R) : 0) });
   sh.dome = plated;
-  sh.onBand = (k, n) => { acc.w = fixed(Math.min(1, Math.max(0, o.share - .2 + .4 * (n > 1 ? k / (n - 1) : .5)))); };
+  //#GPT: Use one weight pair per rigid plate, including its rim and rivets.
+  const support = plated ? upperArmSupport(WORN.values(), PB['arm_' + s], isOuter, sh) : 0;
+  sh.onBand = (k, n) => { acc.w = fixed(shoulderPlateShare(o.share, k, n, support)); };
   if (o.surface === 'plates') surfPlates(acc, sh, { ...p, plates: o.n, cap: o.cap });
   else surface(acc, sh, { ...p, surface: o.surface });
   return sh;

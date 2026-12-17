@@ -78,3 +78,46 @@ function shoulderCrown(t, start, end, count, cap, radius) {
   if (x <= 0 || x >= 1) return 0;
   return radius * .15 * 16 * x * x * (1 - x) * (1 - x);
 }
+
+//#GPT: Only a fitted guard on this arm should influence the last plate.
+function upperArmSupport(worn, arm, outer, sh) {
+  if (!arm) return 0;
+  const { limb } = sh, p = limb.a.clone();
+  let support = 0;
+  for (const w of worn) {
+    if (!w.on || w.piece !== 'rerebrace' || outer(w)) continue;
+    for (const mesh of w.meshes) {
+      const index = mesh.skeleton.bones.indexOf(arm);
+      if (index < 0) continue;
+      const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+      for (let i = 0; i < skinIndex.count; i++) {
+        let attached = false;
+        for (let k = 0; k < 4; k++)
+          if (skinIndex.getComponent(i, k) === index && skinWeight.getComponent(i, k) > .5) attached = true;
+        if (!attached) continue;
+        p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).sub(limb.a);
+        const length = p.dot(limb.u), t = length / limb.len;
+        if (t < sh.ta || t > sh.tb) continue;
+        p.addScaledVector(limb.u, -length);
+        const a = limb.angOf(p);
+        if (!inArcs(sh.arcs, a)) continue;
+        support = 1;
+        if (p.length() >= sh.r(t, a)) return 2;
+      }
+    }
+  }
+  return support;
+}
+
+//#GPT: Bias the dome towards the clavicle and the last plate towards the arm.
+// Limit the change between neighbours on short stacks. Keep both slider endpoints exact.
+function shoulderPlateShare(share, band, count, support) {
+  const x = Math.max(0, Math.min(1, share));
+  if (count <= 1 || x === 0 || x === 1) return x;
+  const span = Math.min(3, count - 1);
+  const u = band / (count - 1);
+  // A guard touching the shell carries the stack as a unit, with less sliding.
+  const neutral = support === 2 ? .8 + .05 * span * u
+    : .5 - .1 * span + (support ? .25 : .2) * span * u;
+  return x <= .7 ? neutral * (x / .7) : neutral + (1 - neutral) * ((x - .7) / .3);
+}
