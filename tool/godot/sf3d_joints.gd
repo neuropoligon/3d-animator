@@ -1,6 +1,8 @@
 extends Node
 ## Joint envelopes in skinned mesh space. Each anchor can also follow a rigid outer panel.
 const E = preload("res://sf3d_equip.gd")
+const Contact = preload("res://sf3d_contact.gd")
+var contact: RefCounted
 const FABRIC = ["hauberk","undercloth","trousers","skirt"]
 const ARMS = ["bracer","rerebrace","elbow","hauberk","undercloth","cuirass"]
 const LEGS = ["trousers","skirt","tassets","greave","cuisse","poleyn","hauberk","undercloth","cuirass"]
@@ -242,6 +244,9 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 		node.part = mi
 		node.rig = sk
 		node.h = E._height(sk)
+		if kind in ["undercloth","trousers"]:
+			node.contact = Contact.new()
+			node.contact.bind(node,parts,kind)
 		var tuck := kind == "trousers" and node.setup_mail(parts)
 		var drape := kind in ["cuirass","hauberk"] and node.setup_hem()
 		for s in mi.mesh.get_surface_count():
@@ -254,6 +259,9 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 			var code := "for(int k=0;k<8;k++){ fit_joint(VERTEX,NORMAL,k); }"
 			if tuck: code += " tuck_waist(VERTEX);"
 			var patch := HIP_PATCH+PATCH if tuck else PATCH
+			if node.contact and not node.contact.spans.is_empty():
+				patch += Contact.PATCH
+				code += " seat_cloth(VERTEX);"
 			if drape and m.resource_name.to_lower().ends_with("_mail"):
 				patch += DRAPE + Support.PATCH
 				code += " drape_mail(VERTEX,NORMAL); support_mail(VERTEX);"
@@ -291,7 +299,7 @@ func setup(parts: Array, kind: String) -> void:
 	for other in parts:
 		if other.get_meta("sf3d_layer") <= part.get_meta("sf3d_layer"): continue
 		sample_panel(other)
-		other.visibility_changed.connect(update_pose)
+		if not other.visibility_changed.is_connected(update_pose): other.visibility_changed.connect(update_pose)
 	rig.skeleton_updated.connect(update_pose)
 	update_pose()
 	print("SF3D_JOINTS ",kind," ",surfaces.size()," ",joints.size()," covered ",covers.filter(func(a): return not a.is_empty()).size())
@@ -323,6 +331,7 @@ func update_pose() -> void:
 	var scale := tr.basis.get_scale().abs().x
 	var a := PackedVector4Array()
 	var b := PackedVector4Array()
+	if contact and not contact.spans.is_empty(): contact.drive(self,tr,scale)
 	var motion := PackedFloat32Array()
 	motion.resize(8)
 	a.resize(8)

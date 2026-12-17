@@ -109,6 +109,12 @@ def is_opening(component, outer_mask, depth, outer, front=None, inner=SKIN, *, a
     if not np.all((pixels[:, 2]+4)//8 == inner) or visible.min() <= 1:
         return False
     closest = separation.min()
+    # //#GPT: A recessed view through a visor or between panels. Require the
+    # entire exposed patch behind the front rim, and every backing ray farther
+    # away still. Mixed foreground contacts, belts and skin stay conservative.
+    if allow_straps and inner != SKIN and closest > 20 and behind.sum() == component.sum():
+        if visible.min() > z[rim].max() + 20 and z[behind].min() > visible.max() + 20:
+            return True
     # Keep ambiguous contacts, even at an attachment. Only a clear opening
     # or a distant opposite wall can pass the additional topology check.
     if pocket and inner != SKIN and closest > 20 and np.all(ids[behind] == outer):

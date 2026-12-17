@@ -15,7 +15,7 @@ FILE = "fit_feedback.json"
 def cache_path(root, project, selected, strength, volume=True):
     digest = hashlib.sha256(json.dumps([sorted(selected), strength, volume, 1]).encode())
     paths = [project/name for name in ("character.glb", "sf3d_equip.gd", "sf3d_wardrobe.gd",
-                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_head_clearance.gd",
+                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_head_clearance.gd",
                                       "head_fit.json", "thigh_fit.json")]
     for item in sorted(selected):
         paths.extend(project/("wear_"+item+ext) for ext in (".glb",".mask.json",".clearance.json",".weld.json"))

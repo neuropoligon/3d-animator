@@ -14,6 +14,23 @@ LAYERS = {3:dict(item="mail",layer=4),4:dict(item="belt",layer=5)}
 
 
 class LayerScan(unittest.TestCase):
+    # //#GPT: A visible lower panel must sit entirely between two distinct walls.
+    def test_recessed_panel(self):
+        component = np.zeros((7, 7), bool)
+        component[1:-1, 1:-1] = True
+        front = np.full((7, 7, 3), [120, 120, 24], np.uint8)
+        depth = np.full_like(front, [0, 120, 32])
+        depth[component] = [228, 120, 40]
+        def opening():
+            return scan.is_opening(component, ~component, depth, 4, front, 3)
+        self.assertTrue(opening())
+        self.assertFalse(scan.is_opening(component, ~component, depth, 4, front, 3, allow_straps=False))
+        depth[0, 2, 0] = 128
+        self.assertFalse(opening())
+        depth[0, 2, 0] = 0
+        depth[2, 2, 0] = 148
+        self.assertFalse(opening())
+
     # //#GPT: The tagged strap only relaxes separation for an actual, consistently distant wall.
     def test_strap_depth(self):
         component = np.zeros((12, 12), bool)

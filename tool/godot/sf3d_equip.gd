@@ -2447,7 +2447,7 @@ static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: 
 
 # //#GPT: Band samples use their original angle. Each hanging assembly shares one
 # attachment transform, even if its flap, body and clasp are separate islands.
-static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Array, by: Dictionary, band: Dictionary, bandk: PackedInt32Array, rigid: PackedInt32Array, dirs: PackedVector3Array, move: PackedFloat32Array, wts: Dictionary) -> PackedVector2Array:
+static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Array, by: Dictionary, band: Dictionary, bandk: PackedInt32Array, rigid: PackedInt32Array, dirs: PackedVector3Array, move: PackedFloat32Array, wts: Dictionary, turn: Array, gauntlets: bool) -> PackedVector2Array:
 	var tags := PackedVector2Array()
 	tags.resize(points.size())
 	var pinned := {}
@@ -2521,6 +2521,9 @@ static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Arr
 				duplicate = true
 				break
 		if not duplicate: distinct.append(candidate)
+	if distinct.size()==1:
+		preload("sf3d_mount.gd").seat(ax,points,candidates,dirs,move,distinct[0],gauntlets)
+		if distinct[0].size()>4: turn.append(distinct[0][4].basis)
 	for piece in pieces:
 		var best := pow(85*mm,2)
 		var mount := []
@@ -2533,8 +2536,11 @@ static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Arr
 		var k0: int = mount[1]
 		tags[k0] = Vector2(tags[k0].x,1.25) # Mark the exact leather pivot for swinging.
 		for k in piece[1]:
-			dirs[k] = mount[2].normalized()
-			move[k] = mount[2].length()
+			var delta: Vector3 = mount[2]
+			if mount.size()>4:
+				delta = mount[4]*(points[k]+delta)-points[k]
+			dirs[k] = delta.normalized()
+			move[k] = delta.length()
 			wts[k] = wts[k0]
 			tags[k] = Vector2(tags[k0].x,2.0)
 	return tags
@@ -2852,6 +2858,7 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 					for k in rigid:
 						wts[k] = wts[nearest]
 		var tags := PackedVector2Array()
+		var turn := []
 		if grp.size() == 1 and not bandk.is_empty() and grp[0].get_meta("sf3d_kind", "") == "belt":
 			var src: Mesh = grp[0].get_meta("sf3d_cinch_base")
 			var free := true
@@ -2859,7 +2866,8 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 				if src.surface_get_format(s) & Mesh.ARRAY_FORMAT_TEX_UV2:
 					free = false
 			if free:
-				tags = _band_tags(ax,ctx,P,by,band,bandk,rigid,dirs,move,wts)
+				var gauntlets := skel.get_children().any(func(child): return child is MeshInstance3D and child.visible and child.get_meta("sf3d_kind","")=="glove")
+				tags = _band_tags(ax,ctx,P,by,band,bandk,rigid,dirs,move,wts,turn,gauntlets)
 			grp[0].set_meta("sf3d_band_tags",not tags.is_empty())
 		var off := 0
 		for g in grp.size():
@@ -2881,6 +2889,8 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 					if absf(move[kk]) > 1e-6:
 						verts[v] = inv * (P[kk] + dirs[kk] * move[kk])
 						moved = true
+					if not turn.is_empty() and tags[kk].y>1.5:
+						preload("sf3d_mount.gd").rotate_frame(arrays,v,inv.basis*turn[0]*it.transform.basis)
 					if nb > 0 and wts.has(kk):
 						var e: Array = wts[kk]
 						# //#GPT: Normalize after truncation to the destination skin's influence count.
