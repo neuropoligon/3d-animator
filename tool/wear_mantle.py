@@ -43,6 +43,62 @@ def drape(part, neck, span):
     return int(active.sum())
 
 
+# //#GPT: Match the lower rear edge to the local blend of spine and clavicle
+# influences in the shirt. Do not copy torso weights onto the hood or arms.
+def seam_map(doc, parts, covers, joints):
+    from scipy.spatial import cKDTree
+    from wear_cloth import weights
+
+    def mail(data, meshes):
+        if len(meshes) != 1:
+            return False
+        mat = meshes[0]["p"].get("material")
+        return mat is not None and data["materials"][mat].get("name","").endswith("_mail")
+
+    result = dict(names=[],covers={})
+    if not mail(doc,parts) or not all(k in joints for k in ("neck","leftarm","rightarm")):
+        return result
+    span = np.linalg.norm(joints["leftarm"]-joints["rightarm"])
+    if not np.isfinite(span) or span < 1e-6:
+        return result
+    v = parts[0]["V"]
+    keys,ids = np.unique(np.rint(v*10000).astype(int),axis=0,return_index=True)
+    x,y,z = ((v[ids]-joints["neck"])/span).T
+    fade = np.clip((-y-.10)/.17,0,1)*np.clip((-z-.15)/.14,0,1)*np.clip((.46-abs(x))/.18,0,1)
+    pick = np.flatnonzero(fade>0)
+    if not len(pick):
+        return result
+    for name,path in covers.items():
+        data,_,meshes = ge.load(path)
+        if not mail(data,meshes):
+            continue
+        backing = meshes[0]
+        if len(backing["V"]) < 12:
+            continue
+        dist,near = cKDTree(backing["V"]).query(v[ids[pick]],k=12)
+        scale = np.exp(-.5*(dist/(.043*span))**2)
+        table = []
+        for i,k in enumerate(pick):
+            amount = fade[k]*np.clip((.15-dist[i,0]/span)/.07,0,1)
+            if amount<.02:
+                continue
+            idx = near[i]
+            w = backing["W"][idx]*scale[i,:,None]
+            if w.sum()<=0:
+                continue
+            bones,values = weights(backing["J"][idx],w)
+            mapped = []
+            for bone in bones:
+                label = backing["names"][bone]
+                if label not in result["names"]:
+                    result["names"].append(label)
+                mapped.append(result["names"].index(label))
+            table.append([*keys[k].tolist(),round(float(amount),3),0,mapped,values])
+        if table:
+            result["covers"][name] = table
+    return result
+
+
 # //#GPT: Do not rewrite shared buffers or materials on imported rigid armour.
 def prepare(source, dest):
     from wear_rim_fit import geometry

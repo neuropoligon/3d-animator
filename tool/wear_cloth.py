@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 import glb_edit as ge
 
-COVERS = {"undercloth":{"cuirass","bracer","rerebrace","hauberk"},
+COVERS = {"coif":{"hauberk"}, "undercloth":{"cuirass","bracer","rerebrace","hauberk"},
           "trousers":{"cuisse","greave"}}
 
 
@@ -138,8 +138,8 @@ def sleeve_core(points, faces, normal, shell, joints, height):
         ids = np.flatnonzero((t > -.30*length) & (t < end) & (r > .095*span) & (r < .34*span))
         # The underside of the arm opens when aiming. Keep fabric in
         # the axilla where the arm and torso rotate in different frames.
-        pit = (radial[ids,1] < -.155*span) & (abs(radial[ids,2]) < .065*span)
-        ids = ids[(t[ids] > .48*length) | ~pit]
+        pit = (radial[ids,1] < -.155*span) & (abs(radial[ids,2]) < .098*span)
+        ids = ids[(t[ids] > .54*length) | ~pit]
         ids = ids[tree.query(points[ids])[0] < .028*span]
         if not len(ids):
             continue
@@ -169,7 +169,10 @@ def garment(path, body, covers, kinds):
     from wear_rim_fit import geometry
     from wear_gap_probe import AXES
     _,joints = geometry(path)
-    _,_,parts = ge.load(path)
+    doc,_,parts = ge.load(path)
+    if kinds.get(path.stem.removeprefix("wear_")) == "coif":
+        from wear_mantle import seam_map
+        return seam_map(doc,parts,covers,joints)
     cloth = max(parts,key=lambda p:len(p["V"]))
     keys,idx,inv = np.unique(np.rint(cloth["V"]*10000).astype(int),axis=0,return_index=True,return_inverse=True)
     points = cloth["V"][idx]
@@ -255,6 +258,8 @@ def prepare(project):
             continue
         try:
             files = [Path(__file__),project/"character.glb",path]
+            if kind=="coif":
+                files.append(Path(__file__).with_name("wear_mantle.py"))
             for upper in covers.values():
                 files.extend([upper,upper.with_suffix(".mask.json")])
             signature = hashlib.sha256(json.dumps([kinds,{p.name:stamp(p) for p in files}],sort_keys=True).encode()).hexdigest()

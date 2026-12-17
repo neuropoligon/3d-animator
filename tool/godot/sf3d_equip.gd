@@ -1613,6 +1613,7 @@ static func _apply_clearance(skel: Node) -> void:
 		owner_node = owner_node.get_parent()
 	var visible_items := {}
 	var coif := false
+	var mail_support := {}
 	var neighbours := {}
 	for part in skel.get_children():
 		if part is MeshInstance3D and part.visible and part.has_meta("sf3d_src"):
@@ -1622,6 +1623,7 @@ static func _apply_clearance(skel: Node) -> void:
 			if part.mesh: neighbours[slot].append(part)
 			var item := String(part.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_")
 			visible_items[item] = true
+			if slot=="hauberk": mail_support[item]=float(part.get_meta("sf3d_layer", LAYER[slot]))
 	var allowances := {}
 	if FileAccess.file_exists("res://fit_feedback.json"):
 		var plan = JSON.parse_string(FileAccess.get_file_as_string("res://fit_feedback.json"))
@@ -1729,12 +1731,20 @@ static func _apply_clearance(skel: Node) -> void:
 		# //#GPT: Extra clearance only at the junction of several active fitted shells.
 		var kind: String = mi.get_meta("sf3d_kind","")
 		var reserve := 1.0
-		if profiles.size()>1 and kind=="pauldron": reserve=1.55
+		# //#GPT: A flared sleeve lip does not require a stronger downward seat.
+		if profiles.size()>1 and kind=="pauldron" and not data.get("profiles",{}).keys().any(func(item): return mail_support.has(item)): reserve=1.55
 		if profiles.size()>1 and kind=="coif": reserve=1.25
 		if coif and kind=="helmet": reserve=1.8
+		# //#GPT: Bind the mantle only to the single worn mail backing, before rest offsets.
+		var seam := {}
+		if kind=="coif" and mail_support.size()==1 and data.get("profiles",{}).has(mail_support.keys()[0]):
+			seam=preload("sf3d_press.gd").bindings(mi,mail_support,-INF)
 		for s in base.get_surface_count():
 			var arrays := base.surface_get_arrays(s)
 			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if not seam.is_empty():
+				var applied := preload("sf3d_press.gd").follow_skin(arrays,seam)
+				if applied.x: print("SF3D_MANTLE seam ",applied.x)
 			for i in verts.size():
 				var d = offs.get(at + i, null) if rim.is_empty() else rim.get(Vector3i((verts[i]*10000.0).round()))
 				if not profiles.is_empty():

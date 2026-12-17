@@ -63,7 +63,13 @@ def mantle_contact(kind, v, under, joints, span):
         # Let the middle of the back hem hang down over the tucked collar.
         if np.count_nonzero(near[:,2] < neck[2]-.20*span) >= 12:
             result.append(local(neck-[0,.30*span,0],front,[-.55,-.39,-.32,-.22],
-                                [0,0,0],[0,-.014,-.008],.22))
+                                [0,0,0],[0,-.032,-.006],.25))
+        # Leave space for the front sleeve when the arm swings inward.
+        for side in ("left","right"):
+            arm = joints[side+"arm"]
+            edge = arm+np.array([0,-.04,.24])*span
+            if np.count_nonzero(np.linalg.norm(near-edge,axis=1)<.22*span)>=12:
+                result.append(local(edge,front,[-.14,-.045,.08,.19],[0,0,0],[0,.012,.017],.22))
         return result
     if np.count_nonzero(near[:,2] < neck[2]-.06*span) >= 12:
         result.append(local(neck+[0,.02*span,0],front,[-.54,-.31,-.27,-.11],[0,0,0],[0,-.012,.084],.35))
@@ -76,6 +82,10 @@ def mantle_contact(kind, v, under, joints, span):
         length = np.linalg.norm(direction)
         if length < 1e-6 or np.count_nonzero(np.linalg.norm(near-arm,axis=1)<.32*span)<12:
             continue
+        # A small reserve at the front of the clavicle keeps the lining
+        # under the mail while the elbow folds back.
+        center = arm + (neck-arm)*.30
+        result.append(local(center,front,[.01,.07,.14,.21],[0,0,0],[0,0,.026],.14))
         result.append(local(arm,direction/length,[-.17,.01,.17,.33],
                             [-.06,-.02,-.20],[0,-.007,-.009],.27))
     return result
@@ -131,6 +141,17 @@ def fields(kind, inner, v, under, joints):
         if kind == "pauldron":
             # Never split a continuous yoke or move a strap across the centre line.
             if np.min(abs(v[:,0])) < .06*span:
+                continue
+            # //#GPT: Roll the front lip upward over the moving sleeve.
+            # Do not flare forward into the hand drawing the bow.
+            if inner == "hauberk":
+                lip = arm + np.array([sign*.11,-.055,0])*span
+                result.append(dict(field(lip,[0,0,1],[0,-.18,0],[0,.134*span,-.053*span],
+                                         [t*span for t in (.055,.21,.38,.54)],side=sign),
+                                   radius=.195*span))
+                # Ease the rear rim away from the back drape only.
+                result.append(field(arm,[0,0,1],[0,0,0],[0,0,-.032*span],
+                                    [t*span for t in (-.6,-.33,-.18,-.045)],side=sign))
                 continue
             if inner == "coif":
                 seat = mantle_seat(shell, inside, arm, span, sign)
@@ -188,7 +209,7 @@ def add_profiles(project, groups, profiles, geometry):
              ("hauberk","coif"), ("trousers","hauberk"), ("undercloth","bracer")}
     for kind, other in [("coif","hauberk"), ("hauberk","coif"), ("trousers","hauberk"),
                         ("undercloth","bracer"), ("coif","helmet"), ("helmet","cuirass"), ("pauldron","coif"),
-                        ("coif","cuirass"), ("pauldron","cuirass"), ("rerebrace","undercloth"), ("trousers","footwear")]:
+                        ("coif","cuirass"), ("pauldron","cuirass"), ("pauldron","hauberk"), ("rerebrace","undercloth"), ("trousers","footwear")]:
         if len(groups.get(kind, [])) != 1 or len(groups.get(other, [])) != 1:
             continue
         shell, partner = groups[kind][0], groups[other][0]
