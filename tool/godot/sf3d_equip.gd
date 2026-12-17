@@ -2445,7 +2445,101 @@ static func _buckle_shift(it: MeshInstance3D, points: PackedVector3Array, band: 
 	return rigid
 
 
-# //#GPT: Retain the rigid indices for posed contact, excluding outside garments.
+# //#GPT: Band samples use their original angle. Each hanging assembly shares one
+# attachment transform, even if its flap, body and clasp are separate islands.
+static func _band_tags(ax: Dictionary, ctx: Dictionary, points: PackedVector3Array, by: Dictionary, band: Dictionary, bandk: PackedInt32Array, rigid: PackedInt32Array, dirs: PackedVector3Array, move: PackedFloat32Array, wts: Dictionary) -> PackedVector2Array:
+	var tags := PackedVector2Array()
+	tags.resize(points.size())
+	var pinned := {}
+	for k in rigid:
+		pinned[k] = true
+	var candidates := []
+	for k in bandk:
+		if pinned.has(k): continue
+		var c := _cyl(ax,points[k])
+		tags[k] = Vector2(fposmod(c.y/TAU,1.0),1.0)
+		if wts.has(k):
+			candidates.append(k)
+	if candidates.is_empty(): return tags
+	var mm: float = ax["mm"]
+	var mounts := []
+	var pieces := []
+	for root in by:
+		if band.has(root): continue
+		var group: Array = by[root]
+		var centre := Vector3.ZERO
+		var low := INF
+		var high := -INF
+		var skip := false
+		for k in group:
+			if pinned.has(k): skip = true
+			centre += points[k]
+			var y := _cyl(ax,points[k]).x
+			low = minf(low,y)
+			high = maxf(high,y)
+		if skip: continue
+		centre /= group.size()
+		var c := _cyl(ax,centre)
+		var j := _col(c.y)
+		var bottom: float = ctx["b0"][j]
+		if not is_finite(bottom): continue
+		pieces.append([centre,group])
+		if low > bottom-20*mm or high < bottom-25*mm or high-low > 300*mm: continue
+		var axis: Vector3 = (centre-ax["a"]-ax["u"]*c.x).normalized()
+		var pivot: Vector3 = centre + ax["u"]*(bottom+0.25*(ctx["b1"][j]-bottom)-c.x)
+		var nearest := -1
+		var best := pow(110*mm,2)
+		for k in candidates:
+			var dist := pivot.distance_squared_to(points[k]+dirs[k]*move[k])
+			if dist < best:
+				best = dist
+				nearest = k
+		if nearest < 0: continue
+		# Seat the upper inner lip directly on the same leather sample it follows.
+		var target := points[nearest]+dirs[nearest]*move[nearest]
+		var lip := Vector3.ZERO
+		var score := INF
+		for k in group:
+			var q := _cyl(ax,points[k])
+			if q.x < high-(high-low)*0.25: continue
+			var cost := q.z+0.35*points[k].distance_to(target)
+			if cost < score:
+				score = cost
+				lip = points[k]
+		if score == INF: continue
+		var offset := target-lip-axis*mm
+		if offset.length() <= OVER_MAX*mm:
+			mounts.append([centre,nearest,offset,high-low])
+	# A tall flap can cross the same belt edge as the pouch underneath it.
+	# Keep the deeper body as the root of that attachment, including on tilted bands.
+	mounts.sort_custom(func(a,b): return a[3] > b[3])
+	var distinct := []
+	for candidate in mounts:
+		var duplicate := false
+		for other in distinct:
+			if candidate[0].distance_squared_to(other[0]) < pow(85*mm,2):
+				duplicate = true
+				break
+		if not duplicate: distinct.append(candidate)
+	for piece in pieces:
+		var best := pow(85*mm,2)
+		var mount := []
+		for m in distinct:
+			var dist: float = m[0].distance_squared_to(piece[0])
+			if dist < best:
+				best = dist
+				mount = m
+		if mount.is_empty(): continue
+		var k0: int = mount[1]
+		for k in piece[1]:
+			dirs[k] = mount[2].normalized()
+			move[k] = mount[2].length()
+			wts[k] = wts[k0]
+			tags[k] = Vector2(tags[k0].x,2.0)
+	return tags
+
+
+# //#GPT: Retain both the rigid fastening and the flexible band coordinates for contact.
 # //#GPT: Bind waist bands to the visible mail below them, retaining body weights outside the hem.
 static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dictionary, level: float) -> void:
 	var mm: float = ax["mm"]
@@ -2746,6 +2840,16 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 				if nearest >= 0:
 					for k in rigid:
 						wts[k] = wts[nearest]
+		var tags := PackedVector2Array()
+		if grp.size() == 1 and not bandk.is_empty() and grp[0].get_meta("sf3d_kind", "") == "belt":
+			var src: Mesh = grp[0].get_meta("sf3d_cinch_base")
+			var free := true
+			for s in src.get_surface_count():
+				if src.surface_get_format(s) & Mesh.ARRAY_FORMAT_TEX_UV2:
+					free = false
+			if free:
+				tags = _band_tags(ax,ctx,P,by,band,bandk,rigid,dirs,move,wts)
+			grp[0].set_meta("sf3d_band_tags",not tags.is_empty())
 		var off := 0
 		for g in grp.size():
 			var it: MeshInstance3D = grp[g]
@@ -2757,6 +2861,8 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 			for sfc in base.get_surface_count():
 				var arrays := base.surface_get_arrays(sfc)
 				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				if not tags.is_empty():
+					arrays[Mesh.ARRAY_TEX_UV2] = tags.slice(kk,kk+verts.size())
 				var bones = arrays[Mesh.ARRAY_BONES]
 				var wgt = arrays[Mesh.ARRAY_WEIGHTS]
 				var nb: int = (bones as PackedInt32Array).size() / verts.size() if bones != null and wgt != null and verts.size() > 0 else 0
