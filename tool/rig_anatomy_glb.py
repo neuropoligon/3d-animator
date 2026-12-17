@@ -31,7 +31,7 @@ def apply(doc, binary, names, local):
     def array(i, count, floating=True):
         acc = j["accessors"][i]
         view = j["bufferViews"][acc["bufferView"]]
-        dtype = np.dtype({5121:"u1",5123:"<u2",5126:"<f4"}[acc["componentType"]])
+        dtype = np.dtype({5121:"u1",5123:"<u2",5125:"<u4",5126:"<f4"}[acc["componentType"]])
         if view.get("buffer",0) or "sparse" in acc or (floating and dtype.kind != "f"):
             raise ValueError("unsupported accessor")
         offset = 8+view.get("byteOffset",0)+acc.get("byteOffset",0)
@@ -55,7 +55,7 @@ def apply(doc, binary, names, local):
                 return doc, binary, {}
             seen.add(a["WEIGHTS_0"])
             p = array(a["POSITION"],3) @ mat(i)[:3,:3].T + mat(i)[:3,3]
-            blocks.append((p,array(a["JOINTS_0"],4,False),array(a["WEIGHTS_0"],4),a))
+            blocks.append((p,array(a["JOINTS_0"],4,False),array(a["WEIGHTS_0"],4),a,prim))
     if not blocks:
         return doc,binary,{}
     v = np.concatenate([b[0] for b in blocks])
@@ -110,7 +110,7 @@ def apply(doc, binary, names, local):
             raise ValueError("rest bind mismatch")
     keys = {k:ids.index(i) for k,i in keyed.items()}
     bounds(skin['inverseBindMatrices'],ibm)
-    for p,b,w,attrs in blocks:
+    for p,b,w,attrs,prim in blocks:
         for i in range(0,len(p),4096):
             sub = slice(i,i+4096)
             rows = np.arange(len(p[sub]))[:,None]
@@ -123,6 +123,13 @@ def apply(doc, binary, names, local):
                 raise ValueError("invalid joint weights")
             b[sub]=k
             w[sub]=values/values.sum(1,keepdims=True)
+        # //#GPT: Evaluate connected triangles after the four-weight limit.
+        if prim.get("mode",4)==4 and "indices" in prim:
+            from rig_strain import stabilize
+            faces = array(prim["indices"],1,False).reshape(-1,3)
+            result = stabilize(p,faces,b,w,keys,coords)
+            if result:
+                print("SF3D_SKIN_STRAIN",result)
         bounds(attrs['JOINTS_0'],b)
         bounds(attrs['WEIGHTS_0'],w)
     return j,bytes(buf),changed

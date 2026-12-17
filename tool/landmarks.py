@@ -1521,6 +1521,10 @@ def build(src: Path, landmarks: dict, naming, cfg, weld=True, mouth=True, eyes=T
         import face_anatomy
         face_anatomy.apply(model, landmarks)
     yield from finger_weights(model, landmarks)
+    # //#GPT: Check generated weights in flexion before restoring any manual edits.
+    if report.get("joint_widths") and all((landmarks.get("bend") or {}).get("leg_"+s,1)==1 for s in "LR"):
+        from rig_strain import apply_landmarks
+        apply_landmarks(model, landmarks["joints"], job["names"])
     final.parent.mkdir(parents=True, exist_ok=True)
     final.write_bytes(model.read_bytes())
     try:   # the expressions corrected by hand before: on the new model again, their points found by place
