@@ -1452,6 +1452,8 @@ const PRESS_REACH := 0.04   # of the body's height: a cloth vertex this near a p
 # //#GPT: Compress thin shirts only at rigid shell samples. Keep soft layers independent.
 static func _press_cloth(skel: Node) -> void:
 	var guards := false
+	var upper := {}
+	var thighs := []
 	var pressers := []   # [its layer, its moves] of each shown pressing piece
 	var cloth := []
 	var character: Node = null
@@ -1461,6 +1463,10 @@ static func _press_cloth(skel: Node) -> void:
 		var k := String(node.get_meta("sf3d_kind"))
 		if node.has_meta("sf3d_character"):
 			character = node.get_meta("sf3d_character")
+		if node.visible and node.has_meta("sf3d_src"):
+			upper[String(node.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_")]=float(node.get_meta("sf3d_layer",LAYER.get(k,0.0)))
+		if k=="cuisse" and node.has_meta("sf3d_src"):
+			thighs.append(String(node.get_meta("sf3d_src")).get_file().get_basename().trim_prefix("wear_"))
 		if k=="brayette" and node.visible: guards=true
 		if k in PRESSING and node.visible and not (node.get_meta("sf3d_press", {}) as Dictionary).is_empty():
 			pressers.append([float(node.get_meta("sf3d_layer", LAYER.get(k, 0.0))), node.get_meta("sf3d_press"),
@@ -1469,6 +1475,9 @@ static func _press_cloth(skel: Node) -> void:
 			cloth.append(node)
 	if cloth.is_empty():
 		return
+	# The articulated groin guard already drives the upper trousers. Do not bind them twice.
+	if guards:
+		for item in thighs: upper.erase(item)
 	if character == null or not is_instance_valid(character):
 		character = skel.get_parent()
 	var body := _skin_mesh(character)
@@ -1494,7 +1503,8 @@ static func _press_cloth(skel: Node) -> void:
 		var gain := -1.0
 		if mi.get_meta("sf3d_kind")=="brayette": gain=0.45
 		if mi.get_meta("sf3d_kind")=="trousers" and guards: gain=1.0
-		if not press.is_empty() and body != null and src != null:
+		var rules := preload("sf3d_press.gd").bindings(mi,upper,own) if mi.get_meta("sf3d_kind") in ["undercloth","trousers"] else {}
+		if (not press.is_empty() or not rules.is_empty()) and body != null and src != null:
 			var fade := Vector2.ZERO
 			if gain==1.0 and skel is Skeleton3D:
 				var hip := _bone_named(skel,"leftupleg")
@@ -1504,11 +1514,11 @@ static func _press_cloth(skel: Node) -> void:
 					var top: Vector3 = inv*skel.get_bone_global_rest(hip).origin
 					var end: Vector3 = inv*skel.get_bone_global_rest(knee).origin
 					fade=Vector2(lerpf(top.y,end.y,0.82),lerpf(top.y,end.y,0.42))
-			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash(),gain,fade,thin_zone.hash()]
+			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash(),gain,fade,thin_zone.hash(),rules.hash()]
 			if mi.get_meta("sf3d_press_key", []) == key:   # (the same mesh under the same presses: pressed already)
 				out = mi.get_meta("sf3d_press_done")
 			else:
-				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade,thin_zone)
+				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade,thin_zone,rules)
 				mi.set_meta("sf3d_press_key", key)
 				mi.set_meta("sf3d_press_done", out)
 		mi.set_meta("sf3d_press_src", src)
@@ -1775,7 +1785,7 @@ static func _skin_mesh(character: Node) -> MeshInstance3D:
 # within `reach` (a grid of cells that size over the pressed places)
 # //#GPT: Keep original positions for smoothing pressure on the garment topology.
 # //#GPT: Close air pockets under active armour separately from the original skin displacement.
-static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO, thin_zone := {}) -> Mesh:
+static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO, thin_zone := {}, rules := {}) -> Mesh:
 	var thin := not thin_zone.is_empty()
 	var maxr := reach
 	for v in reach_map.values():
@@ -1804,6 +1814,9 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 		var arrays := full.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		if gain>=0.0: verts=verts.duplicate()
+		if not rules.is_empty() and full.surface_get_primitive_type(s)==Mesh.PRIMITIVE_TRIANGLES:
+			var stats := preload("sf3d_press.gd").follow_skin(arrays,rules)
+			if stats.x>0: print("SF3D_CLOTH weights ",stats.x," hidden ",stats.y)
 		var target := verts.duplicate() if thin else PackedVector3Array()
 		for i in verts.size():
 			var p := xf * verts[i]

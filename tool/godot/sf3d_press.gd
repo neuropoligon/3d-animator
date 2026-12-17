@@ -63,3 +63,82 @@ static func apply_thin(base: PackedVector3Array, target: PackedVector3Array, ind
 		if distance<0.000001: continue
 		var share := clampf((smoothed[i]-base[i]).dot(delta)/(distance*distance),0.0,1.0)
 		base[i]+=delta*(0.35+0.65*share)
+
+# //#GPT: Use only maps for visible higher layers, resolving GLB names to the garment's own binds.
+static func bindings(mi: MeshInstance3D, upper: Dictionary, own: float) -> Dictionary:
+	if not mi.skin or not mi.has_meta("sf3d_src"): return {}
+	var path := String(mi.get_meta("sf3d_src")).get_basename()+".cloth.json"
+	if not mi.has_meta("sf3d_cloth_map"):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+		mi.set_meta("sf3d_cloth_map",data if data is Dictionary else {})
+	var source: Dictionary = mi.get_meta("sf3d_cloth_map")
+	if source.is_empty(): return {}
+	var names := {}
+	for i in mi.skin.get_bind_count():
+		var name := String(mi.skin.get_bind_name(i))
+		var bone := mi.skin.get_bind_bone(i)
+		if name=="" and bone>=0 and mi.get_parent() is Skeleton3D and bone<mi.get_parent().get_bone_count():
+			name=String(mi.get_parent().get_bone_name(bone))
+		names[name]=i
+	var lookup := []
+	for name in source.names: lookup.append(names.get(String(name).replace(":","_"),-1))
+	var result := {}
+	for item in source.covers:
+		if upper.get(item,-INF)<=own: continue
+		for row in source.covers[item]:
+			var key := Vector3i(row[0],row[1],row[2])
+			if result.has(key) and result[key][0]>=row[3]: continue
+			var mapped := {}
+			for j in row[5].size():
+				if row[6][j]<=0: continue
+				var bind: int = lookup[int(row[5][j])]
+				if bind<0:
+					mapped.clear()
+					break
+				mapped[bind]=row[6][j]
+			if not mapped.is_empty(): result[key]=[row[3],row[4],mapped]
+	return result
+
+# //#GPT: Transfer normalized weights without changing UVs, morphs or the original garment.
+static func follow_skin(arrays: Array, rules: Dictionary) -> Vector2i:
+	if rules.is_empty() or arrays[Mesh.ARRAY_WEIGHTS]==null: return Vector2i.ZERO
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var stride: int = weights.size()/points.size()
+	if stride not in [4,8] or bones.size()!=weights.size(): return Vector2i.ZERO
+	var hidden := PackedByteArray()
+	hidden.resize(points.size())
+	var count := Vector2i.ZERO
+	for i in points.size():
+		var row = rules.get(Vector3i((points[i]*10000.0).round()))
+		if row==null: continue
+		var amount: float = row[0]
+		var mix := {}
+		for j in stride:
+			var k := i*stride+j
+			if weights[k]>0: mix[bones[k]]=float(mix.get(bones[k],0.0))+weights[k]*(1.0-amount)
+		for bone in row[2]: mix[bone]=float(mix.get(bone,0.0))+amount*row[2][bone]
+		var ids := mix.keys()
+		ids.sort_custom(func(a,b): return mix[a]>mix[b])
+		var total := 0.0
+		for j in mini(stride,ids.size()): total+=mix[ids[j]]
+		if total<=0.0: continue
+		for j in stride:
+			bones[i*stride+j]=ids[j] if j<ids.size() else 0
+			weights[i*stride+j]=mix[ids[j]]/total if j<ids.size() else 0.0
+		hidden[i]=int(row[1])
+		count.x+=1
+	arrays[Mesh.ARRAY_WEIGHTS]=weights
+	arrays[Mesh.ARRAY_BONES]=bones
+	var idx = arrays[Mesh.ARRAY_INDEX]
+	if idx==null: idx=PackedInt32Array(range(points.size()))
+	var keep := PackedInt32Array()
+	for i in range(0,idx.size(),3):
+		if hidden[idx[i]] and hidden[idx[i+1]] and hidden[idx[i+2]]:
+			count.y+=1
+		else:
+			keep.append(idx[i]);keep.append(idx[i+1]);keep.append(idx[i+2])
+	if count.y>0:
+		arrays[Mesh.ARRAY_INDEX]=keep if not keep.is_empty() else PackedInt32Array([0,0,0])
+	return count

@@ -935,6 +935,9 @@ def wardrobe(cfg, rigged: Path, face: str = "", open_window: bool = True, select
             base = json.loads(dest.read_bytes()) if dest.is_file() else []
             dest.write_text(json.dumps(base + keys), encoding="utf-8")
     _layer_hide(cfg, pieces, proj)
+    # //#GPT: Bake reversible cloth bindings after all geometry and mask edits.
+    import wear_cloth
+    wear_cloth.prepare(proj)
     fist = fist_hand(rigged)   # the fist remembered in the markup: SF3DEquip.Grip closes a holding hand so
     if fist:
         (proj / "fist.json").write_text(json.dumps(fist), encoding="utf-8")
