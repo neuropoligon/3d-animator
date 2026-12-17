@@ -90,3 +90,41 @@ test('only contact on the matching arm in the covered arc drives the stack', () 
   mesh.matrixWorld.makeTranslation(-2,0,0);
   assert.equal(check(other),0);
 });
+
+//#GPT: Protect the joint, user overrides and clearance limits.
+const {shoulderLapShare,shoulderSpan,shoulderStart} = new Function(src +
+  '\nreturn {shoulderLapShare,shoulderSpan,shoulderStart};')();
+test('the buried edge follows the previous plate and the exposed rim stays rigid', () => {
+  for (const [a,b] of [[0,0],[.2,.4],[.45,.7],[.9,1]]) {
+    assert.equal(shoulderLapShare(a,b,0),a);
+    let last = a;
+    for (let i=0;i<100;i++) {
+      const w=shoulderLapShare(a,b,i/100);
+      assert.ok(w>=last-1e-12 && w<=b+1e-12);
+      if (i>=52) assert.ok(Math.abs(w-b)<1e-12);
+      last=w;
+    }
+  }
+});
+test('cap limits keep full rings and manual spans unchanged', () => {
+  assert.equal(shoulderSpan(360,1,true,true),360);
+  assert.equal(shoulderSpan(240,.95,false,true),240);
+  assert.equal(shoulderSpan(150,.95,true,false),150);
+  assert.equal(shoulderSpan(240,.9,true,false),168);
+  assert.equal(shoulderSpan(240,.15,true,true),180);
+  assert.equal(shoulderSpan(240,.15,true,false),200);
+  assert.equal(shoulderStart(-.53,.27,.9,.45),-.53);
+  assert.equal(shoulderStart(-.1,.27,.1,.45),-.1);
+  assert.ok(shoulderStart(-.53,.27,.1,.45)>-.3);
+  assert.ok(shoulderStart(-.6,-.3,.1,.1)<=-.44);
+});
+test('shoulder clearance samples only relevant layers and respects the ceiling', () => {
+  const solve = new Function('VERT_KIND','inArcs','castAll','kindOfHit','TAU',src+'\nreturn shoulderLayerFloor;')(
+    [[1,'cuirass']],()=>true,()=>[{distance:1.28,kind:'cuirass'},{distance:1.3,kind:'helmet'}],h=>h.kind,2*Math.PI);
+  const P={R:1,inner:[[1,1],[1,1]],ts:[0,1],NA:2,t0:0,t1:1,limb:{axis:()=>0,out:()=>0},
+    ceil:()=>[[1,Infinity],[Infinity,Infinity]]};
+  solve(P,[],2,1,.25,0);
+  assert.equal(P.inner[0][0],1);
+  assert.ok(Math.abs(P.inner[0][1]-1.08)<1e-8);
+  assert.equal(P.inner[1][0],1.22);
+});

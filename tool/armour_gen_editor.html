@@ -1317,10 +1317,12 @@ function surfPlates(acc, sh, p) {   // bands along, each a little wider than the
   const trim = p.trim ? [TRIM, 'trim'] : null;
   const bands = [];
   for (let k = 0; k < n; k++) {
-    if (sh.onBand) sh.onBand(k, n);   // a pauldron: each lame moves as one
+    if (sh.onBand) sh.onBand(k, n);
     const sp = edges[k + 1] - edges[k], a0 = edges[k] - (k ? .18 * sp : 0), a1 = edges[k + 1];
     const off = (n - 1 - (sh.top === 'a' ? k : n - 1 - k)) * step;   // counted from the end the plates hang from
     const rows = lin(a0, a1, Math.max(5, Math.floor(24 / n)) + 1);
+    const rigid = acc.w;
+    const lap = sh.lapWeight && rows.map((_, i) => sh.lapWeight(i / (rows.length - 1)));
     // sh.open: {a, b}: an end that goes on in another shell has no rim
     const edgeD = (t) => Math.min(sh.open && sh.open.a && k === 0 ? 1e9 : t - a0, sh.open && sh.open.b && k === n - 1 ? 1e9 : a1 - t);
     const rim = (t) => { const e = edgeD(t) / Math.max(rimW, 1e-9);
@@ -1330,13 +1332,16 @@ function surfPlates(acc, sh, p) {   // bands along, each a little wider than the
     for (const arc of sh.arcs) {
       const cols = sh.cols ? sh.cols(arc) : colsOf(arc);   // (sh.cols: another shell's columns - a cuirass's cap on its ring's: one surface)
       solid(acc, rows, cols, arc[2], (i, j, s) => {
+        if (lap) acc.w = lap[i];
         const a = sh.dome ? shoulderAngle(cols[j], arc, i / (rows.length - 1), sp * sh.len / R) : cols[j];
-        return pt(sh, rows[i], a, sh.r(rows[i], a) + off + (s ? sh.thick + rim(rows[i]) : 0));
+        const thick = lap && i === 0 ? Math.min(sh.thick, Math.max(.01 * R, step * .8)) : sh.thick + rim(rows[i]);
+        return pt(sh, rows[i], a, sh.r(rows[i], a) + off + (s ? thick : 0));
       },
         ...(sh.mat || [PLATE, 'plate']), (i, j) => sh.uv(rows[i], cols[j]), (i, j) => sh.face(rows[i], cols[j]),
         trim && ((i) => (i === 'edge' || (inRim(rows[i]) && inRim(rows[i + 1])) ? trim : null)),
         { a: !(sh.open && sh.open.a && k === 0), b: !(sh.open && sh.open.b && k === n - 1) });
     }
+    acc.w = rigid;
     bands.push([a0, a1, off]);
   }
   const offAt = (t) => (bands.find(([a0, a1]) => t >= a0 && t <= a1) || bands.at(-1))[2];
@@ -1345,6 +1350,7 @@ function surfPlates(acc, sh, p) {   // bands along, each a little wider than the
   const rivRows = (k, a0, a1) => [...(sh.open && sh.open.a && k === 0 ? [] : [a0 + .5 * rimW]), ...(sh.open && sh.open.b && k === n - 1 ? [] : [a1 - .5 * rimW])];
   if (spacing > 0) for (const [k, [a0, a1, off]] of bands.entries()) for (const t of rivRows(k, a0, a1)) for (const [b0, b1, closed] of sh.arcs) {
     if (sh.onBand) sh.onBand(k, n);
+    if (sh.dome && k && t < (a0 + a1) / 2) continue;  // no raised rivet under the covering plate
     const cnt = Math.max(2, Math.floor((b1 - b0) * (sh.r(t, (b0 + b1) / 2) + off + sh.thick) / spacing));
     for (let c = 0; c < (closed ? cnt : cnt + 1); c++) {
       const ang = closed ? b0 + TAU * c / cnt : b0 + (b1 - b0) * (.05 + .9 * c / cnt);
@@ -1644,20 +1650,37 @@ function cuirassShape(P, waist, gap, tPit, hug) {   // hug: a garment - never un
 function pauldron(acc, p, s, o) {
   if (!PB['shoulder_' + s]) return null;
   const { limb } = limbOf('rerebrace', s);
+  const layered = p.auto_shoulder !== false && o.surface === 'plates' && VERT_KIND.some(([, kind]) => kind === 'cuirass' || kind === 'hauberk');
+  const down = -limb.u.dot(UP);
+  if (layered && o.span < 359) {
+    const reach = limb.a.clone().sub(joint('shoulder_' + s)).dot(limb.u) / limb.len;
+    o.t0 = shoulderStart(o.t0, o.t1, down, reach);
+  }
   const P = profile('spaulder' + s, limb, o.t0, o.t1, { foreign: ['Head', 'Hand'] });
   P.shell(p.gap + .06, .15);
   const plated = o.surface === 'plates';
-  if (plated) P.inner = pauldronEnvelope(P);
   const up = UP.clone().addScaledVector(limb.u, -UP.dot(limb.u)).normalize();
+  const sector = shoulderSpan(o.span, down, layered, VERT_KIND.some(([, kind]) => kind === 'hauberk'));
+  const arcs = arcsOf(limb.angOf(up), sector, 0);
+  if (plated) {
+    shoulderLayerFloor(P, arcs, o.n, o.cap, p.step, o.under);
+    P.inner = pauldronEnvelope(P);
+  }
   const si = boneNames.indexOf(PB['shoulder_' + s].name), ai = PB['arm_' + s] ? boneNames.indexOf(PB['arm_' + s].name) : si;
   const fixed = (x) => { const r = [[si, ai, si, si], [1 - x, x, 0, 0]]; return () => r; };
   acc.w = fixed(o.share);
-  const sh = prepShell({ limb, P, ta: o.t0, tb: o.t1, top: 'a', arcs: arcsOf(limb.angOf(up), o.span, 0), R: P.R, thick: p.thickness * P.R,
+  const sh = prepShell({ limb, P, ta: o.t0, tb: o.t1, top: 'a', arcs, R: P.R, thick: p.thickness * P.R,
     r: (t, a) => P.rIn(t, a) + o.under + (plated ? shoulderCrown(t, o.t0, o.t1, o.n, o.cap, P.R) : 0) });
   sh.dome = plated;
-  //#GPT: Use one weight pair per rigid plate, including its rim and rivets.
+  sh.sector = sector;
+  //#GPT: Keep each exposed rim rigid and couple only the hidden end to its neighbour.
   const support = plated ? upperArmSupport(WORN.values(), PB['arm_' + s], isOuter, sh) : 0;
-  sh.onBand = (k, n) => { acc.w = fixed(shoulderPlateShare(o.share, k, n, support)); };
+  sh.onBand = (k, n) => {
+    const current = shoulderPlateShare(o.share, k, n, support);
+    const previous = k ? shoulderPlateShare(o.share, k - 1, n, support) : current;
+    acc.w = fixed(current);
+    sh.lapWeight = k && plated ? row => fixed(shoulderLapShare(previous, current, row)) : null;
+  };
   if (o.surface === 'plates') surfPlates(acc, sh, { ...p, plates: o.n, cap: o.cap });
   else surface(acc, sh, { ...p, surface: o.surface });
   return sh;
@@ -7682,8 +7705,10 @@ function buildPiece(kind, sides, p) {
     const acc = new Acc(), sh = pauldron(acc, p, side, { t0: p.t0, t1: p.t1, span: p.sector, n: p.plates, cap: p.cap, under: 0,
       share: p.arm_share, surface: p.surface });
     if (!sh) continue;
-    if (p.straps) straps(acc, sh, p, lin(0, 1, Math.round(p.straps) + 2).slice(1, -1).map((x) => Math.max(0, p.t0) + (p.t1 - Math.max(0, p.t0)) * x), side, sh.arcs[0][0]);
-    parts.push({ side, acc, R: sh.R });
+    if (p.straps) straps(acc, sh, p, lin(0, 1, Math.round(p.straps) + 2).slice(1, -1).map((x) => Math.max(0, sh.ta) + (sh.tb - Math.max(0, sh.ta)) * x), side, sh.arcs[0][0]);
+    const adjusted = Math.abs(sh.ta - p.t0) > .0001 || Math.abs(sh.sector - p.sector) > .01;
+    const warn = adjusted ? '{{js:ag.auto_shoulder_size}}'.replace('{0}', Math.round(sh.ta * 100)).replace('{1}', Math.round(sh.sector)) : '';
+    parts.push({ side, acc, R: sh.R, warn: parts.some(x => x.warn === warn) ? '' : warn });
   }
   if (fam === 'limb' && kind !== 'pauldron') for (const side of sides) {
     // the edges: at the joint end the outer (front) side reaches further and the inner one is cut back («top_cut»);
@@ -9122,7 +9147,7 @@ const ALL = SPEC.flatMap((g) => g[2]);
 const DEFAULTS = Object.assign({ gap: 8, thickness: 12, relief: .35, step: 5, rim: 6, rivets: 60, rivet_size: 6, strap_width: 35,
   buckle: true, material: 'iron', wear: .35, tint: '#6b4128', cloth: '#56606e', tex: 1024, seed: 1, surface: 'plates', scale_size: 25,
   overlap: 40, cell: 5, anatomy: 0, splits: 4, flare: .3, loose: .3, folds: .3, cuffs: false, waist: .9, low_surface: 'same', split: 55,
-  two_plates: false, spaulders: 0, sp_start: 30, sp_reach: 45, sp_span: 260, neckline: 8, armhole: 40, point: 0, ridge: 0, cap: 1.6, trim: '', hammer: .5, arm_share: .7, mail_under: false, hem: 15, sleeves: 30, top_cut: 0, bottom_cut: 0, splints: 6, stitch: false,
+  auto_shoulder: true, two_plates: false, spaulders: 0, sp_start: 30, sp_reach: 45, sp_span: 260, neckline: 8, armhole: 40, point: 0, ridge: 0, cap: 1.6, trim: '', hammer: .5, arm_share: .7, mail_under: false, hem: 15, sleeves: 30, top_cut: 0, bottom_cut: 0, splints: 6, stitch: false,
   closure: 'across', hinges: false, opening: 'none', shoulders: 'straps', yoke: 70, thigh: 'none', knee: 'none', fly: false, wrap: false,
   front_panel: false, hem_band: false, made_mat: '', helmet: 'barbute', head_gap: 7, head_keep: 20, limb_keep: 20, press_in: 25, visor_angle: 0, cheek_angle: 0, tail: 100, brim: 100,
   strap: 0, strap_fwd: 0, elbow: 'elbow_winged_plate', poleyn: 'poleyn_winged_plate', made_slide: 0, made_twist: 0, made_size: 100, codpiece: 'cod_plate', cod_size: 100, cod_proj: 100, cod_top: 0, cod_belt: false, gorget_lames: 4, gorget_low: 40, gorget_high: 60, bevor: false, bevor_high: 100, hair_spring: false, w_magnet: true, rondel: 'rondel_plain', ailette: 'ailette_square', pel_len: 11, pel_point: 4, pel_lift: 0, pel_gap: .4, hauberk: 'hauberk_long', hb_hem: 90, hb_sleeve: 100, hb_slits: 45, hb_ease: 5, coif: 'coif_short', coif_cape: 5, limb_gap: 8, wing: 100, footwear: 'foot_ankle_boot', foot_gap: 6, foot_keep: 20, foot_spring: 10, foot_width: 100, glove: 'plain_leather', cuff: 14,
@@ -9164,6 +9189,7 @@ function buildPanel() {
       ['same', ...SURFACES].map((m) => `<button data-low="${m}">${m === 'same' ? '{{js:ag.low_same}}' : DATA.surface_labels[m]}</button>`).join('') + `</span></div>` +
       `<label class="chk"><input type="checkbox" id="i_two_plates"> {{js:ag.two_plates}}</label></div>` : '') +
     (gi === 1 ? `<label class="chk" id="r_stitch"><input type="checkbox" id="i_stitch"> {{js:ag.stitch}}</label>` +
+      `<label class="chk" id="r_auto_shoulder" title="{{js:ag.auto_shoulder_info}}"><input type="checkbox" id="i_auto_shoulder"> {{js:ag.auto_shoulder}}</label>` +
       `<label class="chk" id="r_mail_under"><input type="checkbox" id="i_mail_under"> {{js:ag.mail_under}}</label>` +
       `<label class="chk" id="r_skin_weld" title="{{js:ag.skin_weld_info}}"><input type="checkbox" id="i_skin_weld"> {{js:ag.skin_weld}}</label>` : '') +
     list.map(([k, a, b, st, lab, inf]) => `<div class="sl" id="r_${k}"><span class="lab" id="l_${k}">${lab}</span><span class="val" id="v_${k}"></span>` +
@@ -9268,7 +9294,7 @@ function buildPanel() {
     });
   }
   $('i_buckle').addEventListener('change', (e) => { S.p.buckle = e.target.checked; changed('buckle'); });
-  for (const k of ['cuffs', 'two_plates', 'mail_under', 'skin_weld', 'stitch', 'hinges', 'fly', 'wrap', 'front_panel', 'hem_band']) $('i_' + k).addEventListener('change', (e) => { S.p[k] = e.target.checked; changed(k); });
+  for (const k of ['auto_shoulder', 'cuffs', 'two_plates', 'mail_under', 'skin_weld', 'stitch', 'hinges', 'fly', 'wrap', 'front_panel', 'hem_band']) $('i_' + k).addEventListener('change', (e) => { S.p[k] = e.target.checked; changed(k); });
   $('i_s_hand').addEventListener('change', (e) => { S.p.s_hand = e.target.checked; if (S.p.s_hand) fistPose(); changed('s_hand'); });
   $('i_cod_belt').addEventListener('change', (e) => { S.p.cod_belt = e.target.checked; changed('cod_belt'); });
   $('i_bevor').addEventListener('change', (e) => { S.p.bevor = e.target.checked; changed('bevor'); });
@@ -9325,6 +9351,7 @@ function hot(roles, bx) {
   const all = roles.length >= Object.keys(ROLE_MAT).length;
   for (const [r, m] of Object.entries(mats)) m.emissive.setHex(!all && roles.includes(r) ? 0xd2691e : 0x000000);
 }
+//#GPT: Keep automatic limits optional when editing plate dimensions.
 function syncPanel() {
   $('clothBar').hidden = !isCloth(); $('clothWindBox').hidden = !isCloth() || !clothOn;
   const pc = PIECES[S.piece], [a0, b0, a1, b1] = pc.range;
@@ -9380,6 +9407,8 @@ function syncPanel() {
   for (const k of ['wrap', 'front_panel']) $('r_' + k).hidden = S.piece !== 'tassets';
   $('r_hem_band').hidden = !(S.piece === 'tassets' || legs);
   $('r_stitch').hidden = !['plain', 'splints', 'brigandine'].includes(S.p.surface);
+  $('i_auto_shoulder').checked = S.p.auto_shoulder !== false;
+  $('r_auto_shoulder').hidden = !(S.piece === 'pauldron' && S.p.surface === 'plates');
   $('r_mail_under').hidden = !(isLimb() || S.piece === 'cuirass');
   $('r_skin_weld').hidden = !(S.piece === 'cuirass' && S.p.form === 'pattern' && S.p.surface === 'plates' && !S.p.mail_under);
   $('openRow').hidden = S.piece !== 'cuirass'; $('shRow').hidden = S.piece !== 'cuirass';
