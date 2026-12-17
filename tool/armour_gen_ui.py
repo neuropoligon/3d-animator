@@ -731,6 +731,8 @@ def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
     page = page.replace("/*@@BUCKLE_UI@@*/", i18n.fill((ROOT / "buckle_ui.js").read_text(encoding="utf-8")))
     # //#GPT: Share torso fitting between editor previews and generated meshes.
     page = page.replace("/*@@CUIRASS_FIT@@*/", (ROOT / "cuirass_fit.js").read_text(encoding="utf-8"))
+    # //#GPT: Use the same shoulder envelope in the generated preview and export.
+    page = page.replace("/*@@SHOULDER_FIT@@*/", (ROOT / "shoulder_fit.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@BELT_SEAT@@*/", (ROOT / "belt_seat.js").read_text(encoding="utf-8"))
     data = {"rigged": rigged.resolve().as_posix(), "rigged_v": int(rigged.stat().st_mtime), "stem": LM._stem(rigged),
             "status_dir": WF.status_dir(None, rigged).resolve().as_posix(),   # where the answers to the page go

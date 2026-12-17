@@ -407,6 +407,8 @@ function beltBand(w, meshes) {
 //#GPT: rebuild the support surface from the saved geometry before re-seating the displayed outfit.
 const bodyLayerKey = () => S.piece + '|' + (layerMine() ?? kindLayer());
 //#GPT: a new belt ignores equal layers and unrelated limbs just like a saved belt.
+/*@@SHOULDER_FIT@@*/
+//#GPT: Measure the lower layers independently from the current preview.
 function buildBody() {
   const pos = [], idx = [], vb = [], vw = [], id = new Map(boneNames.map((n, i) => [n, i])), v = new V3();
   const on = [...WORN.values()].filter((w) => w.on && layerOf(w)), meshes = [...charMeshes, ...on.filter((w) => S.piece === 'belt' ? supportsBelt(w,layerMine() ?? LAYER.belt) : !isOuter(w)).flatMap((w) => w.meshes)];   // (a cloth one over it: neither)
@@ -422,14 +424,18 @@ function buildBody() {
   if (outerGeo) outerGeo.computeBoundsTree();
   const kindOfMesh = new Map(on.flatMap((w) => w.meshes.map((m) => [m, w.piece])));
   SKIN_TRIS = SKIN_VERTS = Infinity; VERT_KIND = [];
+  // A cuirass may push the shoulder inward to hide skin. Keep its actual mesh in the
+  // raycast, but never use that artificial dent to centre the next rigid plate.
+  const pressure = S.piece === 'pauldron' ? [] : [...WORN.values()].filter(w => w.on && w.mask?.press).map(w => w.mask);
   for (const o of meshes) {
+    const baseSkin = charMeshes.includes(o) ? measuredSkin(o, pressure, pressOf) : null;
     if (!charMeshes.includes(o) && SKIN_TRIS === Infinity) { SKIN_TRIS = idx.length / 3; SKIN_VERTS = pos.length / 3; }   // (the pieces' after the skin's)
     if (kindOfMesh.has(o)) VERT_KIND.push([pos.length / 3, kindOfMesh.get(o)]);
     o.updateMatrixWorld(true);
     const g = o.geometry, P = g.attributes.position, [si, sw] = ownSkin(o);
     const bmap = o.skeleton.bones.map((b) => id.get(b.name) ?? 0), base = pos.length / 3;
     for (let i = 0; i < P.count; i++) {   // the rest pose: the raw positions in the world (as Blender's REST)
-      if (o.userData.cinch0) v.fromArray(o.userData.cinch0, 3*i); else v.fromBufferAttribute(P, i);
+      if (baseSkin) v.fromArray(baseSkin, 3*i); else if (o.userData.cinch0) v.fromArray(o.userData.cinch0, 3*i); else v.fromBufferAttribute(P, i);
       v.applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z);
       for (let k = 0; k < 4; k++) { vb.push(bmap[si.getComponent(i, k)]); vw.push(sw.getComponent(i, k)); }
     }
@@ -1300,6 +1306,7 @@ function surfSheet(acc, sh, p) {   // one sheet: mail and quilting are its textu
     }
   }
 }
+//#GPT: Use rounded corners and a rolled edge only on shoulder plates.
 function surfPlates(acc, sh, p) {   // bands along, each a little wider than the next so the upper one overlaps it, rolled rims, rivets
   const { R, ta, tb, limb } = sh, n = Math.max(1, Math.round(p.plates)), step = p.step * R, rimh = p.rim * R;
   // the band sizes: the first from the end they hang from «cap» times the others (a pauldron's dome)
@@ -1316,11 +1323,16 @@ function surfPlates(acc, sh, p) {   // bands along, each a little wider than the
     const rows = lin(a0, a1, Math.max(5, Math.floor(24 / n)) + 1);
     // sh.open: {a, b}: an end that goes on in another shell has no rim
     const edgeD = (t) => Math.min(sh.open && sh.open.a && k === 0 ? 1e9 : t - a0, sh.open && sh.open.b && k === n - 1 ? 1e9 : a1 - t);
-    const rim = (t) => { const e = edgeD(t) / Math.max(rimW, 1e-9); return e < 1 ? rimh * Math.max(0, 1 - e) ** 2 : 0; };
+    const rim = (t) => { const e = edgeD(t) / Math.max(rimW, 1e-9);
+      if (sh.dome) return e < 1 ? rimh * (.5 + .5 * Math.cos(Math.PI * e)) : 0;
+      return e < 1 ? rimh * Math.max(0, 1 - e) ** 2 : 0; };
     const inRim = (t) => edgeD(t) < rimW * .999;
     for (const arc of sh.arcs) {
       const cols = sh.cols ? sh.cols(arc) : colsOf(arc);   // (sh.cols: another shell's columns - a cuirass's cap on its ring's: one surface)
-      solid(acc, rows, cols, arc[2], (i, j, s) => pt(sh, rows[i], cols[j], sh.r(rows[i], cols[j]) + off + (s ? sh.thick + rim(rows[i]) : 0)),
+      solid(acc, rows, cols, arc[2], (i, j, s) => {
+        const a = sh.dome ? shoulderAngle(cols[j], arc, i / (rows.length - 1), sp * sh.len / R) : cols[j];
+        return pt(sh, rows[i], a, sh.r(rows[i], a) + off + (s ? sh.thick + rim(rows[i]) : 0));
+      },
         ...(sh.mat || [PLATE, 'plate']), (i, j) => sh.uv(rows[i], cols[j]), (i, j) => sh.face(rows[i], cols[j]),
         trim && ((i) => (i === 'edge' || (inRim(rows[i]) && inRim(rows[i + 1])) ? trim : null)),
         { a: !(sh.open && sh.open.a && k === 0), b: !(sh.open && sh.open.b && k === n - 1) });
@@ -1628,17 +1640,21 @@ function cuirassShape(P, waist, gap, tPit, hug) {   // hug: a garment - never un
 // larger dome («cap»). Each lame moves as one, between the collarbone and the arm: the top one about «share» minus a
 // bit with the arm, each lower one more, so they slide over each other as the arm turns instead of bending (weights
 // from the skin crumple them). o: {t0, t1, span, n, cap, under, share, surface}
+//#GPT: Form the dome before plate offsets so straps, rivets and export share the surface.
 function pauldron(acc, p, s, o) {
   if (!PB['shoulder_' + s]) return null;
   const { limb } = limbOf('rerebrace', s);
   const P = profile('spaulder' + s, limb, o.t0, o.t1, { foreign: ['Head', 'Hand'] });
-  P.shell(p.gap + .06, .15);   // a plate, not the muscles under it
+  P.shell(p.gap + .06, .15);
+  const plated = o.surface === 'plates';
+  if (plated) P.inner = pauldronEnvelope(P);
   const up = UP.clone().addScaledVector(limb.u, -UP.dot(limb.u)).normalize();
   const si = boneNames.indexOf(PB['shoulder_' + s].name), ai = PB['arm_' + s] ? boneNames.indexOf(PB['arm_' + s].name) : si;
   const fixed = (x) => { const r = [[si, ai, si, si], [1 - x, x, 0, 0]]; return () => r; };
   acc.w = fixed(o.share);
   const sh = prepShell({ limb, P, ta: o.t0, tb: o.t1, top: 'a', arcs: arcsOf(limb.angOf(up), o.span, 0), R: P.R, thick: p.thickness * P.R,
-    r: (t, a) => P.rIn(t, a) + o.under });
+    r: (t, a) => P.rIn(t, a) + o.under + (plated ? shoulderCrown(t, o.t0, o.t1, o.n, o.cap, P.R) : 0) });
+  sh.dome = plated;
   sh.onBand = (k, n) => { acc.w = fixed(Math.min(1, Math.max(0, o.share - .2 + .4 * (n > 1 ? k / (n - 1) : .5)))); };
   if (o.surface === 'plates') surfPlates(acc, sh, { ...p, plates: o.n, cap: o.cap });
   else surface(acc, sh, { ...p, surface: o.surface });
