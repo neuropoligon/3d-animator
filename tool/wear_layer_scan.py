@@ -183,7 +183,7 @@ def depth_cuts(folder, index, levels, shape):
 
 # //#GPT: Keep likely gaps in the report without using them for layer advice.
 # //#GPT: Add local triangle confirmation without hiding unresolved projection alerts.
-def summarize(folder, out, selected):
+def summarize(folder, out, selected, kinds=None):
     data = json.loads((folder/"scan.json").read_bytes())
     palette = {int(k):v for k,v in data["palette"].items()}
     frames = data["frames"]
@@ -242,9 +242,11 @@ def summarize(folder, out, selected):
                   flagged=flagged,hits=hits,selected=sorted(selected),unseen=sorted(set(selected)-visible))
     if posed is not None:
         result.update(triangleChecks=checked,crossingViews=len({v["index"] for v in checked if v["trianglePairs"]}))
+        if kinds:
+            from wear_overlaps import classify
+            result["joints"] = classify(posed,frames,kinds,checked,read_image)
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result
-
 
 # //#GPT: Reuse the motion adjustments. Scratch renders never enter the exported character folder.
 def capture(cfg, preview, selected, root, extra=(), example=None):
@@ -261,7 +263,7 @@ def capture(cfg, preview, selected, root, extra=(), example=None):
         frames = json.loads((folder/"scan.json").read_bytes())["frames"]
         out = Path(mkdtemp(dir=root,prefix="outfit_"))
         try:
-            result = summarize(folder,out,selected)
+            result = summarize(folder,out,selected,json.loads((project/"kinds.json").read_bytes()))
         except CaptureError as exc:
             (folder/"triangles.json").rename(folder/"invalid_triangles.json")
             result = summarize(folder,out,selected)
@@ -271,7 +273,6 @@ def capture(cfg, preview, selected, root, extra=(), example=None):
             shutil.copyfile(folder/f"{index:03d}.png",out/"after.png")
             result["after"] = str(out/"after.png")
         return out, result, frames
-
 
 # //#GPT: Compare the same sampled poses, changing only a single layer in the second process.
 def run(cfg, req, progress=None):

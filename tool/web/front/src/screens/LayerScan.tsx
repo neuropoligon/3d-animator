@@ -4,13 +4,16 @@ import { live, post, useStore, type TaskSummary } from '../api';
 import { useI18n } from '../i18n';
 import { ZoomImage } from '../components/Zoom';
 
+import JointReview, { type JointReport } from './JointReview';
 import LayerOrder, { type OrderTrial } from './LayerOrder';
 
 interface Hit {
+  trianglePairs?: number | null;
   outer: string; inner: string | null; clip: string; frame: number; yaw: number;
   pixels: number; view: string; crop: string; count: number; outerLayer: number; innerLayer: number | null;
 }
 interface Report {
+  joints?: JointReport[]; triangleError?: string;
   feedback?: string[]; feedbackBefore?: number;
   focus?: string;
   projectStamp?: string;
@@ -131,6 +134,8 @@ export default function LayerScan({ rigged, selected, strength, task: latest, di
           <Text size="sm">{t('web.scan_scope', report.clips, report.cropped)}</Text>
           {!!report.unseen.length && <Text c="yellow.5">{t('web.scan_unseen',report.unseen.join(', '))}</Text>}
           <Text size="sm" c="dimmed">{t('web.scan_limit')}</Text>
+          {report.triangleError && <Text size="sm" c="yellow.5">{t('web.joint_unchecked')}</Text>}
+          {!!report.joints?.length && <JointReview rows={report.joints}/>}
           {gaps.length > 0 && <>
             <Button size="xs" variant="default" aria-expanded={showOpenings}
               onClick={() => toggleOpenings(v => !v)}>
@@ -155,6 +160,9 @@ export default function LayerScan({ rigged, selected, strength, task: latest, di
           {jumpError && <Alert color="red" role="alert">{jumpError}</Alert>}
           {hits.map((h,i) => <Stack key={h.view} gap={4}>
             <Text fw={600}>{pair(h)}</Text>
+            {h.trianglePairs != null && <Text size="xs" c={h.trianglePairs ? 'orange.4' : 'dimmed'}>
+              {t(h.trianglePairs ? 'web.joint_sample' : 'web.joint_unknown')}
+            </Text>}
             <Group justify="space-between">
               <Text size="sm">{pose(h)}</Text>
               {report.projectStamp && <Button size="compact-xs" variant="light" disabled={changed || disabled || jumping}

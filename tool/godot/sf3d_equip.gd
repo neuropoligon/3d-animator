@@ -2078,6 +2078,8 @@ static func _hide_body(character: Node) -> void:
 		return
 	var lining := {}
 	var cuffs := {}
+	# //#GPT: The exposed upper arm needs a gradual transition only without a separate arm guard.
+	var guard := skel.get_children().any(func(n): return n is MeshInstance3D and n.visible and n.get_meta("sf3d_kind","")=="rerebrace")
 	var armholes := false
 	var boots := {}
 	var greaves := {}
@@ -2086,7 +2088,7 @@ static func _hide_body(character: Node) -> void:
 	var head_weld := {}
 	var guard_head := false
 	var make_band: Callable = character.get_meta("sf3d_lining", Callable())
-	var outfit := [skel.get_instance_id(), make_band]
+	var outfit := [skel.get_instance_id(), make_band, guard]
 	var hide := {}   # (and the pieces' parts out over shown higher ones: _hide_pieces, at the end)
 	var press := {}
 	var weld := {}
@@ -2102,14 +2104,20 @@ static func _hide_body(character: Node) -> void:
 			if cache:
 				outfit.append([node.get_instance_id(), node.get_meta("sf3d_kind", ""), node.has_meta("sf3d_line_cut"),
 					hash(node.get_meta("sf3d_mask")), hash(node.get_meta("sf3d_press", {})), hash(node.get_meta("sf3d_weld", {}))])
-			_add_zone(hide, node.get_meta("sf3d_mask"), node.get_instance_id())
+			var cut: Dictionary = node.get_meta("sf3d_mask")
+			var offsets: Dictionary = node.get_meta("sf3d_press",{})
+			if not guard and node.get_meta("sf3d_kind","")=="pauldron" and not offsets.is_empty():
+				var body := _skin_mesh(character)
+				var local := _relative(character,body).affine_inverse()*_relative(character,skel) if body else Transform3D.IDENTITY
+				offsets=preload("sf3d_arm_rim.gd").relief(skel,offsets,_bone_named,local)
+			_add_zone(hide, cut, node.get_instance_id())
 			if make_band.is_valid():
 				var kind := str(node.get_meta("sf3d_kind", ""))
 				var marked := node.has_meta("sf3d_line_cut")
 				var cuff := kind in ["cuisse","bracer","rerebrace","glove","brayette","hauberk"]
 				if cuff: cuffs.merge(node.get_meta("sf3d_mask"))
 				if marked or cuff or kind in ["greave", "pauldron"]:
-					lining.merge(node.get_meta("sf3d_mask"))
+					lining.merge(cut)
 				# //#GPT: The pauldron cuts the shoulder even after the cuirass comes off.
 				if (marked and kind == "cuirass") or kind == "pauldron":
 					armholes = true
@@ -2117,7 +2125,7 @@ static func _hide_body(character: Node) -> void:
 					boots.merge(node.get_meta("sf3d_mask"))
 				elif kind == "greave":
 					greaves.merge(node.get_meta("sf3d_mask"))
-			_merge_deeper(press, node.get_meta("sf3d_press", {}))   # (under two pressing pieces: the deeper move)
+			_merge_deeper(press, offsets)   # (under two pressing pieces: the deeper move)
 			weld.merge(node.get_meta("sf3d_weld", {}))
 			var c: Dictionary = node.get_meta("sf3d_shoulders", {})
 			if not c.is_empty() and (cap.is_empty() or float(c.get("max", 90.0)) < float(cap.get("max", 90.0))):

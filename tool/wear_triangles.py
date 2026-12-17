@@ -180,7 +180,7 @@ def pairs(left, right):
 
 
 # //#GPT: Report seam length in nominal millimetres, not penetration depth.
-def measure(posed, view, targets):
+def measure(posed, view, targets, observe=None):
     xyz = posed.vertices(view)
     trees = {}
     for first, second in targets:
@@ -193,6 +193,8 @@ def measure(posed, view, targets):
             sa = xyz[posed.pieces[first][a[n:n+32768]]]
             sb = xyz[posed.pieces[second][b[n:n+32768]]]
             _,p,q = crossings(sa,sb)
+            if observe is not None:
+                observe(first,second,p,q)
             total += len(p)
             length += np.linalg.norm(q-p,axis=1).sum()*1750
         yield dict(outer=first,inner=second,segments=total,length=round(length,2))

@@ -15,7 +15,7 @@ FILE = "fit_feedback.json"
 def cache_path(root, project, selected, strength, volume=True):
     digest = hashlib.sha256(json.dumps([sorted(selected), strength, volume, 1]).encode())
     paths = [project/name for name in ("character.glb", "sf3d_equip.gd", "sf3d_wardrobe.gd",
-                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_press.gd", "sf3d_edges.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_head_clearance.gd",
+                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_arm_rim.gd", "sf3d_press.gd", "sf3d_edges.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_head_clearance.gd",
                                       "head_fit.json", "thigh_fit.json")]
     for item in sorted(selected):
         paths.extend(project/("wear_"+item+ext) for ext in (".glb",".mask.json",".clearance.json",".weld.json"))
@@ -65,6 +65,12 @@ def better(before, after):
         def confirmed(report):
             return {(h["index"],h["outer"],h["inner"]) for h in report["triangleChecks"] if h["trianglePairs"]}
         if "triangleChecks" not in after or not confirmed(after).issubset(confirmed(before)):
+            return False
+    if before.get("joints"):
+        def resolved(report):
+            return {(j["outer"],j["inner"],p["index"]) for j in report.get("joints",[])
+                    for p in j["poses"] if p["status"] in ("covered","clear")}
+        if not resolved(before).issubset(resolved(after)):
             return False
     old = {(h["outer"],h["inner"]): h for h in before["hits"]}
     for hit in after["hits"]:
