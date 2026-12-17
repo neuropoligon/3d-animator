@@ -45,13 +45,17 @@ def fit(vertices, joints, marks, locked=(), bend=None):
                 samples.append(bounds[1]-bounds[0])
         if len(samples)==2 and .09*h < span < .36*h and j["neck"][1] - gy > .21*h:
             depth = min(np.mean(samples), .16*h)
-            socket = gy + np.clip(.37*depth, .14*span, .28*span)
+            # //#GPT: The socket sits above the groin. Limit extra elevation
+            # on short torsos and avoid stretching long-legged characters.
+            torso = j["neck"][1]-gy
+            room = np.clip((torso/h-.28)/.05,0,1)
+            socket = gy + np.clip((.37+.11*room)*depth, .14*span, (.28+.04*room)*span)
             root = socket + min(.23*depth, .16*span)
             if root < j["spine"][1]-.012*h and socket < j["spine"][1]-.03*h:
                 old_root = j["hips"][1]
                 put("hips", 1, root)
                 lift = j["hips"][1]-old_root
-                for key, fraction in [("spine", .52), ("spine1", .26), ("spine2", .13)]:
+                for key, fraction in [("spine", .74), ("spine1", .40), ("spine2", .19)]:
                     put(key, 1, j[key][1]+lift*fraction)
                 for side in "LR":
                     key = "upleg_"+side
@@ -82,7 +86,9 @@ def fit(vertices, joints, marks, locked=(), bend=None):
                 if depth and width < .14*h:
                     low,high = depth
                     put(collar,2,np.clip(j[key][2],low+.25*(high-low),high-.25*(high-low)))
-                    put(collar,0,j["neck"][0]+.30*(j[key][0]-j["neck"][0]))
+                    put(collar,0,j["neck"][0]+.33*(j[key][0]-j["neck"][0]))
+                    if j["spine2"][1] < j[key][1] < j["neck"][1]:
+                        put(collar,1,min(j["neck"][1],j[key][1]+.09*width))
             if prefix == "foot":
                 ground = v[:, 1].min()
                 shin = j["leg_"+side][1]-ground
@@ -135,4 +141,42 @@ def refine(v, weights, keys, joints, sizes):
             target = smooth((y+1.00)/1.38)
             pair("hips",thigh,target,.94*back*zone)
             pair("hips","spine",np.ones(len(y)),.73*back*zone*smooth((.63-y)/.28))
+    # //#GPT: Keep the posterior waist attached to the pelvis and let the
+    # shoulder blades slide independently of the centre of the rib cage.
+    if all(k in j for k in ("hips","spine","neck","upleg_L","upleg_R")):
+        hip = j["hips"]
+        height = j["neck"][1]-hip[1]
+        width = abs(j["upleg_L"][0]-j["upleg_R"][0])
+        if height > 1e-8 and .18*height < width < 1.4*height:
+            x,y,z = ((v-hip)/height).T
+            back = smooth((.025-z)/.17)
+            middle = smooth((.64*width-abs(x)*height)/(.30*width))
+            waist = back*middle*smooth((y+.14)/.15)
+            # //#GPT: Cap both thigh weights together across the whole waistband.
+            # The outer hip retains more leg motion than the middle of the back.
+            legs = ("upleg_L","upleg_R")
+            if all(k in sizes and k in keys for k in legs) and "hips" in keys:
+                depth = min(np.mean([sizes[k] for k in legs]),.65*height)
+                if depth > .12*height:
+                    level = (v[:,1]-np.mean([j[k][1] for k in legs]))/depth
+                    side = smooth((abs(x)*height/width-.18)/.30)
+                    cap = smooth((.40+.23*side-.095*back*(1-side)-level)/1.20)
+                    cols = [keys[k] for k in legs]
+                    total = w[:,cols].sum(1)
+                    excess = np.maximum(0,total-cap)*smooth((level+.64)/.30)
+                    ratio = np.divide(excess,total,out=np.zeros_like(total),where=total>0)
+                    w[:,cols] *= 1-ratio[:,None]
+                    w[:,keys["hips"]] += excess
+            rise = (j["spine"][1]-hip[1])/height
+            if rise>.02:
+                pair("hips","spine",np.ones(len(y)),waist*smooth((1.22-y/rise)/.84))
+            if all(k in j for k in ("arm_L","arm_R","spine2")):
+                shoulders = abs(j["arm_L"][0]-j["arm_R"][0])
+                if shoulders>.3*height:
+                    rear = smooth((j["spine2"][2]-v[:,2])/(.12*height))
+                    central = smooth((.43*shoulders-abs(x)*height)/(.22*shoulders))
+                    chest = rear*central*smooth((y-.42)/.24)*smooth((1.04-y)/.13)
+                    for side in "LR":
+                        pair("spine2","shoulder_"+side,np.ones(len(y)),chest)
+                        pair("spine2","arm_"+side,np.ones(len(y)),chest)
     return w

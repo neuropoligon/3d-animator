@@ -26,7 +26,7 @@ func bone(key: String) -> int:
 	return -1
 
 # //#GPT: install before any mask can remove body triangles. Leave the imported resource intact.
-static func install(character: Node) -> Node:
+static func install(character: Node, include_body := true) -> Node:
 	var rig := character as Skeleton3D
 	if not rig:
 		var rigs := character.find_children("*","Skeleton3D",true,false)
@@ -40,9 +40,11 @@ static func install(character: Node) -> Node:
 		return null
 	rig.add_child(driver)
 	rig.set_meta("sf3d_volume_driver",driver)
-	for mi in character.find_children("*","MeshInstance3D",true,false):
-		if mi.skin and not mi.has_meta("sf3d_piece") and mi.get_node_or_null(mi.skeleton)==rig:
-			driver.add_mesh(mi)
+	# //#GPT: A fitted pelvis needs no extra body morph. Mail still needs its own driver.
+	if include_body:
+		for mi in character.find_children("*","MeshInstance3D",true,false):
+			if mi.skin and not mi.has_meta("sf3d_piece") and mi.get_node_or_null(mi.skeleton)==rig:
+				driver.add_mesh(mi)
 	rig.skeleton_updated.connect(driver.drive)
 	driver.drive()
 	return driver

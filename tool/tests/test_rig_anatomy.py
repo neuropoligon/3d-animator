@@ -40,6 +40,22 @@ class AnatomyTest(unittest.TestCase):
         self.assertEqual(fit(self.v, self.j, self.m, bend={"leg_R":-1}), ({}, {}))
         self.assertEqual(fit(self.v[:2], self.j, self.m), ({}, {}))
 
+    # //#GPT: Both legs may contribute at the belt, but must not drag the torso.
+    def test_waist_and_clavicles(self):
+        joints = {**self.j,"arm_L":[.12,.72,0],"arm_R":[-.12,.72,0]}
+        keys = dict(hips=0,upleg_L=1,upleg_R=2,spine=3,spine2=4,shoulder_L=5,hand_L=6)
+        weights = np.array([[.25,.25,.25,.2,0,0,.05],[0,0,0,0,.6,.4,0],
+                            [0,0,0,0,.6,.4,0],[0,1,0,0,0,0,0]],float)
+        points = np.array([[0,.5,-.06],[0,.70,-.06],[.12,.70,-.06],[.08,.28,0]])
+        result = refine(points,weights,keys,joints,dict(upleg_L=.12,upleg_R=.12))
+        self.assertAlmostEqual(result[0,1]+result[0,2],0)
+        self.assertGreater(result[0,0],.85)
+        self.assertAlmostEqual(result[1,5],0)
+        np.testing.assert_array_equal(result[2:],weights[2:])
+        np.testing.assert_allclose(result.sum(1),weights.sum(1))
+        np.testing.assert_array_equal(result[:,6],weights[:,6])
+        self.assertTrue((result>=0).all())
+
     def test_mass_and_locality(self):
         changed, sizes = fit(self.v, self.j, self.m)
         keys = {"hips":0, "upleg_L":1, "leg_L":2, "hand_L":3}

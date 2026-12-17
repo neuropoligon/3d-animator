@@ -244,7 +244,8 @@ for o in meshes:
                 o.vertex_groups[n].add([i], wi / sum(w), "REPLACE")
     # //#GPT: apply joint-relative ramps after fallback and before the four-influence limit.
     if widths:
-        indices = {k: o.vertex_groups[NAMES[k]].index for k in ("hips","spine","upleg_L","upleg_R","leg_L","leg_R","arm_L","arm_R","forearm_L","forearm_R")}
+        # //#GPT: Include clavicles and the upper spine in the shared back correction.
+        indices = {k: o.vertex_groups[NAMES[k]].index for k in ("hips","spine","spine2","shoulder_L","shoulder_R","upleg_L","upleg_R","leg_L","leg_R","arm_L","arm_R","forearm_L","forearm_R")}
         columns = {idx: col for col, idx in enumerate(indices.values())}
         skin = np.zeros((len(o.data.vertices), len(indices)))
         for v in o.data.vertices:

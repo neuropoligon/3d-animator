@@ -105,8 +105,11 @@ func _ready() -> void:
 	_model.set_meta("sf3d_outfit_cache", cache)
 	var players := _model.find_children("*", "AnimationPlayer", true, false)
 	var volume = null
-	if _args.has("lining") and not _args.has("novolume"):
-		volume = preload("res://sf3d_volume.gd").install(_model)
+	# //#GPT: Preserve sleeve and mantle clearance when body corrections are disabled.
+	var body_volume := not _args.has("novolume")
+	var mail: bool = kinds is Dictionary and kinds.values().has("hauberk")
+	if _args.has("lining") and (body_volume or mail):
+		volume = preload("res://sf3d_volume.gd").install(_model,body_volume)
 	for p in pieces:   # (layers.json: the layers set by hand in the editor, by the piece's name)
 		var nm := p.resource_path.get_file().get_basename().trim_prefix("wear_")
 		_worn[nm] = Equip.wear(_model, p, "", float(layers.get(nm, -1.0)) if layers is Dictionary else -1.0, str(kinds.get(nm, "")) if kinds is Dictionary else "")
