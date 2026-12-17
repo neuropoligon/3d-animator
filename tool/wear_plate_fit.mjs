@@ -15,7 +15,9 @@ export function fittedPoint(point,fields) {
     const radial=V.sub(rel,V.mul(field.axis,t));
     const delta=field.shift.map((x,i)=>x+radial[i]*field.gain[i]);
     const b=field.limits;
-    const mix=b?smooth(b[0],b[1],t)*(1-smooth(b[2],b[3],t)):1;
+    let mix=b?smooth(b[0],b[1],t)*(1-smooth(b[2],b[3],t)):1;
+    //#GPT: Match the radial falloff applied to the same contact fields in Godot.
+    if(field.radius>0) mix*=1-smooth(.7*field.radius,field.radius,V.len(radial));
     result=V.add(result,V.mul(delta,mix));
   }
   return result;

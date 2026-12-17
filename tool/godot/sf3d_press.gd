@@ -91,6 +91,11 @@ static func bindings(mi: MeshInstance3D, upper: Dictionary, own: float) -> Dicti
 		if upper.get(item,-INF)<=own: continue
 		for row in source.covers[item]:
 			var key := Vector3i(row[0],row[1],row[2])
+			# //#GPT: A sleeve cut can coexist with a bracer's weight transfer.
+			if row[3]==0 and row[4]==1 and row[5].is_empty():
+				if result.has(key): result[key][1]=1
+				else: result[key]=[0,1,{}]
+				continue
 			if result.has(key) and result[key][0]>=row[3]: continue
 			var mapped := {}
 			for j in row[5].size():
@@ -100,7 +105,7 @@ static func bindings(mi: MeshInstance3D, upper: Dictionary, own: float) -> Dicti
 					mapped.clear()
 					break
 				mapped[bind]=row[6][j]
-			if not mapped.is_empty(): result[key]=[row[3],row[4],mapped]
+			if not mapped.is_empty(): result[key]=[row[3],maxi(row[4],result[key][1] if result.has(key) else 0),mapped]
 	return result
 
 # //#GPT: Transfer normalized weights without changing UVs, morphs or the original garment.
@@ -117,6 +122,9 @@ static func follow_skin(arrays: Array, rules: Dictionary) -> Vector2i:
 	for i in points.size():
 		var row = rules.get(Vector3i((points[i]*10000.0).round()))
 		if row==null: continue
+		if row[0]==0 and row[1]==1:
+			hidden[i]=1
+			continue
 		var amount: float = row[0]
 		var mix := {}
 		for j in stride:

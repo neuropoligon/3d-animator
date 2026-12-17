@@ -40,6 +40,47 @@ def mantle_seat(shell, backing, arm, span, sign):
                  [t*span for t in (-.58,-.32,-.19,.015)],sign)
 
 
+# //#GPT: Provide local relief only under the mantle. A global increase in
+# clearance would raise the shoulders or flatten the entire torso.
+def mantle_contact(kind, v, under, joints, span):
+    from scipy.spatial import cKDTree
+    neck = joints["neck"]
+    tree = cKDTree(under)
+    near = v[tree.query(v)[0] < .05*span]
+    if len(near) < 12:
+        return []
+
+    def local(center, axis, limits, gain, shift, radius):
+        return dict(field(center, axis, gain, np.array(shift)*span,
+                          [t*span for t in limits]), radius=radius*span)
+
+    front = [0,0,1]
+    result = []
+    if kind == "coif":
+        # Ease back a free bib above the sternum without shifting the face.
+        if np.count_nonzero(v[:,2] > neck[2]+.38*span) >= 12:
+            result.append(local(neck,front,[.29,.48,.68,.78],[0,0,0],[0,0,-.056],.44))
+        # Let the middle of the back hem hang down over the tucked collar.
+        if np.count_nonzero(near[:,2] < neck[2]-.20*span) >= 12:
+            result.append(local(neck-[0,.30*span,0],front,[-.55,-.39,-.32,-.22],
+                                [0,0,0],[0,-.014,-.008],.22))
+        return result
+    if np.count_nonzero(near[:,2] < neck[2]-.06*span) >= 12:
+        result.append(local(neck+[0,.02*span,0],front,[-.54,-.31,-.27,-.11],[0,0,0],[0,-.012,.084],.35))
+        result.append(local(neck,[0,1,0],[-.04,.12,.21,.33],[-.04,0,0],[0,-.045,0],.235))
+    for side in ("left","right"):
+        if side+"forearm" not in joints:
+            continue
+        arm = joints[side+"arm"]
+        direction = joints[side+"forearm"] - arm
+        length = np.linalg.norm(direction)
+        if length < 1e-6 or np.count_nonzero(np.linalg.norm(near-arm,axis=1)<.32*span)<12:
+            continue
+        result.append(local(arm,direction/length,[-.17,.01,.17,.33],
+                            [-.06,-.02,-.20],[0,-.007,-.009],.27))
+    return result
+
+
 # //#GPT: Leave the visor aligned with the eyes. Provide room over the coif and near the gorget.
 def fields(kind, inner, v, under, joints):
     span = np.linalg.norm(joints["leftarm"] - joints["rightarm"])
@@ -54,9 +95,9 @@ def fields(kind, inner, v, under, joints):
         if not contact(v,under,span*.6):
             return []
         if kind == "coif":
-            return [band("neck",.01,.065,.004,[-.60,-.28,.01,.14])]
+            return [band("neck",.01,.065,.004,[-.60,-.28,.01,.14])] + mantle_contact(kind,v,under,joints,span)
         if kind == "hauberk":
-            return [band("neck",-.02,-.085,-.045,[-.45,-.18,.06,.24])]
+            return [band("neck",-.02,-.085,-.045,[-.45,-.18,.06,.24])] + mantle_contact(kind,v,under,joints,span)
         return [band("hips",-.09,-.145,0,[-.60,-.32,.2,.4])]
     if kind == "helmet":
         if not contact(v, under, span * .6):

@@ -1554,6 +1554,10 @@ static func _profile_offset(profiles: Array, v: Vector3) -> Vector3:
 				if limits != null:
 					change *= smoothstep(limits[0],limits[1],distance) * (1.0-smoothstep(limits[2],limits[3],distance))
 				# //#GPT: Summing independent smooth fields avoids a crease where their magnitudes cross.
+				# //#GPT: Confine shoulder and nape adjustments to the sampled joint.
+				if piece.has("radius"):
+					var radius: float = piece.radius
+					change *= 1.0-smoothstep(radius*.7,radius,radial.length())
 				correction += change
 			continue
 		var t: float = (v.y - p.start) / p.step

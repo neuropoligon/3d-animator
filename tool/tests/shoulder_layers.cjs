@@ -69,3 +69,13 @@ test('collar slide keeps the previous correction and limits the additional shift
     assert.ok(Math.abs(Math.hypot(...run(row(.4),.10))-.14)<1e-8);
   }
 });
+
+//#GPT: Local pressure must not cross over to the opposite shoulder.
+test('mail relief tapers along and around the axis', async()=>{
+  const {fittedPoint}=await import('../wear_plate_fit.mjs');
+  const fields=[{center:[0,0,0],axis:[0,0,1],shift:[0,0,.05],gain:[0,0,0],side:0,radius:1,limits:[-2,-1,1,2]}];
+  assert.deepEqual(fittedPoint([0,0,0],fields),[0,0,.05]);
+  assert.deepEqual(fittedPoint([1,0,0],fields),[1,0,0]);
+  assert.ok(Math.abs(fittedPoint([.85,0,0],fields)[2]-.025)<1e-8);
+  assert.deepEqual(fittedPoint([0,0,2],fields),[0,0,2]);
+});

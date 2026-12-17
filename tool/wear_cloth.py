@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 import glb_edit as ge
 
-COVERS = {"undercloth":{"cuirass","bracer","rerebrace"},
+COVERS = {"undercloth":{"cuirass","bracer","rerebrace","hauberk"},
           "trousers":{"cuisse","greave"}}
 
 
@@ -104,7 +104,67 @@ def span(points, shell, joints, pair):
     return margin
 
 
-# //#GPT: One map per lower and upper item. Rest positions survive Godot vertex reordering.
+# //#GPT: Mask only the inside of a measured mail sleeve. Keep the elbow and
+# the last strip near the cuff intact, even if it projects onto the torso.
+def sleeve_core(points, faces, normal, shell, joints, height):
+    cover = np.zeros(len(points), bool)
+    if not all(name in joints for name in ("leftarm", "rightarm")):
+        return cover
+    span = np.linalg.norm(joints["leftarm"] - joints["rightarm"])
+    if span < 1e-6 or not len(shell["F"]):
+        return cover
+    vertices = shell["V"]
+    tree = cKDTree(vertices)
+    for side in ("left", "right"):
+        if side+"forearm" not in joints:
+            continue
+        shoulder = joints[side+"arm"]
+        arm = joints[side+"forearm"] - shoulder
+        length = np.linalg.norm(arm)
+        if length < 1e-6:
+            continue
+        axis = arm / length
+        along = (vertices - shoulder) @ axis
+        radius = np.linalg.norm(vertices - shoulder - along[:, None]*axis, axis=1)
+        ring = along[(radius < .34*span) & (along > .10*length) & (along < length)]
+        if len(ring) < 24:
+            continue
+        end = min(.81*length, np.percentile(ring, 98) - .07*length)
+        if end < .16*length:
+            continue
+        t = (points - shoulder) @ axis
+        radial = points - shoulder - t[:, None]*axis
+        r = np.linalg.norm(radial, axis=1)
+        ids = np.flatnonzero((t > -.30*length) & (t < end) & (r > .095*span) & (r < .34*span))
+        # The underside of the arm opens when aiming. Keep fabric in
+        # the axilla where the arm and torso rotate in different frames.
+        pit = (radial[ids,1] < -.155*span) & (abs(radial[ids,2]) < .065*span)
+        ids = ids[(t[ids] > .48*length) | ~pit]
+        ids = ids[tree.query(points[ids])[0] < .028*span]
+        if not len(ids):
+            continue
+        # The sleeve has two skins. Cast outward from the arm, and also
+        # along the body normal at the bend to avoid the opposite sleeve.
+        ray = radial[ids] / r[ids, None]
+        hits, _ = covered(shell, points[ids], ray, height)
+        support, _ = covered(shell, points[ids], normal[ids], height)
+        # Small penetrations at the seam can put the ray origin just
+        # outside both mail surfaces. Require support on adjacent rays.
+        _, seam = covered(shell, points[ids] - ray*.015*span, ray, height)
+        cover[ids] |= hits | support | seam
+    # A long triangle may bridge an opening despite having covered corners.
+    inside = faces[cover[faces].all(axis=1)]
+    tri = points[inside]
+    long = np.linalg.norm(tri-np.roll(tri,1,axis=1),axis=2).max(1) > .022*height
+    if long.any():
+        mid = (tri[long]+np.roll(tri[long],1,axis=1))*.5
+        samples = np.concatenate([mid,tri[long].mean(1,keepdims=True)],axis=1)
+        missing = tree.query(samples)[0].max(1) > .028*span
+        cover[inside[long][missing].ravel()] = False
+    return cover
+
+
+# //#GPT: A mail layer contributes reversible visibility only, not a second set of skin weights.
 def garment(path, body, covers, kinds):
     from wear_rim_fit import geometry
     from wear_gap_probe import AXES
@@ -119,6 +179,16 @@ def garment(path, body, covers, kinds):
     dist = np.linalg.norm(xyz-points,axis=1)
     rows = {}
     for name,upper in covers.items():
+        if kinds[name] == "hauberk":
+            doc, _, shells = ge.load(upper)
+            mask = np.zeros(len(points), bool)
+            for shell in shells:
+                mat = shell["p"].get("material")
+                if mat is not None and doc["materials"][mat].get("name","").endswith("_mail"):
+                    mask |= sleeve_core(points,faces,n,shell,joints,height)
+            if mask.any():
+                rows[name] = [[*key.tolist(),0,1,[],[]] for key in keys[mask]]
+            continue
         mask = upper.with_suffix(".mask.json")
         if not mask.is_file(): continue
         records = json.loads(mask.read_bytes())
