@@ -6279,6 +6279,29 @@ function capClearancePreview(c) {
 //#GPT: display the same elbow clearance that is exported per copy.
 //#GPT: Share motion limits with the generator while preserving manual mesh adjustments.
 var wearGuide;
+//#GPT: Use the same non-accumulating placement for display, picking and Blender.
+function wearAligned(){
+  const mats=wearMatrices();
+  if(!wearGapEligible()||wear.autoGap===false||wear.autoAxis===false||wear.pca?.cap||
+     !window.SF3DAxis||!window.SF3DGap||handlesAll().some(({h})=>h.d.lengthSq()>0))return mats;
+  const cache=wear.axisCache||= {};
+  for(const c of mats){
+    const {L,M}=c;
+    if(!L)continue;
+    const um=underMesh(L),gap=wearGapDist(L);
+    const key=[wear.ver,L.underKey,gap,...M.elements].join(',');
+    if(cache[c.side]?.key!==key||cache[c.side].L!==L){
+      const matrix=SF3DAxis.ready(THREE,wear.parts,M,L,(t,a,o,d)=>{
+        const r=skinAt(L,t,a);
+        return r>0&&um?Math.max(r,underOuter(um,o,d,r,L.r)||0):r;
+      },gap);
+      cache[c.side]={key,L,matrix};
+    }
+    c.M=cache[c.side].matrix.clone();
+  }
+  return mats;
+}
+//#GPT: Apply the rigid correction before local clearance.
 function wearDraw() {
   if (wear && DATA.rigged && !wearGuide) wearGuide=window.SF3DFitGuide?.mount({
     THREE,scene,rigged:DATA.rigged,ready:true,
@@ -6293,10 +6316,11 @@ function wearDraw() {
       if(part==='ready'||part==='belt')delete p.wGap;
       const roots=wearGroup.children.filter(g=>g.isGroup),skins=new Map();
       if(part==='ready')for(const root of roots)root.children.forEach((m,i)=>skins.set(m,wear.parts[i]?.skin));
-      return {kind,ready:true,gapBlocked:wear.gapBlocked,autoGap:wearGapEligible()?wear.autoGap!==false:null,p,roots,skins,
+      return {kind,ready:true,gapBlocked:wear.gapBlocked,autoAxis:wear.autoAxis!==false,autoGap:wearGapEligible()?wear.autoGap!==false:null,p,roots,skins,
         layers:wearOthers.children.filter(g=>wear.under?.has(g.userData.item))
           .map(g=>({id:g.userData.item,kind:items[g.userData.item],roots:[g]}))};
     },
+    setAxis:on=>{wear.autoAxis=on;$('wPreview').checked=true;wearEdited();wearHistCommit()},
     setGap:on=>{wear.autoGap=on;$('wPreview').checked=true;wearEdited();wearHistCommit()},
     fix:values=>{
       for(const [id,value] of Object.entries(values)){
@@ -6311,7 +6335,7 @@ function wearDraw() {
   wearGuide?.schedule();
   for (const g of [...wearGroup.children]) { wearGroup.remove(g); if (g.isPoints) g.geometry.dispose(); }
   if (!wear) return;
-  const mats = wearMatrices();
+  const mats = previewOn()?wearAligned():wearMatrices();
   if (wear.elbowGuard || wear.fitWidth) for (const c of mats) if (c.L) c.geos = capClearancePreview(c);
   if (previewOn()) for (const c of mats) if (c.L && !c.geos) { const g = fitPreview(c); if (g) c.geos = g; }   // («Показать прилегание»)
   for (const { M, geos } of mats) {
@@ -6691,10 +6715,11 @@ function ringUi() {   // the sliders show the selected opening (and only while t
   $('wRingS').value = g ? g.s : 0; $('wRingB').value = g ? g.b : .6; $('wRingSym').checked = g ? g.sym : true;
   $('wRing').classList.toggle('on', !!(wear && wear.ringMode));
 }
+//#GPT: Keep axis selection consistent with the preview.
 function wearPick(e) {   // a click on the first copy: an existing point (by screen distance) or a new one on the surface
   if (isSkelMode()) { $('wStatus').textContent = '{{js:ed.points_are_for_a_piece_on_one_body}}'; return; }
   const rc = canvas.getBoundingClientRect();
-  const mats = wearMatrices();
+  const mats = previewOn()?wearAligned():wearMatrices();
   // (an existing point under the cursor: the one on the near side first - one behind the piece lies under it too)
   let got = null;
   for (let c = 0; c < mats.length; c++) {
@@ -6741,8 +6766,9 @@ function wearSelect(i, copy = wear.selCopy || 0, tw = false) {
 }
 // a fitting as it is now: what «Сохранить» writes to <stem>_wear_<item>.fit.json and «Открыть» puts back
 //#GPT: retain the guard across undo and saved fittings.
+//#GPT: Keep axis selection consistent with the preview.
 function wearState() {
-  const st = { autoGap:wear.autoGap!==false, part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
+  const st = { autoAxis:wear.autoAxis!==false,autoGap:wear.autoGap!==false, part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
                off: (wear.off || new V3()).toArray(), q: wearHelper.quaternion.toArray(), sc: wearHelper.scale.toArray(),
                fit: Object.fromEntries(Object.entries(wear.fit || {}).map(([k, m]) => [k, Array.from(m.elements)])),
                handles: wear.handles.map((h) => ({ p: h.p.toArray(), d: h.d.toArray(), r: h.r })),
@@ -6755,7 +6781,9 @@ function wearState() {
   return st;
 }
 //#GPT: legacy fittings keep their original length until explicitly refitted.
+//#GPT: Keep axis selection consistent with the preview.
 function wearRestore(st) {
+  wear.autoAxis=st.autoAxis!==false;
   wear.autoGap=st.autoGap!==false;
   $('wPart').value = st.part; $('wSide').value = st.side; $('wMirror').checked = st.mirror !== false;
   wear.under = st.under ? new Set(st.under) : null;
@@ -7208,6 +7236,7 @@ async function wearRequest() {   // the piece, where it sits and how to fit it: 
   return wearRequestLimb(L, mid, boneOf);
 }
 //#GPT: pass each shoulder's own joint limits to the fitter.
+//#GPT: Keep axis selection consistent with the preview.
 function wearRequestLimb(L, mid, boneOf) {
   return { item: wear.item, glb: wear.b64, auto_gap:!!wearGapEligible()&&wear.autoGap!==false&&!!window.SF3DGap, offset: wv('wGap') * .5 * L.r, conform: wv('wConform'), rigidity: wv('wRigid'),
            wall: { k: wv('wWall'), mid: wear.pca.mid.toArray(), axis: wear.pca.axis.toArray() },
@@ -7217,7 +7246,7 @@ function wearRequestLimb(L, mid, boneOf) {
            replace: replaceOn(),   // («Заменить стопу»: put on as placed, the foot under it taken away whole)
            head_hide: headHideOn() ? headFace() : null,   // («Закрытый шлем»: the ears and the head under it out of the way)
            bend: (() => { const b = bootBendParams(); return b ? { a: b.a.toArray(), up: b.up.toArray(), u: b.u.toArray() } : null; })(),
-           placements: wearMatrices().map((p) => ({ side: mid ? 'C' : p.side, matrix: Array.from(p.M.elements), bone: boneOf(p.side),
+           placements: wearAligned().map((p) => ({ side: mid ? 'C' : p.side, matrix: Array.from(p.M.elements), bone: boneOf(p.side),
                                                     follow: $('wPart').value === 'boot' ? 'down' : 'up',
                                                     ...(wear.pca.cap ? { weights: capWeights(p.side), elbow_guard: capClearanceSpec(p.side), joint: p.L.A.toArray(), r: p.L.r,
                                                         ...(capBent() ? { split: { axis: p.L.u.toArray(), r0: .5 * p.L.r, r1: 1.5 * p.L.r, bone: PBNAME['arm_' + p.side] } } : {}) }
@@ -7231,7 +7260,7 @@ async function wearApply() {
   // a pauldron much under the skin: Blender pushes it out whole (rigid), and it comes out tilted - said before (the
   // user's, at «Масштаб» 0.61: 40 % of its inner wall under the shoulder's skin, its result 6 mm off, tilted to the neck)
   if (wear.pca && wear.pca.cap && !$('wAsIs').checked) {   // (as it is: nothing is pushed - no warning)
-    const st = wearMatrices().filter((c) => c.L).map((c) => wearNodeStats(c)), n = st.reduce((a, x) => a + x.n, 0);
+    const st = (previewOn()?wearAligned():wearMatrices()).filter((c) => c.L).map((c) => wearNodeStats(c)), n = st.reduce((a, x) => a + x.n, 0);
     const under = n ? Math.round(100 * st.reduce((a, x) => a + x.under, 0) / n) : 0;
     if (under > 20 && !confirm('{{js:ed.cap_under_q}}'.replace('{0}', under))) return;
   }

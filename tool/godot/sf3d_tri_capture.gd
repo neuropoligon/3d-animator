@@ -26,6 +26,7 @@ void fragment(){
 var batches := []
 var surfaces := []
 var cameras := []
+var bind_points := PackedVector3Array()
 var total := 0
 var supported := true
 
@@ -64,6 +65,7 @@ func add(mi: MeshInstance3D, item: int, stream: FileAccess) -> void:
 		mesh.surface_set_material(mesh.get_surface_count()-1,mat)
 		var label := mi.mesh.surface_get_material(s)
 		surfaces.append([item,total,count,ids.size(),label.resource_name if label else ""])
+		bind_points.append_array(arrays[Mesh.ARRAY_VERTEX])
 		total+=count
 		batches.append([src,mat])
 	if not mesh.get_surface_count(): return
@@ -118,7 +120,12 @@ func save(room, viewport, output: String, frame: int) -> bool:
 	cam.cull_mask=original
 	return true
 
+# //#GPT: Map posed triangle IDs back to the same mesh in bind space for the SF3D fitter.
 func finish(output: String) -> void:
+	var bind_file := FileAccess.open(output.path_join("bind.bin"),FileAccess.WRITE)
+	if bind_file:
+		bind_file.store_buffer(bind_points.to_byte_array())
+		bind_file.close()
 	var stream := FileAccess.open(output.path_join("triangles.json"),FileAccess.WRITE)
 	stream.store_string(JSON.stringify({"surfaces":surfaces,"cameras":cameras,"vertices":total}))
 	stream.close()

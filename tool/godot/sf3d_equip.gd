@@ -1449,7 +1449,7 @@ const PRESSING := ["cuirass", "cuisse", "rerebrace", "bracer", "greave", "pauldr
 const PRESS_REACH := 0.04   # of the body's height: a cloth vertex this near a pressed skin vertex moves as it
 
 
-# //#GPT: Carry fitted hip coverage into the garment displacement cache.
+# //#GPT: Compress thin shirts only at rigid shell samples. Keep soft layers independent.
 static func _press_cloth(skel: Node) -> void:
 	var guards := false
 	var pressers := []   # [its layer, its moves] of each shown pressing piece
@@ -1464,7 +1464,7 @@ static func _press_cloth(skel: Node) -> void:
 		if k=="brayette" and node.visible: guards=true
 		if k in PRESSING and node.visible and not (node.get_meta("sf3d_press", {}) as Dictionary).is_empty():
 			pressers.append([float(node.get_meta("sf3d_layer", LAYER.get(k, 0.0))), node.get_meta("sf3d_press"),
-					node.get_meta("sf3d_press_reach", {})])
+					node.get_meta("sf3d_press_reach", {}), k])
 		if k in PRESSED_UNDER:
 			cloth.append(node)
 	if cloth.is_empty():
@@ -1478,9 +1478,17 @@ static func _press_cloth(skel: Node) -> void:
 		var own := float(mi.get_meta("sf3d_layer", LAYER.get(String(mi.get_meta("sf3d_kind")), 0.0)))
 		var press := {}
 		var press_reach := {}
+		var thin_zone := {}
+		var soft_zone := {}
 		for p in pressers:
 			if float(p[0]) > own:
 				_merge_deeper(press, p[1], press_reach, p[2])
+				if mi.get_meta("sf3d_kind")=="undercloth":
+					if p[3] in ["cuirass","pauldron","rerebrace","bracer"]:
+						thin_zone.merge(p[1])
+					else:
+						soft_zone.merge(p[1])
+		for sample in soft_zone: thin_zone.erase(sample)
 		var out: Mesh = src
 		# //#GPT: Prevent nearest skin samples from tearing adjacent mail links apart.
 		var gain := -1.0
@@ -1496,11 +1504,11 @@ static func _press_cloth(skel: Node) -> void:
 					var top: Vector3 = inv*skel.get_bone_global_rest(hip).origin
 					var end: Vector3 = inv*skel.get_bone_global_rest(knee).origin
 					fade=Vector2(lerpf(top.y,end.y,0.82),lerpf(top.y,end.y,0.42))
-			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash(),gain,fade]
+			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash(),gain,fade,thin_zone.hash()]
 			if mi.get_meta("sf3d_press_key", []) == key:   # (the same mesh under the same presses: pressed already)
 				out = mi.get_meta("sf3d_press_done")
 			else:
-				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade)
+				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade,thin_zone)
 				mi.set_meta("sf3d_press_key", key)
 				mi.set_meta("sf3d_press_done", out)
 		mi.set_meta("sf3d_press_src", src)
@@ -1549,12 +1557,19 @@ static func _profile_offset(profiles: Array, v: Vector3) -> Vector3:
 ## twice. No file: nothing happens (the pieces made before this stay as they were).
 # //#GPT: clearance belongs to a pair. Restore the pressed mesh when its outer layer comes off.
 # //#GPT: Use the tested radial allowance only for the exact visible outfit.
+# //#GPT: Replay the verified SF3D patch with a smooth boundary in bind space.
 static func _fit_allowance(point: Vector3, axes: Array) -> Vector3:
 	var best := INF
 	var move := Vector3.ZERO
 	for axis in axes:
 		var rel: Vector3 = point - axis[0]
 		var radial: Vector3 = rel - axis[1] * rel.dot(axis[1])
+		if axis.size() >= 5:
+			var dist: float = point.distance_squared_to(axis[3]) / (axis[4]*axis[4])
+			if dist < 1.0 and dist < best:
+				best = dist
+				move = radial.normalized() * axis[2] * (1.0-dist)*(1.0-dist)
+			continue
 		if radial.length_squared() < best:
 			best = radial.length_squared()
 			move = radial.normalized() * axis[2]
@@ -1599,7 +1614,11 @@ static func _apply_clearance(skel: Node) -> void:
 		var path := src.get_basename() + ".clearance.json"
 		var axes := []
 		for row in allowances.get(src.get_file().get_basename().trim_prefix("wear_"), []):
-			axes.append([Vector3(row[0],row[1],row[2]), Vector3(row[3],row[4],row[5]), row[6]])
+			var rule := [Vector3(row[0],row[1],row[2]), Vector3(row[3],row[4],row[5]), row[6]]
+			if row.size() >= 11:
+				if row[10] <= 0: continue
+				rule.append_array([Vector3(row[7],row[8],row[9]),row[10]])
+			axes.append(rule)
 		var data = null
 		var edges = preload("sf3d_edges.gd").prepare(mi,skel,neighbours,_bone_named) if skel is Skeleton3D else null
 		if not FileAccess.file_exists(path):
@@ -1755,7 +1774,9 @@ static func _skin_mesh(character: Node) -> MeshInstance3D:
 # `full` (a cloth mesh; `xf` its places into the skin mesh's) with each vertex moved as the nearest pressed skin place
 # within `reach` (a grid of cells that size over the pressed places)
 # //#GPT: Keep original positions for smoothing pressure on the garment topology.
-static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO) -> Mesh:
+# //#GPT: Close air pockets under active armour separately from the original skin displacement.
+static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO, thin_zone := {}) -> Mesh:
+	var thin := not thin_zone.is_empty()
 	var maxr := reach
 	for v in reach_map.values():
 		maxr = maxf(maxr, float(v))
@@ -1770,7 +1791,7 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 		var c := Vector3i((at / cell).floor())
 		if not grid.has(c):
 			grid[c] = []
-		grid[c].append([at, press[k], float(reach_map.get(k, 0.0))])
+		grid[c].append([at, press[k], float(reach_map.get(k, 0.0)), thin_zone.has(k)])
 	lo -= Vector3.ONE * maxr
 	hi += Vector3.ONE * maxr
 	var back := xf.basis.inverse()
@@ -1783,6 +1804,7 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 		var arrays := full.surface_get_arrays(s)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		if gain>=0.0: verts=verts.duplicate()
+		var target := verts.duplicate() if thin else PackedVector3Array()
 		for i in verts.size():
 			var p := xf * verts[i]
 			if p.x < lo.x or p.y < lo.y or p.z < lo.z or p.x > hi.x or p.y > hi.y or p.z > hi.z:
@@ -1790,6 +1812,8 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 			var c := Vector3i((p / cell).floor())
 			var best := INF
 			var d = null
+			var skin := p
+			var fitted := false
 			for dx in [-1, 0, 1]:
 				for dy in [-1, 0, 1]:
 					for dz in [-1, 0, 1]:
@@ -1799,8 +1823,13 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 							if q < r * r and q < best:
 								best = q
 								d = e[1]
+								skin = e[0]
+								fitted = e[3]
 			if d != null:
 				verts[i] += back * (d as Vector3)
+				if thin: target[i]=verts[i]+back*preload("sf3d_press.gd").thin_shift(p,skin,d,reach) if fitted else verts[i]
+		if thin and full.surface_get_primitive_type(s)==Mesh.PRIMITIVE_TRIANGLES:
+			preload("sf3d_press.gd").apply_thin(verts,target,arrays[Mesh.ARRAY_INDEX])
 		if gain>=0.0 and full.surface_get_primitive_type(s)==Mesh.PRIMITIVE_TRIANGLES:
 			preload("sf3d_press.gd").relax(arrays[Mesh.ARRAY_VERTEX],verts,arrays[Mesh.ARRAY_INDEX],gain,fade)
 		arrays[Mesh.ARRAY_VERTEX] = verts

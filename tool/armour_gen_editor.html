@@ -2288,6 +2288,7 @@ function hull2(pts) {   // the convex hull of 2D points [x, y], in order round
   return lo.slice(0, -1).concat(hi.slice(0, -1));
 }
 const COIF_SAG = .7;   // how much of the air under the hull a coif's mail falls in by (1: onto the body)
+//#GPT: Relax the hood below the neck while retaining the face and the rear seam.
 function mailCoif(p) {
   const J = (k) => joint(k), HJ = J('head'), NK = J('neck'), aL = J('arm_L'); if (!HJ || !NK || !PB.head) return [];
   const H = HEIGHT, D = THREE.MathUtils.degToRad, eyes = ['eye_L', 'eye_R'].map(J).filter(Boolean);
@@ -2405,6 +2406,13 @@ function mailCoif(p) {
       if (c && c.d < need) for (const [jj, ii] of [[j, i], [j + 1, i], [j, i + 1], [j + 1, i + 1]]) P[jj][ii].o.addScaledVector(c.n, need - c.d);
     }
   }
+  const capeRows=Array.from({length:NV+1},(_,i)=>P.slice(0,NT).map((col,j)=>{
+    const o=col[i].o;
+    return {p:o,free:inner(j,i)?1-smooth(NK.y-.02*H,NK.y+.035*H,o.y):0,
+      gap:need,w:wOf(o),edge:i===NV};
+  }));
+  window.SF3DMail?.relax(capeRows,true,o=>clearanceAt(bodyGeo,o),MM(7));
+  for(let i=0;i<=NV;i++)P[NT][i].o.copy(P[0][i].o);
   // UVs: down each line (the length), round each row from the front's middle; over the crown flat from above (round
   // it, the rings drawn in to a point there - a whirl)
   const jF = NT / 2, uvs = P.map(() => new Array(NV + 1).fill(0).map(() => [0, 0]));
@@ -2413,6 +2421,8 @@ function mailCoif(p) {
     for (let j = jF + 1; j <= NT; j++) uvs[j][i][0] = uvs[j - 1][i][0] + P[j][i].o.distanceTo(P[j - 1][i].o) / U;
     for (let j = jF - 1; j >= 0; j--) uvs[j][i][0] = uvs[j + 1][i][0] - P[j][i].o.distanceTo(P[j + 1][i].o) / U;
   }
+  //#GPT: Preserve the ring count across the shoulder rows instead of shearing the rear seam.
+  window.SF3DMail?.alignUV(uvs,P.map(col=>col.map(q=>q.o)),NK.y,H);
   // the opening's rim: the edges between a face cell and a shown one chained into one loop, its points then spread
   // evenly along the opening's outline as seen from the front (the oval over the chin's line, its sides on down to the
   // point under the chin), each keeping its depth - a smooth oval, not the cells' staircase
@@ -2463,7 +2473,7 @@ function mailCoif(p) {
   const capY = E.y + .55 * d;
   for (let j = 0; j <= NT; j++) for (let i = 0; i <= NV; i++) { const q = P[j][i].o; if (q.y > capY) uvs[j][i] = [(q.x - O.x) / U, (q.z - O.z) / U]; }
 
-  const V = P.map((col, j) => col.map((q, i) => { const w = { direct: wOf(q.o) }, A = q.o.clone(); return [acc.vert(A.clone().addScaledVector(q.n, thm), uvs[j][i][0], uvs[j][i][1], w), acc.vert(A, uvs[j][i][0], uvs[j][i][1], w)]; }));
+  const V = P.map((col, j) => col.map((q, i) => { const cell=capeRows[i][j%NT], w = { direct: cell.free?cell.w:wOf(q.o) }, A = q.o.clone(); return [acc.vert(A.clone().addScaledVector(q.n, thm), uvs[j][i][0], uvs[j][i][1], w), acc.vert(A, uvs[j][i][0], uvs[j][i][1], w)]; }));
   for (let j = 0; j < NT; j++) for (let i = 0; i < NV; i++) {
     if (faceCell[j][i]) continue;
     const o = [V[j][i][0], V[j][i + 1][0], V[j + 1][i + 1][0], V[j + 1][i][0]], n = [V[j][i][1], V[j + 1][i][1], V[j + 1][i + 1][1], V[j][i + 1][1]];
@@ -6330,6 +6340,7 @@ function cloak(p) {
 // and the top of the chest and the back, longer before and behind (a point); over the shoulders down to the arm's
 // root (in the rest pose the arm goes out from there). Rays from inside the upper chest out to the skin, at each
 // angle round from the neck's foot down so far along the skin; its rings in its UVs at the size of the rest of the mail
+//#GPT: Soften the shoulder transition and retain the opening between the buckles.
 function pelerine(p) {
   const N = joint('neck'), aL = joint('arm_L'), aR = joint('arm_R'), chest = PB.spine2 || PB.spine1; if (!N || !aL || !aR || !chest) return [];
   const H = HEIGHT, D = THREE.MathUtils.degToRad, Cz = (joint('spine2') || N).z;
@@ -6411,6 +6422,16 @@ function pelerine(p) {
   // sheared by the rows' lengths), down from the height of the neck's foot (its top edge is higher at the throat than
   // at the sides: from there each line's rings would start at another height - stripes)
   const cols = Array.from({ length: NT - 1 }, (_, k) => k + 1), jF = NT / 2;
+  const sample=weigher('cloak',chest,.15);
+  const cloth=base.map((row,i)=>cols.map(j=>{
+    const q=row[j];
+    return {p:q.X,w:sample(q.f),gap,free:Math.min(1,i/2,(j-1)/3,(NT-1-j)/3),
+      edge:i===nv-1,blocked:x=>{
+        const dir=x.clone().sub(C),r=dir.length(),hit=castOuter(C,dir.normalize(),.6*H);
+        return hit&&hit.distance<r+2*thm;
+      }};
+  }));
+  window.SF3DMail?.relax(cloth,false,x=>clearanceAt(bodyGeo,x),MM(6));
   const vAt = base.map(() => new Array(NT).fill(0)), uAt = base.map(() => new Array(NT).fill(0));
   for (let i = 1; i < nv; i++) for (let j = 0; j < NT; j++) vAt[i][j] = vAt[i - 1][j] + base[i][j].X.distanceTo(base[i - 1][j].X);
   for (let j = 0; j < NT; j++) {   // where each line passes the neck's foot
@@ -6426,10 +6447,13 @@ function pelerine(p) {
     for (let j = jF + 1; j < NT; j++) uAt[i][j] = uAt[i][j - 1] + base[i][j].X.distanceTo(base[i][j - 1].X);
     for (let j = jF - 1; j >= 0; j--) uAt[i][j] = uAt[i][j + 1] - base[i][j].X.distanceTo(base[i][j + 1].X);
   }
-  const acc = new Acc(); acc.w = weigher('cloak', chest, .3);   // (the skin's under it: over a shoulder the arm's too)
+  // Match ring counts down the shoulders. The rear opening remains a physical slit.
+  const widths=uAt.map(row=>row[NT-1]-row[1]),size=widths.slice().sort((a,b)=>a-b)[nv>>1];
+  for(let i=0;i<nv;i++)if(widths[i]>0)for(const j of cols)uAt[i][j]*=size/widths[i];
+  const acc = new Acc(); acc.w = f=>f?.w||sample(f);   // (the skin's under it: over a shoulder the arm's too)
   const rows = Array.from({ length: nv }, (_, i) => i);
   solid(acc, rows, cols, false, (i, j, sd) => base[i][cols[j]].X.clone().addScaledVector(base[i][cols[j]].d, sd * thm), MAIL, 'mail',
-    (i, j) => [uAt[i][cols[j]] / U, -vAt[i][cols[j]] / U], (i, j) => base[i][cols[j]].f);
+    (i, j) => [uAt[i][cols[j]] / U, -vAt[i][cols[j]] / U], (i, j) => cloth[i][j]);
   // the straps across the opening: riveted a little in from each edge, a buckle on the middle
   const sw = MM(5), out = thm + MM(1.2);
   for (const t of p.coifCape ? [] : [.18, .6]) {   // (a coif's cape: one with its hood)
@@ -7656,9 +7680,14 @@ function buildPiece(kind, sides, p) {
     if(TUBED.includes(kind)&&p.auto_gap!==false&&window.SF3DGap){
       const ceil=P.ceil(),cost=UNDER_T*P.R+.01*P.R;
       const support=P.skin.map((row,i)=>row.map((r,j)=>P.measured[i][j]?r:null));
-      P.inner=SF3DGap.solve(P.inner,support,p.gap*P.R,{times:P.ts,onConflict:()=>{gapBlocked=true},
-        ceiling:ceil?.map((row,i)=>row.map((r,j)=>Math.min(r,row[(j+1)%row.length],row[(j+row.length-1)%row.length],
-          ceil[Math.max(0,i-1)][j],ceil[Math.min(ceil.length-1,i+1)][j])-cost))});
+      const ceiling=ceil?.map((row,i)=>row.map((r,j)=>Math.min(r,row[(j+1)%row.length],row[(j+row.length-1)%row.length],
+          ceil[Math.max(0,i-1)][j],ceil[Math.min(ceil.length-1,i+1)][j])-cost));
+      if(p.auto_axis!==false&&window.SF3DAxis){
+        const protect=kind==='greave'&&under&&[...WORN].some(([id,w])=>
+          w.on&&!isOuter(w)&&/^(trousers|wraps|undercloth)/.test(w.piece||id));
+        P.inner=SF3DAxis.profile(P.inner,support,P.ts,limb.len,p.gap*P.R,ceiling,protect);
+      }
+      P.inner=SF3DGap.solve(P.inner,support,p.gap*P.R,{times:P.ts,onConflict:()=>{gapBlocked=true},ceiling});
     }   // (a bracer, a greave, a cuisse, a rerebrace: their own smooth tube, the limb hidden in it)
     const acc = new Acc(); acc.w = weigher(fam, PB[P0.joints[2] + '_' + side], p.rigidity);
     const mid = look(limb, side), R = P.R, thick = p.thickness * R;
@@ -12222,8 +12251,9 @@ try {
   await loadCharacter();
   //#GPT: Use the same enabled layers and preview geometry as the generator.
   guide = window.SF3DFitGuide?.mount({THREE, scene, rigged:DATA.rigged,
+    setAxis:on=>{S.p.auto_axis=on;changed('fit')},
     setGap:on=>{S.p.auto_gap=on;changed('fit')},
-    get:()=>({kind:S.idle?null:S.piece,gapBlocked,autoGap:TUBED.includes(S.piece)?S.p.auto_gap!==false:null,p:S.p,sides:[...S.sides],
+    get:()=>({kind:S.idle?null:S.piece,gapBlocked,autoAxis:S.p.auto_axis!==false,autoGap:TUBED.includes(S.piece)?S.p.auto_gap!==false:null,p:S.p,sides:[...S.sides],
       roots:!lastBuild?[]:isMade()?[helmetObj].filter(Boolean):[pieceGroup],
       layers:[...WORN].filter(([id,w])=>w.on&&id!==itemName()&&layerOf(w))
         .map(([id,w])=>({id,kind:w.piece,roots:[w.root]}))}),

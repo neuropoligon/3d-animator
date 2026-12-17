@@ -48,6 +48,18 @@ def restore(root, project, selected, strength, volume=True):
             logging.warning("Invalid motion feedback: %s",exc)
 
 
+# //#GPT: Cache the verified plan only after checking that the original outfit is unchanged.
+def persist(cfg,project,selected,result,preview):
+    feedback = project/FILE
+    if feedback.exists():
+        plan = json.loads(feedback.read_bytes())
+        result["feedback"] = sorted(plan["axes"])
+        if "feedbackBefore" in result:
+            cache = cache_path(Path(cfg["work_dir"])/"motion_fit",project,selected,result["strength"],
+                                             "--novolume" not in preview["flags"])
+            save(cache, plan)
+
+
 def save(path, plan):
     path.parent.mkdir(parents=True,exist_ok=True)
     with NamedTemporaryFile(dir=path.parent,delete=False) as f:
@@ -58,7 +70,11 @@ def save(path, plan):
 # //#GPT: Compare the same camera samples, never accept a new conflict or a disappearing item.
 def better(before, after):
     if (after["unseen"] or after["cropped"] > before["cropped"] or
-            after["flagged"] >= before["flagged"] or before["views"] != after["views"]):
+            after["flagged"] > before["flagged"] or before["views"] != after["views"]):
+        return False
+    # A second, unrelated alert can keep the same frame flagged after a confirmed fix.
+    if (after["flagged"] == before["flagged"] and
+            after.get("crossingViews",np.inf) >= before.get("crossingViews",0)):
         return False
     # //#GPT: Do not trade fewer silhouettes for new confirmed crossings.
     if "triangleChecks" in before:
@@ -121,7 +137,7 @@ def propose(project, result, kinds, focus):
     return dict(items=sorted(result["selected"]),axes=axes)
 
 
-# //#GPT: Trial once, restore the original on any failure. A later preview starts from clean sources.
+# //#GPT: Prefer the smallest verified local adjustment. Keep unrelated legacy trials independent.
 def verify(cfg, req, preview, root, baseline, kinds, capture, progress):
     from i18n import t
     project = Path(preview["project"])
@@ -131,19 +147,33 @@ def verify(cfg, req, preview, root, baseline, kinds, capture, progress):
         return baseline
     keep = False
     try:
-        plan = propose(project,result,kinds,req.get("focus"))
-        if not plan["axes"]:
-            return baseline
-        if progress:
-            progress(t("web.feedback_trial"))
-        target.write_bytes(json.dumps(plan,allow_nan=False).encode())
-        trial = capture(cfg,preview,req["selected"],root)
-        _, after, replay = trial
-        if frames == replay and better(result,after):
-            after["feedbackBefore"] = result["flagged"]
-            keep = True
-            return trial
-        logging.info("Rejected clearance trial %s -> %s", result["flagged"],after["flagged"])
+        import wear_arm_motion as arm
+        focus = req.get("focus")
+        options = list(arm.candidates(project,result,kinds,focus))
+        legacy = propose(project,result,kinds,focus)
+        if options:
+            result["armLimit"] = options[0]["plates"]
+            for item in options[0]["plates"]:
+                legacy["axes"].pop(item,None)
+        if legacy["axes"]:
+            options.append(legacy)
+        for plan in options:
+            if progress:
+                progress(t("web.feedback_trial"))
+            target.write_bytes(json.dumps(plan,allow_nan=False).encode())
+            trial = capture(cfg,preview,req["selected"],root)
+            _, after, replay = trial
+            if (frames == replay and better(result,after) and
+                    (plan is legacy or arm.improved(result,after,plan,kinds))):
+                after["feedbackBefore"] = result["flagged"]
+                if plan is not legacy:
+                    after["confirmedBefore"] = result["crossingViews"]
+                elif result.get("armLimit"):
+                    after["armLimit"] = result["armLimit"]
+                keep = True
+                logging.info("Verified motion correction %s",list(plan["axes"]))
+                return trial
+            logging.info("Rejected clearance trial %s -> %s", result["flagged"],after["flagged"])
     except (ImportError,ValueError,TypeError,KeyError,IndexError,OSError,RuntimeError,subprocess.TimeoutExpired) as exc:
         logging.warning("Motion feedback skipped: %s",exc)
     finally:

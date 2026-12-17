@@ -40,3 +40,26 @@ static func relax(rest: PackedVector3Array, moved: PackedVector3Array, indices, 
 		var mix := smoothstep(fade.x,fade.y,rest[i].y) if fade.y>fade.x else 1.0
 		var target := rest[i]+shift[index[i]]
 		moved[i]=target if mix==1.0 else moved[i].lerp(target,mix)
+
+# //#GPT: Project only excess air onto the local skin normal. No tangential pull toward sparse samples.
+static func thin_shift(p: Vector3, skin: Vector3, move: Vector3, reach: float) -> Vector3:
+	var magnitude := move.length()
+	if magnitude < reach*0.003: return Vector3.ZERO
+	var inward := move/magnitude
+	var separation := skin-p
+	var gap := separation.dot(inward)
+	var lateral := (separation-inward*gap).length()
+	var blend := (1.0-smoothstep(reach*0.12,reach*0.35,lateral))*(1.0-smoothstep(reach*0.30,reach*0.55,gap))
+	var excess := clampf(gap-reach*0.022,0.0,reach*0.14)
+	return inward*excess*blend
+
+# //#GPT: Feather the extra pressure into the edge without extending it onto exposed cloth.
+static func apply_thin(base: PackedVector3Array, target: PackedVector3Array, indices) -> void:
+	var smoothed := target.duplicate()
+	relax(base,smoothed,indices,1.0,Vector2.ZERO)
+	for i in base.size():
+		var delta := target[i]-base[i]
+		var distance := delta.length()
+		if distance<0.000001: continue
+		var share := clampf((smoothed[i]-base[i]).dot(delta)/(distance*distance),0.0,1.0)
+		base[i]+=delta*(0.35+0.65*share)

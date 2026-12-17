@@ -3,10 +3,9 @@
 globalThis.SF3DGap = {
   //#GPT: Trace the inner wall in the same 16 x 24 cells used by Blender.
   trees:new WeakMap(),
-  ready(T,parts,matrix,L,skin,grid,need,ed,rs,off,t0,t1,onConflict){
-    const n=grid.length,m=grid[0].length;
+  meshes(T,parts,matrix){
     // Keep BVHs in part space. Moving a slider changes the placement, not the topology.
-    const meshes=parts.map(({geo})=>{
+    return parts.map(({geo})=>{
       const pos=geo.attributes.position;
       let saved=this.trees.get(geo);
       if(!saved||saved.pos!==pos||saved.version!==pos.version||saved.index!==geo.index){
@@ -21,6 +20,10 @@ globalThis.SF3DGap = {
       saved.mesh.matrixWorld.copy(matrix);
       return saved.mesh;
     });
+  },
+  //#GPT: Share the BVH with the rigid alignment pass.
+  ready(T,parts,matrix,L,skin,grid,need,ed,rs,off,t0,t1,onConflict){
+    const n=grid.length,m=grid[0].length,meshes=this.meshes(T,parts,matrix);
     {
       const ray=new T.Raycaster();ray.firstHitOnly=true;ray.far=L.len;
       const times=grid.map((_,i)=>t0+(i+.5)*(t1-t0)/n);
@@ -41,9 +44,8 @@ globalThis.SF3DGap = {
       }));
     }
   },
-  solve(wall,support,gap,options={}){
-    const {edited,ceiling,times}=options;
-    const n=wall.length,m=wall[0].length;
+  //#GPT: Use the same incompatible-wall test before alignment and local balancing.
+  conflict(wall,support,gap){
     // A broad mixture of penetrations and air pockets needs a new axis/shape.
     let known=0,deep=0,loose=0;
     wall.forEach((row,i)=>row.forEach((r,j)=>{
@@ -51,7 +53,13 @@ globalThis.SF3DGap = {
       if(!(r>0&&s>0&&Number.isFinite(s+r)))return;
       known++;if(r<.92*s)deep++;if(r>1.08*s+gap)loose++;
     }));
-    if(known&&deep*4>=known&&loose*4>=known){
+    return known>0&&deep*4>=known&&loose*4>=known;
+  },
+  //#GPT: Preserve the warning when centering cannot resolve opposing constraints.
+  solve(wall,support,gap,options={}){
+    const {edited,ceiling,times}=options;
+    const n=wall.length,m=wall[0].length;
+    if(SF3DGap.conflict(wall,support,gap)){
       options.onConflict?.();
       return wall;
     }

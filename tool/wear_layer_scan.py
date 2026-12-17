@@ -217,6 +217,9 @@ def summarize(folder, out, selected, kinds=None):
                 hit["trianglePairs"] = geometry["segments"]
                 hit["crossingLengthMm"] = geometry["length"]
                 checked.append(dict(index=i,**{k:v for k,v in hit.items() if k!="_segments"}))
+                for name in ("bindCenter","liningCenter"):
+                    if name in geometry:
+                        checked[-1][name] = geometry[name]
         flagged += int(bool(hits))
         gap_views += int(bool(openings))
         for hit in openings:
@@ -248,7 +251,7 @@ def summarize(folder, out, selected, kinds=None):
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result
 
-# //#GPT: Reuse the motion adjustments. Scratch renders never enter the exported character folder.
+# //#GPT: Check hidden neighbours before releasing the temporary atlas.
 def capture(cfg, preview, selected, root, extra=(), example=None):
     project = Path(preview["project"])
     with TemporaryDirectory(dir=root) as tmp:
@@ -263,7 +266,11 @@ def capture(cfg, preview, selected, root, extra=(), example=None):
         frames = json.loads((folder/"scan.json").read_bytes())["frames"]
         out = Path(mkdtemp(dir=root,prefix="outfit_"))
         try:
-            result = summarize(folder,out,selected,json.loads((project/"kinds.json").read_bytes()))
+            kinds = json.loads((project/"kinds.json").read_bytes())
+            result = summarize(folder,out,selected,kinds)
+            if not example and "triangleChecks" in result:
+                import wear_arm_motion
+                wear_arm_motion.record(project,folder,result,kinds)
         except CaptureError as exc:
             (folder/"triangles.json").rename(folder/"invalid_triangles.json")
             result = summarize(folder,out,selected)
@@ -337,14 +344,7 @@ def run(cfg, req, progress=None):
     result.update(report=out.name, sourceStamp=initial, projectStamp=wear_review.stamp(project),
                   projectName=project.name, flags=preview["flags"], fit=preview.get("fit",{}))
     result["strength"] = req.get("strap_strength",100)
-    feedback = project/wear_feedback.FILE
-    if feedback.exists():
-        plan = json.loads(feedback.read_bytes())
-        result["feedback"] = sorted(plan["axes"])
-        if "feedbackBefore" in result:
-            cache = wear_feedback.cache_path(Path(cfg["work_dir"])/"motion_fit",project,selected,result["strength"],
-                                             "--novolume" not in preview["flags"])
-            wear_feedback.save(cache, plan)
+    wear_feedback.persist(cfg,project,selected,result,preview)
     result["log"] = t("web.scan_summary",result["views"],result["flagged"])
     (out/"report.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())
     return result

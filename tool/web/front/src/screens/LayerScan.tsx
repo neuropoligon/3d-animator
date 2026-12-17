@@ -15,6 +15,7 @@ interface Hit {
 interface Report {
   joints?: JointReport[]; triangleError?: string;
   feedback?: string[]; feedbackBefore?: number;
+  armLimit?: string[]; confirmedBefore?: number; crossingViews?: number;
   focus?: string;
   projectStamp?: string;
   layers?: Record<string,number>;
@@ -27,6 +28,7 @@ interface Report {
 }
 
 //#GPT: Show suspected overlaps separately from exposed skin and retain the exact pose with each example.
+//#GPT: Distinguish verified motion improvements from rejected arm trials.
 export default function LayerScan({ rigged, selected, strength, task: latest, disabled, valid, rows, reload, focus, automatic }: {
   automatic?: boolean;
   focus?: string;
@@ -114,9 +116,12 @@ export default function LayerScan({ rigged, selected, strength, task: latest, di
           {report.projectStamp && <Button disabled={changed || disabled || jumping} onClick={() => jump()}>
             {t('web.auto_room')}
           </Button>}
+          {!!report.armLimit?.length && <Alert color="yellow">{t('web.arm_limit',report.armLimit.join(', '))}</Alert>}
           {!!report.feedback?.length && <Text size="sm" c="teal.4">
             {t('web.feedback_used', report.feedback.join(', '))}
-            {report.feedbackBefore != null && ' · ' + t('web.feedback_count', report.feedbackBefore, report.flagged)}
+            {report.confirmedBefore != null && report.crossingViews != null
+              ? ' · ' + t('web.arm_verified', report.confirmedBefore, report.crossingViews)
+              : report.feedbackBefore != null && ' · ' + t('web.feedback_count', report.feedbackBefore, report.flagged)}
           </Text>}
           {report.fit && report.layers ? <details>
             <summary>{t('web.auto_summary', report.selected.length, report.fit.bands)}</summary>

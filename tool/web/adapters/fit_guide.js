@@ -1,5 +1,5 @@
 //#GPT: One non-blocking guide for both editors. No scene scans in the input handler.
-globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,setGap,ready=false}){
+globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,setGap,setAxis,ready=false}){
   const msg={title:'{{js:web.guide_title}}',
     loading:'{{js:web.guide_loading}}',
     failed:'{{js:web.guide_failed}}',
@@ -46,6 +46,10 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,setGap,ready=false}
   const gapRow=document.createElement('label'),gap=document.createElement('input');
   gap.type='checkbox';gapRow.title='{{js:web.gap_note}}';
   gapRow.append(gap,' {{js:web.gap_auto}}');panel.append(gapRow);
+  const axisRow=document.createElement('label'),axis=document.createElement('input');
+  axisRow.title='{{js:web.axis_note}}';
+  axis.type='checkbox';axisRow.append(axis,' {{js:web.axis_auto}}');panel.append(axisRow);
+  axis.onchange=()=>setAxis?.(axis.checked);
   gap.onchange=()=>setGap?.(gap.checked);
   const preference='sf3d.scan.'+rigged;
   try{auto.checked=localStorage.getItem(preference)==='1'}catch{}
@@ -129,6 +133,8 @@ globalThis.SF3DFitGuide={mount({THREE:T,scene,rigged,get,fix,setGap,ready=false}
     bands={};apply.hidden=toggle.hidden=true;
     gapRow.hidden=!setGap||state?.autoGap==null;
     gap.checked=!!state?.autoGap;
+    axisRow.hidden=gapRow.hidden||!gap.checked||!setAxis;
+    axis.checked=!!state?.autoAxis;
     if(panel.hidden)return;
     if(!map){status.textContent=error?msg.failed:msg.loading;return}
     title.textContent=msg.title+' · '+msg.approx.replace('{0}',map.samples.length);

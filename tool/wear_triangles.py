@@ -72,6 +72,10 @@ class Posed:
             raise CaptureError("Unexpected topology")
         self.pieces = {k: np.concatenate(v) for k, v in self.pieces.items()}
         self.pose = -1
+        bind = path/"bind.bin"
+        self.bind = None
+        if bind.is_file() and bind.stat().st_size == 12*self.count:
+            self.bind = np.fromfile(bind,"<f4").reshape(-1,3)
 
     def vertices(self, view):
         index = view-view%3
@@ -87,6 +91,7 @@ class Posed:
         return self.xyz
 
     # //#GPT: Compute intersections locally in calibrated orthographic view space.
+    # //#GPT: Retain the outer faces actually intersecting inside the camera patch.
     def inspect(self, view, hit, width, depth):
         cam = self.views[view]
         pts = self.vertices(view) @ cam[:, :3].T + cam[:, 3]
@@ -106,9 +111,11 @@ class Posed:
 
         def candidates(key):
             t = pts[self.pieces[key]]
-            return t[((t.max(1)>=low) & (t.min(1)<=high)).all(1)]
+            mask = ((t.max(1)>=low) & (t.min(1)<=high)).all(1)
+            return t[mask], self.pieces[key][mask]
 
-        a, b = candidates(hit["outer"]), candidates(hit["inner"])
+        (a, outer), (b, inner) = candidates(hit["outer"]), candidates(hit["inner"])
+        affected = []
         starts, ends = [], []
         bmin, bmax = b.min(1), b.max(1)
         for k in range(0, len(a), 128):
@@ -117,7 +124,7 @@ class Posed:
                                    (chunk.max(1)[:,None]>=bmin)).all(2))
             if not len(rows):
                 continue
-            _, p, q = crossings(chunk[rows], b[cols])
+            take, p, q = crossings(chunk[rows], b[cols])
             # Clip intersection segments to the marked patch (not just triangle bounds).
             delta = q-p
             parallel = np.abs(delta)<1e-12
@@ -127,13 +134,26 @@ class Posed:
             t0 = np.maximum(0,np.where(parallel,0,np.minimum(u,v)).max(1))
             t1 = np.minimum(1,np.where(parallel,1,np.maximum(u,v)).min(1))
             good = inside & (t1>t0)
+            affected.extend(k+rows[take[good]])
             starts.append((p+delta*t0[:,None])[good])
             ends.append((p+delta*t1[:,None])[good])
         if not starts:
             return dict(segments=0, length=0.0)
         lines = np.stack([np.concatenate(starts),np.concatenate(ends)],axis=1)
         length = np.linalg.norm(lines[:,1]-lines[:,0],axis=1).sum()
-        return dict(segments=len(lines), length=round(float(length)*1750,2),
+        anchor = {}
+        if affected and getattr(self,"bind",None) is not None:
+            centres = self.bind[outer[np.unique(affected)]].mean(1)
+            if np.isfinite(centres).all():
+                anchor["bindCenter"] = np.median(centres,axis=0).tolist()
+        if affected and getattr(self,"bind",None) is not None and len(b):
+            # Aim the soft layer at the visible cloth patch, not at the metal rim.
+            distance = np.linalg.norm(b.mean(1)-.5*(low+high),axis=1)
+            ids = inner[np.argsort(distance)[:8]]
+            centre_bind = np.median(self.bind[ids].mean(1),axis=0)
+            if np.isfinite(centre_bind).all():
+                anchor["liningCenter"] = centre_bind.tolist()
+        return dict(**anchor,segments=len(lines), length=round(float(length)*1750,2),
                     lines=np.round(lines[:,:,:2]*[scale,-scale]+width/2,2).tolist())
 
 # //#GPT: Hierarchical bounds over Morton-ordered faces. The narrow phase uses
