@@ -1,0 +1,60 @@
+extends SceneTree
+## Run in an exported wardrobe with mail, pauldrons and an animated character.
+## godot --headless --path <export> --script res://test_mantle.gd -- --lining
+
+func _initialize():
+	call_deferred("run")
+
+# //#GPT: A pause must freeze the hem, a seek must remove momentum, and
+# toggling the plate must discard all contact samples from the old outfit.
+func run():
+	var room = load("res://wardrobe.tscn").instantiate()
+	root.add_child(room)
+	await process_frame
+	var d
+	for child in room.get_children():
+		if child.get_script()==load("res://sf3d_mantle.gd"): d=child
+	assert(d and d.grid)
+	var player: AnimationPlayer = room._player
+	player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	player.speed_scale=0.0
+	var label := ""
+	for name in player.get_animation_list():
+		if name!="RESET" and player.get_animation(name).length>.5:
+			label=name
+			break
+	assert(label!="")
+	player.play(label,0.0)
+	d.set_process(false)
+	var moving := false
+	for i in 8:
+		player.seek(i/30.0,true)
+		await process_frame
+		d._process(0.0)
+		for v in d.vel:
+			assert(v.is_finite())
+			if v.length_squared()>1e-10: moving=true
+	assert(moving)
+	var frozen = d.moves.duplicate()
+	d._process(.03)
+	assert(frozen==d.moves)
+	player.seek(0,true)
+	await process_frame
+	d._process(.03)
+	for v in d.vel: assert(v==Vector3.ZERO)
+	var count = d.state.size()
+	var plates := []
+	for part in d.pieces:
+		if part.visible and part.get_meta("sf3d_kind")=="pauldron":
+			plates.append(part)
+			part.hide()
+	assert(plates.size()>0)
+	d._process(.03)
+	assert(d.grid and d.state.size()==count-plates.size())
+	for sample in d.grid.samples: assert(sample[2].is_empty())
+	for part in plates: part.show()
+	d._process(.03)
+	assert(d.grid and d.state.size()==count)
+	assert(d.grid.samples.any(func(s): return not s[2].is_empty()))
+	print("MANTLE_TEST_OK ",label)
+	quit()

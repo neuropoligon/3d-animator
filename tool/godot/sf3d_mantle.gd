@@ -1,0 +1,203 @@
+extends Node
+## A short, damped mail skirt over the clavicles. The hood remains bone driven.
+const E = preload("sf3d_equip.gd")
+const Grid = preload("sf3d_mantle_grid.gd")
+const PATCH = """
+uniform sampler2D sf_mail_map : filter_nearest, repeat_disable;
+uniform sampler2D sf_mail_motion : filter_nearest, repeat_disable;
+uniform bool sf_mail_active = false;
+vec3 sf_mail_point(float packed_id) {
+    int id=int(floor(packed_id));
+    return texelFetch(sf_mail_motion,ivec2(id%256,id/256),0).xyz*(fract(packed_id)*2.0);
+}
+void vertex() {
+    if (sf_mail_active) {
+        vec4 ids=texelFetch(sf_mail_map,ivec2(VERTEX_ID%256,2*(VERTEX_ID/256)),0);
+        VERTEX+=sf_mail_point(ids.x)+sf_mail_point(ids.y)+sf_mail_point(ids.z)+sf_mail_point(ids.w);
+        ids=texelFetch(sf_mail_map,ivec2(VERTEX_ID%256,2*(VERTEX_ID/256)+1),0);
+        VERTEX+=sf_mail_point(ids.x)+sf_mail_point(ids.y)+sf_mail_point(ids.z)+sf_mail_point(ids.w);
+    }
+"""
+var rig: Skeleton3D
+var cloth: MeshInstance3D
+var surface: int
+var mat: ShaderMaterial
+var player: AnimationPlayer
+var pieces := []
+var grid: Grid
+var state := []
+var field: Image
+var texture: ImageTexture
+var pos := PackedVector3Array()
+var vel := PackedVector3Array()
+var previous := PackedVector3Array()
+var time := -1.0
+var clip := ""
+var anchors := PackedVector3Array()
+var moves := PackedVector3Array()
+var poses: Array[Transform3D] = []
+
+# //#GPT: Attach after rigid panels, so a moving pauldron presses the mail in the same frame.
+static func attach(room: Node, worn: Dictionary, sk: Skeleton3D, clock: AnimationPlayer) -> void:
+	if not sk: return
+	var parts := []
+	var mantles := []
+	for group in worn.values():
+		for mi in group:
+			if not mi.mesh or not mi.skin: continue
+			var kind: String = mi.get_meta("sf3d_kind","")
+			if kind in ["coif","pelerine"]: mantles.append(mi)
+			if kind in ["hauberk","cuirass","pauldron"]: parts.append(mi)
+	for mi in mantles:
+		for s in mi.mesh.get_surface_count():
+			var base: Material = mi.mesh.surface_get_material(s)
+			if not base or not base.resource_name.to_lower().ends_with("_mail"): continue
+			var sm := mi.get_surface_override_material(s) as ShaderMaterial
+			if not sm or not sm.shader or not sm.shader.code.contains("void vertex() {"): continue
+			if sm.shader.code.contains("sf_mail_map"): continue
+			var shader := Shader.new()
+			shader.code=sm.shader.code.replace("void vertex() {",PATCH)
+			sm.shader=shader
+			var d := new()
+			d.rig=sk
+			d.mat=sm
+			d.cloth=mi
+			d.surface=s
+			d.player=clock
+			d.pieces=parts
+			room.add_child(d)
+			d._process(0.0)
+
+# //#GPT: Rebuild only on an outfit change. The source meshes and their skin resources stay shared.
+func rebuild(layers: Array) -> void:
+	time=-1
+	grid=null
+	mat.set_shader_parameter("sf_mail_active",false)
+	var n := E._bone_named(rig,"neck")
+	var l := E._bone_named(rig,"leftarm")
+	var r := E._bone_named(rig,"rightarm")
+	if mini(n,mini(l,r))<0 or surface>=cloth.mesh.get_surface_count(): return
+	var g := Grid.new()
+	g.rig=rig
+	g.neck=rig.get_bone_global_rest(n).origin
+	g.span=rig.get_bone_global_rest(l).origin.distance_to(rig.get_bone_global_rest(r).origin)
+	if g.span<.00001 or not g.build(cloth,surface,layers): return
+	grid=g
+	var count := grid.samples.size()
+	field=Image.create_empty(256,ceili(float(count+1)/256),false,Image.FORMAT_RGBAF)
+	texture=ImageTexture.create_from_image(field)
+	pos.resize(count)
+	anchors.resize(count)
+	moves.resize(count)
+	vel.resize(count)
+	previous.resize(count)
+	poses.resize(rig.get_bone_count())
+	mat.set_shader_parameter("sf_mail_map",grid.lookup)
+	mat.set_shader_parameter("sf_mail_motion",texture)
+	mat.set_shader_parameter("sf_mail_active",true)
+	print("SF3D_MANTLE_GRID ",count," layers ",layers.size())
+
+func point(links: Array) -> Vector3:
+	var p := Vector3.ZERO
+	for link in links:
+		var tr := poses[link[0]]
+		p+=tr.basis*link[1]+tr.origin*link[2]
+	return p
+
+# //#GPT: Follow the supporting layer immediately, but allow a small delayed return
+# of the free edge. A seek or a paused timeline must never accumulate velocity.
+func _process(_delta: float) -> void:
+	if not is_instance_valid(cloth) or not cloth.visible or not cloth.mesh:
+		time=-1
+		return
+	var current := [cloth.mesh.get_instance_id()]
+	var layers := []
+	for part in pieces:
+		if is_instance_valid(part) and part.visible and part.mesh:
+			current.append(part.mesh.get_instance_id())
+			layers.append(part)
+	if current!=state:
+		state=current
+		rebuild(layers)
+	if not grid: return
+	var label: String = player.assigned_animation if player else ""
+	var now := player.current_animation_position if label!="" else 0.0
+	var dt := now-time
+	var reset: bool = time<0 or label!=clip or dt<0 or dt>.12
+	clip=label
+	time=now
+	var span := grid.span
+	var down := (rig.global_transform.basis.inverse()*Vector3.DOWN).normalized()
+	var local := (cloth.global_transform.affine_inverse()*rig.global_transform).basis
+	for i in poses.size(): poses[i]=rig.get_bone_global_pose(i)
+	var panels := {}
+	var rigid := false
+	for part in layers:
+		if part.get_meta("sf3d_kind")=="cuirass": rigid=true
+		if part.get_meta("sf3d_kind")=="pauldron":
+			var tr: Transform3D = rig.global_transform.affine_inverse()*part.global_transform
+			panels[part]=tr*part.get_meta("sf3d_panel_pose",Transform3D.IDENTITY)*tr.affine_inverse()
+	for i in grid.samples.size():
+		var s: Array = grid.samples[i]
+		var anchor := point(s[0])
+		var pin: float = s[4]
+		var free: float = s[5]
+		var pressure := 0.0
+		if not s[2].is_empty() and panels.has(s[3]):
+			var cap: Vector3 = panels[s[3]]*point(s[2])
+			var gap := anchor.distance_to(cap)/span
+			pressure=(1.0-smoothstep(.04,.21,gap))*s[6]
+		var support := Vector3.ZERO
+		if not s[1].is_empty():
+			support=point(s[1])-anchor
+		var distance := support.length()/span
+		var limit := smoothstep(.032,.092,distance)*(1.0-smoothstep(.20,.35,distance))
+		var q: Vector3 = s[9]
+		var rear := smoothstep(-.27,-.06,q.z)
+		var margin := smoothstep(-.34,-.16,q.y)
+		var settle := support*limit*(.045+.48*pressure)*rear*margin
+		# The leading edge rests above the moving sleeve, not at its centre.
+		var lip := smoothstep(.10,.24,q.z)*(1.0-smoothstep(-.05,.05,q.y))
+		if not s[1].is_empty():
+			settle-=down*span*.020*lip*margin*smoothstep(.15,.32,absf(q.x))
+		if rigid: settle*=.30
+		free*=rear*maxf(margin,smoothstep(.25,.42,q.z))
+		var target := anchor+pin*(settle+down*span*(.012*free+.003*pressure*rear))
+		if reset or (is_zero_approx(dt) and not previous[i].is_equal_approx(target)):
+			pos[i]=target
+			vel[i]=Vector3.ZERO
+		elif dt>.000001:
+			var steps := ceili(dt*120.0)
+			var step := dt/steps
+			for k in steps:
+				var p := previous[i].lerp(target,float(k+1)/steps)
+				vel[i]+=((p-pos[i])*420.0-vel[i]*34.0)*step
+				pos[i]+=vel[i]*step
+		previous[i]=target
+		var lag := (pos[i]-target).limit_length(span*.026)*pin*free*(1.0-pressure)
+		anchors[i]=anchor
+		moves[i]=target-anchor+lag
+	tension()
+	for i in moves.size():
+		var delta := local*moves[i]
+		field.set_pixel((i+1)%256,(i+1)/256,Color(delta.x,delta.y,delta.z,0))
+	texture.update(field)
+
+# //#GPT: Redistribute extension to neighbouring rings instead of stretching
+# one row of links. Compression is free so the fabric can fold.
+func tension() -> void:
+	var correction := PackedVector3Array()
+	correction.resize(moves.size())
+	for i in moves.size():
+		for j in grid.samples[i][10]:
+			var edge := anchors[i]-anchors[j]
+			var rest: float = grid.samples[i][9].distance_to(grid.samples[j][9])*grid.span
+			var allowed := maxf(rest*1.025,edge.length()*.94)
+			var current := edge+moves[i]-moves[j]
+			var size := current.length()
+			if size<=allowed or size<1e-8: continue
+			var force := current*((size-allowed)/size*.15)
+			correction[i]-=force
+			correction[j]+=force
+	for i in moves.size():
+		moves[i]+=correction[i].limit_length(grid.span*.016)*float(grid.samples[i][4])

@@ -30,6 +30,15 @@ class FeedbackTests(unittest.TestCase):
         self.assertFalse(fb.better(before,dict(self.after,triangleChecks=[dict(hit,index=3)])))
         self.assertTrue(fb.better(before,dict(self.after,triangleChecks=[])))
 
+    # //#GPT: The same export must be measured again if the mantle solver changes.
+    def test_mantle_cache(self):
+        def key():
+            return fb.cache_path(self.root, self.root, ["coif_short"], 1)
+        for script in ("sf3d_mantle.gd", "sf3d_mantle_grid.gd"):
+            before = key()
+            (self.root / script).write_bytes(b"changed")
+            self.assertNotEqual(before, key())
+
     def test_require_strict_improvement(self):
         self.assertTrue(fb.better(self.base,self.after))
         for bad in [dict(views=80),dict(cropped=1),dict(flagged=4),dict(unseen=["shin"]),

@@ -152,6 +152,9 @@ func _ready() -> void:
 			preload("res://sf3d_head_clearance.gd").attach(self,_player,_worn)
 			# //#GPT: Apply helmet contact after the sampled shoulder transforms.
 			preload("res://sf3d_collar.gd").attach(self,_worn,Equip.skeleton_of(_model))
+		# //#GPT: The mantle samples the final shoulder motion, including the wrist correction.
+		if _args.has("lining") and not _args.has("nojoints"):
+			preload("res://sf3d_mantle.gd").attach(self,_worn,Equip.skeleton_of(_model),_player)
 		_player.animation_finished.connect(func(n): if _repeat: _player.play(n))
 	_gallery()
 	_faces = _face_lines()
