@@ -57,3 +57,15 @@ test('shoulder clearance is symmetric, bounded and starts after head clearance',
     assert.equal(gap(row(0),[]),0);
   }
 });
+
+//#GPT: The added collar correction must stop at the seat limit and release without a hull.
+test('collar slide keeps the previous correction and limits the additional shift', async()=>{
+  const {collarSlide}=await import('../wear_head_fit.mjs');
+  for(const s of [-1,1]){
+    const axis=[.8*s,.6,0], row=d=>Array.from({length:16},(_,i)=>[axis[0]*d,axis[1]*d,i*.11]);
+    const shift=d=>axis.map(v=>v*d), run=(h,d)=>collarSlide(row(0),h,[0,0,0],1,shift(d),[s,0,0],[0,1,0]);
+    assert.equal(Math.hypot(...run([],0)),0);
+    assert.deepEqual(run(row(.4),.25),shift(.25));
+    assert.ok(Math.abs(Math.hypot(...run(row(.4),.10))-.14)<1e-8);
+  }
+});

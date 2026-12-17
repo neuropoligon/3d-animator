@@ -2,7 +2,7 @@ extends RefCounted
 
 # //#GPT: Relax only indentation offsets. Keep authored detail and weld UV seams
 # by bind position so copies of a vertex cannot diverge under overlapping guards.
-static func relax(rest: PackedVector3Array, moved: PackedVector3Array, indices, gain: float, fade: Vector2) -> void:
+static func relax(rest: PackedVector3Array, moved: PackedVector3Array, indices, gain: float, fade: Vector2, sleeved := false) -> void:
 	var groups := {}
 	var index := PackedInt32Array()
 	var shift := PackedVector3Array()
@@ -38,7 +38,11 @@ static func relax(rest: PackedVector3Array, moved: PackedVector3Array, indices, 
 	# greaves have independent clearance and must keep their original fit.
 	for i in rest.size():
 		var mix := smoothstep(fade.x,fade.y,rest[i].y) if fade.y>fade.x else 1.0
-		var target := rest[i]+shift[index[i]]
+		# //#GPT: Leave slack at the back of a drawn arm, tuck the front lip under the plate.
+		var inward := shift[index[i]]
+		if sleeved and fade.y>fade.x:
+			inward *= 1.0 - 0.43*inward.normalized().z
+		var target := rest[i]+inward
 		moved[i]=target if mix==1.0 else moved[i].lerp(target,mix)
 
 # //#GPT: Project only excess air onto the local skin normal. No tangential pull toward sparse samples.

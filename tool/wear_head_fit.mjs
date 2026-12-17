@@ -104,7 +104,16 @@ export function seatCap(panel, getHull, origin, span, offset, side, arm, rolled,
   return V.add(seat,V.mul(dir,gap*lift));
 }
 
-//#GPT: evaluate only while the arm is raised, ease into contact over nearby samples.
+//#GPT: Use the moving collar, including rigid straps, as a second contact plane.
+export function collarSlide(panel, hull, origin, span, offset, side, up) {
+  const away=V.norm(V.add(side,V.mul(up,.75)));
+  const gap=shellSlide(panel,hull,away,origin,span,offset);
+  // Existing head clearance may already have lifted the cap off its support.
+  const reach=Math.min(gap,span*.075,Math.max(0,span*.14-V.len(offset)));
+  return V.add(offset,V.mul(away,reach));
+}
+
+//#GPT: Bake the correction into the paired track only, so removing the chest releases it.
 function bake(model,piece,layer=null) {
   const rig=new Rig(model.json), S=rig.sem, h=S.head, rest=rig.rest;
   if ([h,S.arm_L,S.arm_R,S.forearm_L,S.forearm_R,S.hips].includes(undefined)) return {};
@@ -113,6 +122,7 @@ function bake(model,piece,layer=null) {
   const extent=profile(model,rig,span), sample=shells(piece,rig,layer?.fields), clips={};
   const collar=parts=>collarSamples(parts,(rest.pos[S.arm_L][1]+rest.pos[S.arm_R][1])/2,span);
   const chest=layer ? garment(layer.model,rig,layer.fields?.length?collar:null) : null;
+  const collarMesh=layer && !layer.fields?.length ? garment(layer.model,rig,collar) : chest;
   const longShell={};
   if(chest) {
     const bind=sample(rest);
@@ -150,7 +160,7 @@ function bake(model,piece,layer=null) {
       //#GPT: The application bakes the pair. The viewer only selects the matching track.
       if(chest) {
         const lateral=V.norm(V.sub(p[S.arm_L],p[S.arm_R]));
-        let hull;
+        let hull,lip;
         for(const [i,sign,side] of [[0,1,'L'],[1,-1,'R']]) {
           const bone=S['arm_'+side], arm=p[bone], dir=V.mul(lateral,sign);
           const axis=V.norm(V.sub(p[S['forearm_'+side]],arm));
@@ -169,7 +179,10 @@ function bake(model,piece,layer=null) {
           }
           if (compact) {
             const localUp=id=>Q.rot(Q.mul(W.rot[id],Q.conj(rest.rot[id])),[0,1,0]);
-            offsets[i]=seatCap(panels[sign],getHull,arm,span,offsets[i],dir,axis,localUp(bone),localUp(parent));
+            const normal=localUp(parent);
+            offsets[i]=seatCap(panels[sign],getHull,arm,span,offsets[i],dir,axis,localUp(bone),normal);
+            lip??=collarMesh===chest?getHull():collarMesh(W);
+            offsets[i]=collarSlide(panels[sign],lip,arm,span,offsets[i],dir,normal);
           }
         }
       }

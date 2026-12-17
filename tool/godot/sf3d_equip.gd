@@ -1450,6 +1450,7 @@ const PRESS_REACH := 0.04   # of the body's height: a cloth vertex this near a p
 
 
 # //#GPT: Compress thin shirts only at rigid shell samples. Keep soft layers independent.
+# //#GPT: Relax upper mail pressure without changing the hem or the waist.
 static func _press_cloth(skel: Node) -> void:
 	var guards := false
 	var upper := {}
@@ -1502,6 +1503,8 @@ static func _press_cloth(skel: Node) -> void:
 		# //#GPT: Prevent nearest skin samples from tearing adjacent mail links apart.
 		var gain := -1.0
 		if mi.get_meta("sf3d_kind")=="brayette": gain=0.45
+		var sleeved: bool = mi.get_meta("sf3d_kind")=="hauberk" and pressers.any(func(piece): return piece[3]=="pauldron" and piece[0]>own)
+		if sleeved: gain=0.65
 		if mi.get_meta("sf3d_kind")=="trousers" and guards: gain=1.0
 		var rules := preload("sf3d_press.gd").bindings(mi,upper,own) if mi.get_meta("sf3d_kind") in ["undercloth","trousers"] else {}
 		if (not press.is_empty() or not rules.is_empty()) and body != null and src != null:
@@ -1514,11 +1517,19 @@ static func _press_cloth(skel: Node) -> void:
 					var top: Vector3 = inv*skel.get_bone_global_rest(hip).origin
 					var end: Vector3 = inv*skel.get_bone_global_rest(knee).origin
 					fade=Vector2(lerpf(top.y,end.y,0.82),lerpf(top.y,end.y,0.42))
+			if sleeved and skel is Skeleton3D:
+				var upper_arm := _bone_named(skel,"leftarm")
+				var pelvis := _bone_named(skel,"hips")
+				if upper_arm>=0 and pelvis>=0:
+					var local: Transform3D = mi.transform.affine_inverse()
+					var high: Vector3 = local*skel.get_bone_global_rest(upper_arm).origin
+					var low: Vector3 = local*skel.get_bone_global_rest(pelvis).origin
+					fade=Vector2(lerpf(low.y,high.y,.42),lerpf(low.y,high.y,.72))
 			var key := [src.get_instance_id(), press.size(), press.hash(), press_reach.hash(),gain,fade,thin_zone.hash(),rules.hash()]
 			if mi.get_meta("sf3d_press_key", []) == key:   # (the same mesh under the same presses: pressed already)
 				out = mi.get_meta("sf3d_press_done")
 			else:
-				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade,thin_zone,rules)
+				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade,thin_zone,rules,sleeved)
 				mi.set_meta("sf3d_press_key", key)
 				mi.set_meta("sf3d_press_done", out)
 		mi.set_meta("sf3d_press_src", src)
@@ -1785,7 +1796,8 @@ static func _skin_mesh(character: Node) -> MeshInstance3D:
 # within `reach` (a grid of cells that size over the pressed places)
 # //#GPT: Keep original positions for smoothing pressure on the garment topology.
 # //#GPT: Close air pockets under active armour separately from the original skin displacement.
-static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO, thin_zone := {}, rules := {}) -> Mesh:
+# //#GPT: Carry the sleeve flag separately so other garments can reuse the same gain.
+static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float, reach_map := {}, gain := -1.0, fade := Vector2.ZERO, thin_zone := {}, rules := {}, sleeved := false) -> Mesh:
 	var thin := not thin_zone.is_empty()
 	var maxr := reach
 	for v in reach_map.values():
@@ -1844,7 +1856,7 @@ static func _follow(full: Mesh, press: Dictionary, xf: Transform3D, reach: float
 		if thin and full.surface_get_primitive_type(s)==Mesh.PRIMITIVE_TRIANGLES:
 			preload("sf3d_press.gd").apply_thin(verts,target,arrays[Mesh.ARRAY_INDEX])
 		if gain>=0.0 and full.surface_get_primitive_type(s)==Mesh.PRIMITIVE_TRIANGLES:
-			preload("sf3d_press.gd").relax(arrays[Mesh.ARRAY_VERTEX],verts,arrays[Mesh.ARRAY_INDEX],gain,fade)
+			preload("sf3d_press.gd").relax(arrays[Mesh.ARRAY_VERTEX],verts,arrays[Mesh.ARRAY_INDEX],gain,fade,sleeved)
 		arrays[Mesh.ARRAY_VERTEX] = verts
 		am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, _shapes_after(full, s, arrays[Mesh.ARRAY_VERTEX]))
 		am.surface_set_material(s, full.surface_get_material(s))
@@ -2932,6 +2944,9 @@ static func _items_over(skel: Skeleton3D, items: Array, ax: Dictionary, ctx: Dic
 			for q in bandk.size():
 				if w.has(q):
 					wts[bandk[q]] = w[q]
+			# //#GPT: Keep leather continuous where a long mail skirt overlaps the shirt.
+			if not is_inf(level) and skel.get_children().any(func(child): return child is MeshInstance3D and child.visible and child.get_meta("sf3d_kind","")=="hauberk" and _supports_band(child,level)):
+				preload("sf3d_band.gd").mail_weights(ax,P,bandk,wts)
 			if not rigid.is_empty():
 				var centre := Vector3.ZERO
 				for k in rigid:

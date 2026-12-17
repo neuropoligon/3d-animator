@@ -12,6 +12,21 @@ from wear_shell_fit import fields, add_profiles
 
 
 class ShellFit(unittest.TestCase):
+    # //#GPT: The inner rim may descend only over a nearby, lower mantle.
+    def test_mantle_seat(self):
+        from wear_shell_fit import mantle_seat
+        for sign in (-1,1):
+            for span in (.18,1.):
+                arm = np.array([sign*.5,0.,0.])*span
+                x = np.linspace(.22,.37,40)*sign
+                rim = np.column_stack((x,np.full(40,.12),np.zeros(40)))*span
+                mail = rim - np.array([0,.09,0])*span
+                move = mantle_seat(rim,mail,arm,span,sign)
+                self.assertAlmostEqual(move["shift"][1],-.042*span)
+                self.assertEqual(move["side"],sign)
+                self.assertIsNone(mantle_seat(rim,rim,arm,span,sign))
+                self.assertIsNone(mantle_seat(rim,mail+span,arm,span,sign))
+
     # //#GPT: An explicitly reversed order or a manual fit must not be overridden.
     def test_skip(self):
         with TemporaryDirectory() as tmp:
@@ -51,6 +66,7 @@ class ShellFit(unittest.TestCase):
             pants, = fields("trousers","hauberk",points,points,joints)
             self.assertGreater(top["shift"][1],0)
             self.assertLess(inner["shift"][1],0)
+            self.assertLessEqual(top["shift"][1]-inner["shift"][1],.05*size)
             self.assertLess(pants["gain"][2],0)
             self.assertEqual(pants["gain"][1],0)
             self.assertFalse(fields("hauberk","coif",points,points+size,joints))

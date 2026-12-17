@@ -23,12 +23,23 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
     jobs = []
     for piece in pieces:
         kind = wf.fitted_kind(piece)
-        if kind not in ("cuirass","pauldron","footwear","hauberk","helmet") or piece.stem not in (selected or []):
+        if kind not in ("cuirass","pauldron","footwear","hauberk","helmet","coif","pelerine") or piece.stem not in (selected or []):
             continue
         dest = project / ("wear_" + piece.name)
         if piece.resolve() == dest.resolve():
             raise ValueError("Expected an isolated motion preview")
         shutil.copy2(piece, dest)
+        # //#GPT: Relax mail across the shoulder before the preview and portable export diverge.
+        if kind in ("coif","pelerine"):
+            try:
+                import wear_mantle
+                count = wear_mantle.prepare(piece, dest)
+                if count:
+                    logging.info("SF3D mantle %s: %d vertices",piece.stem,count)
+            except (ImportError,ValueError,IndexError,KeyError,TypeError,OSError) as exc:
+                shutil.copy2(piece,dest)
+                logging.warning("SF3D mantle skipped for %s: %s",piece.stem,exc)
+            continue
         # //#GPT: The aventail follows the torso at its lower edge, separate from the rigid helmet.
         if kind == "helmet":
             if not piece.with_suffix(".clearance.json").exists():

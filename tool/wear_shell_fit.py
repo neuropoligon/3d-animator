@@ -19,12 +19,33 @@ def contact(points, backing, length):
     return np.count_nonzero(distances < .045 * length) >= 12
 
 
+# //#GPT: Measure the inner lip over the mantle, not the top of the hood.
+def mantle_seat(shell, backing, arm, span, sign):
+    from scipy.spatial import cKDTree
+    x = sign * (shell[:,0]-arm[0]) / span
+    rim = shell[(x<-.10) & (x>-.36) & (shell[:,1]>arm[1])]
+    skirt = backing[backing[:,1]<arm[1]+.20*span]
+    if min(len(rim),len(skirt))<12:
+        return None
+    distance, index = cKDTree(skirt[:,[0,2]]).query(rim[:,[0,2]],k=4)
+    gap = rim[:,1]-skirt[index,1].max(axis=1)
+    gap = gap[distance[:,0]<.032*span]
+    if len(gap)<12:
+        return None
+    drop = min(.042*span,np.percentile(gap,25)-.014*span)
+    if drop<=0:
+        return None
+    # Taper before the outside of the shoulder so the sleeve keeps its clearance.
+    return field(arm,[sign,0,0],[0,0,0],[0,-drop,0],
+                 [t*span for t in (-.58,-.32,-.19,.015)],sign)
+
+
 # //#GPT: Leave the visor aligned with the eyes. Provide room over the coif and near the gorget.
 def fields(kind, inner, v, under, joints):
     span = np.linalg.norm(joints["leftarm"] - joints["rightarm"])
     if not np.isfinite(span) or span < 1e-6:
         return []
-    # //#GPT: Split collar clearance between the mail and hood, tapering to zero above the neck.
+    # //#GPT: Share vertical clearance without lifting the hood and sinking the shirt twice.
     def band(anchor, x, z, lift, limits):
         return field(joints[anchor], [0,1,0], [x,0,z], [0,lift*span,0],
                      [t*span for t in limits])
@@ -33,9 +54,9 @@ def fields(kind, inner, v, under, joints):
         if not contact(v,under,span*.6):
             return []
         if kind == "coif":
-            return [band("neck",.025,.07,.028,[-.60,-.28,.01,.14])]
+            return [band("neck",.01,.065,.004,[-.60,-.28,.01,.14])]
         if kind == "hauberk":
-            return [band("neck",-.045,-.11,-.055,[-.45,-.18,.06,.24])]
+            return [band("neck",-.02,-.085,-.045,[-.45,-.18,.06,.24])]
         return [band("hips",-.09,-.145,0,[-.60,-.32,.2,.4])]
     if kind == "helmet":
         if not contact(v, under, span * .6):
@@ -70,6 +91,11 @@ def fields(kind, inner, v, under, joints):
             # Never split a continuous yoke or move a strap across the centre line.
             if np.min(abs(v[:,0])) < .06*span:
                 continue
+            if inner == "coif":
+                seat = mantle_seat(shell, inside, arm, span, sign)
+                if seat is not None:
+                    result.append(seat)
+                    continue
             lift = .009 if inner == "coif" else .019
             result.append(field(arm, [0,0,0], [0,0,0],
                                 [sign*lift*span, (.01 if inner == "coif" else .022)*span, 0], side=sign))

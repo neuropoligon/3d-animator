@@ -147,6 +147,8 @@ func _ready() -> void:
 			tracks.install(_player, _worn)
 		if _args.has("lining") and not _args.has("noheadfit"):
 			preload("res://sf3d_head_clearance.gd").attach(self,_player,_worn)
+			# //#GPT: Apply helmet contact after the sampled shoulder transforms.
+			preload("res://sf3d_collar.gd").attach(self,_worn,Equip.skeleton_of(_model))
 		_player.animation_finished.connect(func(n): if _repeat: _player.play(n))
 	_gallery()
 	_faces = _face_lines()
