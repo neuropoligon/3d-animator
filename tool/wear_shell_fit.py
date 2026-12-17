@@ -85,7 +85,9 @@ def mantle_contact(kind, v, under, joints, span):
         # A small reserve at the front of the clavicle keeps the lining
         # under the mail while the elbow folds back.
         center = arm + (neck-arm)*.30
-        result.append(local(center,front,[.01,.07,.14,.21],[0,0,0],[0,0,.026],.14))
+        result.append(local(center,front,[-.025,.045,.15,.23],[0,0,0],[0,.018,.052],.165))
+        # Reserve a fold below the shoulder as the elbow travels behind the torso.
+        result.append(local(arm,[0,1,0],[-.40,-.26,-.19,-.115],[0,0,.07],[0,-.021,0],.21))
         result.append(local(arm,direction/length,[-.17,.01,.17,.33],
                             [-.06,-.02,-.20],[0,-.007,-.009],.27))
     return result
@@ -142,6 +144,9 @@ def fields(kind, inner, v, under, joints):
             # Never split a continuous yoke or move a strap across the centre line.
             if np.min(abs(v[:,0])) < .06*span:
                 continue
+            # Require a curved panel spanning both sides of the shoulder.
+            # Flat trims and isolated studs keep the original small allowance.
+            curved = np.ptp(shell[:,2]) > .25*span and np.ptp(shell[:,1]) > .12*span
             # //#GPT: Roll the front lip upward over the moving sleeve.
             # Do not flare forward into the hand drawing the bow.
             if inner == "hauberk":
@@ -149,15 +154,35 @@ def fields(kind, inner, v, under, joints):
                 result.append(dict(field(lip,[0,0,1],[0,-.18,0],[0,.134*span,-.053*span],
                                          [t*span for t in (.055,.21,.38,.54)],side=sign),
                                    radius=.195*span))
+                # Pivot the inner crest away from the contact band, keeping
+                # the lower cuff and the outermost plate at their seated height.
+                crest = arm + np.array([-sign*.065,.105,0])*span
+                result.append(dict(field(crest,[0,0,1],[0,0,0],[0,.044*span,-.008*span],
+                                         [t*span for t in (-.16,.045,.30,.44)],side=sign),
+                                   radius=.20*span))
                 # Ease the rear rim away from the back drape only.
                 result.append(field(arm,[0,0,1],[0,0,0],[0,0,-.032*span],
                                     [t*span for t in (-.6,-.33,-.18,-.045)],side=sign))
                 continue
-            if inner == "coif":
+            # //#GPT: Ease the front and rear skirts around a soft mantle.
+            # Taper before the crown rather than lifting the entire shell.
+            if inner == "coif" and curved:
+                # Anchor the rear edge on the drape when the arm rolls forward.
+                # Counter the flare only at the back, preserving the front clearance.
+                result.append(field(arm,[0,0,1],[0,0,0],[0,0,.040*span],
+                                    [t*span for t in (-.60,-.34,-.26,-.10)],side=sign))
+                result.append(field(arm,[0,1,0],[0,0,.065],[0,.016*span,-.017*span],
+                                    [t*span for t in (-.15,-.035,.13,.28)],side=sign))
                 seat = mantle_seat(shell, inside, arm, span, sign)
                 if seat is not None:
                     result.append(seat)
                     continue
+            if inner == "cuirass" and curved:
+                # The rolled front rim can enter the breastplate on forward swings.
+                result.append(field(arm,[0,0,1],[0,-.10,0],[sign*.045*span,.070*span,0],
+                                    [t*span for t in (.04,.23,.46,.60)],side=sign))
+                result.append(field(arm,[sign,0,0],[0,0,0],[sign*.068*span,0,0],
+                                    [t*span for t in (-.45,-.23,-.12,.06)],side=sign))
             lift = .009 if inner == "coif" else .019
             result.append(field(arm, [0,0,0], [0,0,0],
                                 [sign*lift*span, (.01 if inner == "coif" else .022)*span, 0], side=sign))
@@ -210,25 +235,31 @@ def add_profiles(project, groups, profiles, geometry):
     for kind, other in [("coif","hauberk"), ("hauberk","coif"), ("trousers","hauberk"),
                         ("undercloth","bracer"), ("coif","helmet"), ("helmet","cuirass"), ("pauldron","coif"),
                         ("coif","cuirass"), ("pauldron","cuirass"), ("pauldron","hauberk"), ("rerebrace","undercloth"), ("trousers","footwear")]:
-        if len(groups.get(kind, [])) != 1 or len(groups.get(other, [])) != 1:
+        # //#GPT: Each shoulder variant needs its own conditional fit. Never
+        # borrow a different item's manual clearance or its motion tracks.
+        candidates = groups.get(kind, [])
+        if len(groups.get(other, [])) != 1 or (kind != "pauldron" and len(candidates) != 1):
             continue
-        shell, partner = groups[kind][0], groups[other][0]
-        path = project / ("wear_" + shell.stem + ".clearance.json")
-        if path.exists() or (project/("wear_"+partner.stem+".clearance.json")).exists():
-            continue
-        if other == "footwear" and wf.open_shoe(partner):
-            continue
-        lo, hi = (shell,partner) if (kind,other) in below else (partner,shell)
-        if wf.layer_value(lo) >= wf.layer_value(hi):
-            continue
-        try:
-            v, joints = mesh(shell)
-            under, other_joints = mesh(partner)
-            if any(np.linalg.norm(joints[k]-other_joints[k]) > .001 for k in ("head","leftarm","rightarm","hips")):
+        partner = groups[other][0]
+        for shell in candidates:
+            path = project / ("wear_" + shell.stem + ".clearance.json")
+            if path.exists() or (project/("wear_"+partner.stem+".clearance.json")).exists():
                 continue
-            moves = fields(kind, other, v, under, joints)
-            if moves:
-                profiles.setdefault(path, {})[partner.stem] = dict(shell=moves)
-                logging.info("SF3D clearance %s with %s", shell.stem, partner.stem)
-        except (ValueError, KeyError, OSError, ImportError, IndexError, TypeError, np.linalg.LinAlgError) as exc:
-            logging.warning("SF3D shell skipped for %s: %s", shell.stem, exc)
+            if other == "footwear" and wf.open_shoe(partner):
+                continue
+            lo, hi = (shell,partner) if (kind,other) in below else (partner,shell)
+            if wf.layer_value(lo) >= wf.layer_value(hi):
+                continue
+            try:
+                v, joints = mesh(shell)
+                under, other_joints = mesh(partner)
+                # A pelvis-only rebuild does not invalidate shoulder-local anchors.
+                anchors = ("head","leftarm","rightarm","neck" if kind=="pauldron" else "hips")
+                if any(np.linalg.norm(joints[k]-other_joints[k]) > .001 for k in anchors):
+                    continue
+                moves = fields(kind, other, v, under, joints)
+                if moves:
+                    profiles.setdefault(path, {})[partner.stem] = dict(shell=moves)
+                    logging.info("SF3D clearance %s with %s", shell.stem, partner.stem)
+            except (ValueError, KeyError, OSError, ImportError, IndexError, TypeError, np.linalg.LinAlgError) as exc:
+                logging.warning("SF3D shell skipped for %s: %s", shell.stem, exc)

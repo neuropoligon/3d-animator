@@ -70,7 +70,11 @@ void vertex() {
 # //#GPT: timeline interpolation works for seeking, pausing and replay without accumulating motion.
 func _process(_delta: float) -> void:
 	var source := paired if is_instance_valid(chest) and chest.is_visible_in_tree() else clips
-	var clip = source.get(player.current_animation)
+	# //#GPT: Seeking to the last key can stop playback while the final pose is held.
+	var label := player.current_animation
+	if label.is_empty() and not player.assigned_animation.is_empty() and player.current_animation_position>0.0:
+		label=player.assigned_animation
+	var clip = source.get(label)
 	var offsets := [Vector3.ZERO,Vector3.ZERO]
 	var pivots := [Vector3.ZERO,Vector3.ZERO]
 	var turns := [Vector3.ZERO,Vector3.ZERO]

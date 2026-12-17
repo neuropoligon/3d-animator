@@ -10,6 +10,22 @@ test('garment mapping ignores unused joint slots and rejects missing weighted on
   assert.equal(missingJoint(part,[-1,-1,4]),0);
 });
 
+//#GPT: Only a folded wrist close to its own rim can displace the cap.
+test('wrist clearance is bounded, symmetric and preserves a distant cap',async()=>{
+  const {wristClearance}=await import('../wear_head_fit.mjs');
+  for(const sign of [-1,1]) for(const span of [.08,1,100]){
+    const origin=[0,0,0],up=[0,1,0],wrist=[sign*.8*span,0,0];
+    const panel=[[sign*.48*span,0,0]];
+    const shift=wristClearance(panel,origin,wrist,up,span,origin);
+    assert.ok(shift[0]*sign<0 && shift[1]>0 && Math.hypot(...shift)<=.235*span);
+    assert.deepEqual(wristClearance(panel,origin,[span,0,0],up,span,origin),origin);
+    assert.deepEqual(wristClearance([origin],origin,wrist,up,span,origin),origin);
+    assert.deepEqual(wristClearance(panel,origin,null,up,span,origin),origin);
+    const head=[0,span*.25,0];
+    assert.deepEqual(wristClearance(panel,origin,wrist,up,span,head),head);
+  }
+});
+
 //#GPT: Small caps remain anchored at moderate arm elevation.
 test('early sliding only applies to long shells', async()=>{
   const {slideFactor}=await import('../wear_head_fit.mjs');

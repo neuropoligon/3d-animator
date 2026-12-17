@@ -32,6 +32,22 @@ export function shellSlide(panel, hull, axis, origin, span, headMove) {
   return Math.min(span*.11,hits[3]) * Math.min(1,(hits.length-3)/8);
 }
 
+//#GPT: When the folded arm brings the wrist to its own cap, slide the
+// rigid shell back and up. Reject distant wrists and non-contacting rims.
+export function wristClearance(panel,arm,wrist,up,span,offset) {
+  if(!wrist || !panel?.length || span<=0) return offset;
+  const away=V.sub(arm,wrist), reach=V.len(away)/span;
+  if(reach>=.94 || reach<.001) return offset;
+  let gap=Infinity;
+  for(const p of panel) gap=Math.min(gap,V.dist(V.add(p,offset),wrist));
+  const strength=Math.min(1,(.94-reach)/.12,Math.max(0,(.59-gap/span)/.19));
+  const dir=V.norm(V.add(V.norm(away),V.mul(up,.42)));
+  // Keep the rolled lip above the sleeve as the hand folds back.
+  const push=V.add(V.mul(dir,.205),[0,.029,0]);
+  const travel=Math.min(span*strength,Math.max(0,.25*span-V.len(offset))/V.len(push));
+  return V.add(offset,V.mul(push,travel));
+}
+
 //#GPT: sample the character's own lateral profile including protruding ears.
 function profile(model,rig,span) {
   const head=rig.sem.head, origin=rig.rest.pos[head], skin=new Skin(model,rig);
@@ -195,6 +211,14 @@ function bake(model,piece,layer=null) {
           const arm=V.norm(V.sub(p[S['forearm_'+side]],pivot));
           return [pivot,crownTurn(arm,dir,normal,offsets[i],span)];
         }));
+      }
+      if (!chest) {
+        for(const [i,sign,side] of [[0,1,'L'],[1,-1,'R']]) {
+          const wrist=p[S['hand_'+side]], arm=p[S['arm_'+side]];
+          if (!wrist || V.dist(wrist,arm)>=span*.94) continue;
+          panels??=sample(W);
+          offsets[i]=wristClearance(panels[sign],arm,wrist,up,span,offsets[i]);
+        }
       }
       rows.push(offsets);
     }

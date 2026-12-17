@@ -45,6 +45,30 @@ static func relax(rest: PackedVector3Array, moved: PackedVector3Array, indices, 
 		var target := rest[i]+inward
 		moved[i]=target if mix==1.0 else moved[i].lerp(target,mix)
 
+# //#GPT: Opposing mail offsets can turn a short armpit edge inside out.
+# Smooth the combined skin displacement across connected triangles only.
+static func smooth_pits(rest: PackedVector3Array, moved: PackedVector3Array, indices, pits: Array) -> void:
+	var ids := PackedInt32Array()
+	var blend := PackedFloat32Array()
+	for i in rest.size():
+		if rest[i]==moved[i]: continue
+		var amount := 0.0
+		for pit in pits:
+			var r: float = pit[1]
+			if r<=0.0: continue
+			var d: float = rest[i].distance_squared_to(pit[0])/r
+			amount=maxf(amount,1.0-smoothstep(0.35,1.0,d))
+		if amount>0.0:
+			ids.append(i)
+			blend.append(amount)
+	if ids.is_empty(): return
+	var target := moved.duplicate()
+	relax(rest,target,indices,1.0,Vector2.ZERO)
+	for k in ids.size():
+		var i := ids[k]
+		moved[i]=moved[i].lerp(target[i],blend[k])
+
+
 # //#GPT: Project only excess air onto the local skin normal. No tangential pull toward sparse samples.
 static func thin_shift(p: Vector3, skin: Vector3, move: Vector3, reach: float) -> Vector3:
 	var magnitude := move.length()

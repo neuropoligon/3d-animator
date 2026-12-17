@@ -2149,6 +2149,7 @@ static func _hide_body(character: Node) -> void:
 	# //#GPT: The exposed upper arm needs a gradual transition only without a separate arm guard.
 	var guard := skel.get_children().any(func(n): return n is MeshInstance3D and n.visible and n.get_meta("sf3d_kind","")=="rerebrace")
 	var armholes := false
+	var mail_sleeve := false
 	var boots := {}
 	var greaves := {}
 	var head_hide := {}
@@ -2174,6 +2175,8 @@ static func _hide_body(character: Node) -> void:
 					hash(node.get_meta("sf3d_mask")), hash(node.get_meta("sf3d_press", {})), hash(node.get_meta("sf3d_weld", {}))])
 			var cut: Dictionary = node.get_meta("sf3d_mask")
 			var offsets: Dictionary = node.get_meta("sf3d_press",{})
+			if node.get_meta("sf3d_kind","")=="hauberk" and not offsets.is_empty():
+				mail_sleeve=true
 			if not guard and node.get_meta("sf3d_kind","")=="pauldron" and not offsets.is_empty():
 				var body := _skin_mesh(character)
 				var local := _relative(character,body).affine_inverse()*_relative(character,skel) if body else Transform3D.IDENTITY
@@ -2230,7 +2233,7 @@ static func _hide_body(character: Node) -> void:
 		var taken := 0
 		var seams := []
 		var pits := []
-		if armholes:
+		if armholes or mail_sleeve:
 			var local := _relative(skel,mi).affine_inverse()
 			for side in ["left","right"]:
 				var arm := _bone_named(skel,side+"arm")
@@ -2300,11 +2303,15 @@ static func _hide_body(character: Node) -> void:
 					arrays[Mesh.ARRAY_BONES] = bones
 					arrays[Mesh.ARRAY_WEIGHTS] = wgt
 			if not press.is_empty():   # (after the look-ups: the masks are written for the places at rest)
+				if mail_sleeve and not pits.is_empty(): verts=verts.duplicate()
 				for i in verts.size():
 					var d = _press_at(head_press if not head.is_empty() and head[i] else press, verts[i])
 					if d != null:
 						verts[i] += d
 						taken += 1
+				# //#GPT: Resolve shoulder pressure after composing all visible layers.
+				if mail_sleeve and not pits.is_empty():
+					preload("sf3d_press.gd").smooth_pits(arrays[Mesh.ARRAY_VERTEX],verts,idx,pits)
 				arrays[Mesh.ARRAY_VERTEX] = verts
 			var keep := PackedInt32Array()
 			for t in range(0, idx.size(), 3):

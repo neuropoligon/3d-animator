@@ -138,7 +138,11 @@ def sleeve_core(points, faces, normal, shell, joints, height):
         ids = np.flatnonzero((t > -.30*length) & (t < end) & (r > .095*span) & (r < .34*span))
         # The underside of the arm opens when aiming. Keep fabric in
         # the axilla where the arm and torso rotate in different frames.
-        pit = (radial[ids,1] < -.155*span) & (abs(radial[ids,2]) < .098*span)
+        # The back fold unfolds first when drawing a bow. Keep the lining
+        # along that short arc even when a rest-pose ray sees the sleeve.
+        rear = .098 + .145*np.clip((.46-t[ids]/length)/.16,0,1)
+        pit = ((radial[ids,1] < -.14*span) & (radial[ids,2] > -rear*span)
+               & (radial[ids,2] < .098*span))
         ids = ids[(t[ids] > .54*length) | ~pit]
         ids = ids[tree.query(points[ids])[0] < .028*span]
         if not len(ids):

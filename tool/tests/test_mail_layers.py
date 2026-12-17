@@ -38,7 +38,9 @@ class MailLayers(unittest.TestCase):
         from wear_shell_fit import fields
         shell = np.tile([.57,.01,.1],(24,1))
         pair = np.vstack([shell,shell*[-1,1,1]])
-        front, rear = fields("pauldron","hauberk",pair,shell,self.joints)
+        front, crest, rear = fields("pauldron","hauberk",pair,shell,self.joints)
+        self.assertGreater(crest["shift"][1],0)
+        self.assertLess(crest["radius"],.25)
         self.assertEqual(front["side"],1)
         self.assertGreater(front["shift"][1],0)
         self.assertLess(front["radius"],.25)
@@ -46,11 +48,59 @@ class MailLayers(unittest.TestCase):
         self.assertLess(rear["limits"][-1],front["limits"][0])
         self.assertFalse(fields("pauldron","hauberk",pair,shell+2,self.joints))
 
+    # //#GPT: Forward clearance and the rear anchor belong to the same curved shell.
+    def test_curved_cap(self):
+        from wear_shell_fit import fields
+        x,y,z = np.meshgrid([.38,.55],[-.1,.12],np.linspace(-.32,.32,10))
+        panel = np.column_stack([x.ravel(),y.ravel(),z.ravel()])
+        for layer in ("coif","cuirass"):
+            moves = fields("pauldron",layer,panel,panel,self.joints)
+            self.assertTrue(all(m["side"]==1 for m in moves))
+            self.assertTrue(all(m["limits"]==sorted(m["limits"]) for m in moves if m["limits"]))
+            if layer=="coif":
+                self.assertTrue(any(m["shift"][2]>0 and m["limits"][-1]<0 for m in moves))
+            else:
+                self.assertTrue(any(m["shift"][1]>0 and m["limits"] and m["limits"][0]>0 for m in moves))
+
+    # //#GPT: A second selectable cap must not drop the fit of the first one.
+    def test_variant_fit_respects_manual_clearance(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from wear_shell_fit import add_profiles
+        joints = dict(self.joints,head=np.array([0,1,0]),hips=np.array([0,-1,0]))
+        shell = np.tile([.57,.01,.1],(24,1))
+        with TemporaryDirectory() as folder, patch("wear_shell_fit.wf.layer_value",
+                side_effect=lambda p: 2 if p.stem=="chest" else 4):
+            path = Path(folder)
+            groups = {"pauldron":[Path("left.glb"),Path("spare.glb")],"cuirass":[Path("chest.glb")]}
+            profiles = {}
+            def rebuilt(p):
+                if p.stem=="chest":
+                    return shell,dict(joints,hips=np.array([0,-.92,0]))
+                return shell,joints
+            add_profiles(path,groups,profiles,rebuilt)
+            self.assertEqual(len(profiles),2)
+            unrelated = {}
+            add_profiles(path,groups,unrelated,lambda p:(shell,dict(joints,neck=np.ones(3)))
+                         if p.stem=="chest" else (shell,joints))
+            self.assertFalse(unrelated)
+            profile = profiles[path/"wear_spare.clearance.json"]["chest"]["shell"]
+            self.assertTrue(all(x["side"]==1 for x in profile))
+            self.assertTrue(any(x["shift"][1]>0 for x in profile))
+            manual = path/"wear_left.clearance.json"
+            manual.write_bytes(b"{}")
+            profiles.clear()
+            add_profiles(path,groups,profiles,lambda p:(shell,joints))
+            self.assertEqual(list(profiles),[path/"wear_spare.clearance.json"])
+            self.assertEqual(manual.read_bytes(),b"{}")
+
     def test_only_overlapping_side(self):
         left = np.tile([.57,.01,.1],(24,1))
         self.assertFalse(mantle_contact('hauberk',left,left+1,self.joints,1.))
-        reserve,move = mantle_contact('hauberk',left,left,self.joints,1.)
+        reserve,fold,move = mantle_contact('hauberk',left,left,self.joints,1.)
         self.assertGreater(reserve['shift'][2],0)
+        self.assertLess(fold['shift'][1],0)
+        self.assertTrue(fold['limits'][-1]<0)
         self.assertEqual(move['center'],self.joints['leftarm'].tolist())
         self.assertTrue(0 < move['radius'] < .5)
         self.assertEqual(move['limits'],sorted(move['limits']))
