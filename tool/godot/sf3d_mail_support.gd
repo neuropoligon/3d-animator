@@ -81,6 +81,24 @@ vec2 carry_side(vec3 p) {
 	}
 	return carry;
 }
+// //#GPT: Seat the upper skirt over the trouser rise in pelvis-width units.
+// Leave the lower rim free and ease tangential strain only on low steps.
+vec3 mail_ease(vec3 p, float low_step) {
+	float u = abs(p.x), h = -p.y;
+	float band = smoothstep(-.12,.33,h)*(1.-smoothstep(.63,1.08,h));
+	float rear = smoothstep(-.23,.20,-p.z)*(1.-smoothstep(.32,.68,u));
+	float front = smoothstep(-.04,.38,p.z)*(1.-smoothstep(.21,.65,u));
+	float depth = band*(front*clamp((.75-p.z)*.58,0.,.069)
+		-rear*clamp((.405+p.z)*.58,0.,.061));
+	float hip = smoothstep(.2,.52,u)*(1.-smoothstep(.62,.85,u))
+		*(1.-smoothstep(.01,.32,p.z))*smoothstep(-.04,.15,h)*(1.-smoothstep(.30,.50,h));
+	float side = low_step*smoothstep(.53,.93,u)*smoothstep(-.08,.38,h)*(1.-smoothstep(.55,.82,h));
+	// //#GPT: Ease the flanks during lateral knee lift without moving the bottom row.
+	float lateral = (1.-low_step)*smoothstep(.35,.91,u)*smoothstep(-.15,.42,h)*(1.-smoothstep(.50,.75,h));
+	depth -= .13*lateral*clamp(p.z-.06,-.27,.27);
+	return vec3(sign(p.x)*(.005*side+.022*hip),0.,
+		depth-.24*side*clamp(p.z-.20,-.27,.27));
+}
 // //#GPT: Distribute twist between legs and rotate normals with the lifted edge.
 void drape_mail(inout vec3 p, inout vec3 n) {
 	if (hem_bend.z <= 0.0) return;
@@ -153,6 +171,16 @@ void drape_mail(inout vec3 p, inout vec3 n) {
 		float front = smoothstep(.18,.69,bent.z)*smoothstep(.10,.58,-bent.y);
 		float inner = (1.-smoothstep(.26,.65,abs(bent.x)))*smoothstep(0.,.18,abs(bent.x));
 		bent.yz += vec2(.036,.090)*inward*front*inner;
+	}
+	if (bent.y<.16) {
+		float low_step = 1.-smoothstep(.2856,.462,max(hem_bend.x,hem_bend.y));
+		vec3 ease = mail_ease(bent,low_step);
+		vec3 tx = vec3(1.,0.,0.)+(mail_ease(bent+vec3(.006,0.,0.),low_step)-ease)/.006;
+		vec3 ty = vec3(0.,1.,0.)+(mail_ease(bent+vec3(0.,.006,0.),low_step)-ease)/.006;
+		vec3 tz = vec3(0.,0.,1.)+(mail_ease(bent+vec3(0.,0.,.006),low_step)-ease)/.006;
+		vec3 tilted = normal.x*cross(ty,tz)+normal.y*cross(tz,tx)+normal.z*cross(tx,ty);
+		if (dot(tilted,tilted)>.000001) normal = tilted;
+		bent+=ease;
 	}
 	p+=back*(bent-q)*hem_bend.z;
 	n = normalize(back*normal);

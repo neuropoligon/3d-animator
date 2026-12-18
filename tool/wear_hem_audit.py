@@ -32,12 +32,14 @@ def lower_band(bind, faces, height=.025, sectors=64):
 
 
 # //#GPT: Measure each pose once, independent of camera or material visibility.
-def audit(path, mail, trousers):
+def audit(path, mail, trousers, *, full=False):
     scan = json.loads((path / "scan.json").read_bytes())
     posed = Posed(path, {int(k): v for k, v in scan["palette"].items()})
     if mail not in posed.pieces or trousers not in posed.pieces:
         raise CaptureError("Mail or trousers absent from capture")
-    posed.pieces[mail] = lower_band(posed.bind, posed.pieces[mail])
+    # //#GPT: Whole meshes include the waistband, even above the old hip crop.
+    if not full:
+        posed.pieces[mail] = lower_band(posed.bind, posed.pieces[mail])
     frames = scan["frames"]
     if not frames or len(frames) != len(posed.views) or len(frames) % 3:
         raise CaptureError("Expected three views per pose")
@@ -56,5 +58,6 @@ if __name__ == "__main__":
     parser.add_argument("path", type=Path)
     parser.add_argument("--mail", default="hauberk_haubergeon")
     parser.add_argument("--trousers", default="trousers_wool")
+    parser.add_argument("--full", action="store_true", help="Check all shirt and trouser triangles")
     args = parser.parse_args()
-    print(json.dumps(list(audit(args.path, args.mail, args.trousers)), indent=2))
+    print(json.dumps(list(audit(args.path, args.mail, args.trousers, full=args.full)), indent=2))

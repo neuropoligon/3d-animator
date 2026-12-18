@@ -3154,6 +3154,7 @@ function ownR(o, d, far = .6 * HEIGHT) {
 // went through the shirt, both to the band), and the belt out over them where they are thicker than its room (made
 // over one layer, worn over three: it was hidden in them)
 /*@@BELT_SEAT@@*/
+/*@@TROUSER_PATTERN@@*/
 /*@@CUIRASS_FIT@@*/
 /*@@BUCKLE_UI@@*/
 //#GPT: refit existing belts before pressing soft layers against their new walls.
@@ -8233,7 +8234,11 @@ function buildPiece(kind, sides, p) {
     const seat = { limb: torso, P: PB0, ta: tc, tb: p.t0, top: 'b', arcs: arcsOf(sm, 360, 0), R: PB0.R, thick: p.thickness * PB0.R,
       lo: drop ? (a) => tc - drop * Math.min(1, bumpA(relS(a), THREE.MathUtils.degToRad(75)) + bumpA(Math.abs(relS(a)) - Math.PI, THREE.MathUtils.degToRad(75))) : null,
       hi: drop ? () => p.t0 : null, r: (t, a) => PB0.rIn(t, a) + p.thickness * PB0.R };   // over the legs' tops
-    surface(acc, seat, p);
+    //#GPT: Join plain trousers before adding independent straps or armour.
+    const sewLeg = kind === 'trousers' && p.surface === 'plain' && p.material === 'cloth' && !p.hem_band && !p.stitch
+      && PB.leg_L && PB.leg_R && PB.upleg_L && PB.upleg_R && joint('upleg_L').distanceTo(joint('upleg_R')) > .001 * HEIGHT
+      ? trouserPattern(acc, seat, p) : null;
+    if (!sewLeg) surface(acc, seat, p);
     if (p.straps) straps(acc, seat, p, [p.t0 - p.strap_width * PB0.R * .5 / torso.len], 'C', look(torso, 'C'));   // the belt
     const D = THREE.MathUtils.degToRad, tmid = look(torso, 'C');
     if (p.fly) laceAt(acc, seat, tmid - D(5), tmid + D(5), p.t0 - .04, p.t0 - .22, (t, a) => seat.outer(t, a));   // the laced front
@@ -8283,7 +8288,7 @@ function buildPiece(kind, sides, p) {
           const puff = p.cuffs && p.blouse ? p.blouse * .45 * R * Math.exp(-(((t - (p.t1 - .1)) / .06) ** 2)) * (1 - cuff(t)) : 0;   // (breeches: blousing over the band)
           return loose + folds * (1 - cuff(t)) + (P.rIn(t, a) - loose) * cuff(t) + puff;
         } };
-      surface(acc, leg, p);
+      if (sewLeg) sewLeg(leg, side); else surface(acc, leg, p);
       const wraps = Math.round(p.straps) - 1;   // the rest of the straps: wrappings round the shin
       if (wraps > 0) straps(acc, leg, p, lin(.58, p.t1 - .06, wraps + 2).slice(1, -1), side, look(limb, side));
       if (p.cuffs) straps(acc, leg, { ...p, buckle: false, strap_width: Math.min(p.strap_width, .3) * .8 }, [p.t1 - .025], side, 0);

@@ -40,12 +40,10 @@ var surfaces: Array[ShaderMaterial] = []
 var joints := []
 var covers := []
 var h: float
-
 const Support = preload("res://sf3d_mail_support.gd")
 var support
 var knees := []
 var mail_materials: Array[ShaderMaterial] = []
-
 var player: AnimationPlayer
 var hem_time := -1.0
 var hem_clip := ""
@@ -125,12 +123,26 @@ func setup_hem() -> bool:
 	return span > 0.001
 
 # //#GPT: Tuck the upper front of the trousers under mail in the moving pelvic frame.
-const HIP_PATCH = """
+const RiseSkin = preload("res://sf3d_rise_skin.gd")
+var rise_skin := RiseSkin.new()
+const HIP_PATCH = RiseSkin.PATCH + """
 uniform mat4 sf_pelvis;
 uniform vec3 sf_flex;
+uniform bool sf_under_mail;
+// //#GPT: Compress the trouser rise below a matched shirt, leaving the legs free.
 void tuck_waist(inout vec3 p) {
 	if (sf_flex.z <= 0.0) return;
 	vec3 q = (sf_pelvis * vec4(p,1.0)).xyz / sf_flex.z;
+	if (sf_under_mail) {
+		float u = abs(q.x);
+		float hip = smoothstep(-.13,.05,-q.y)*(1.-smoothstep(.31,.53,-q.y));
+		float width = clamp((u-.34)*.56,0.,.136)*(1.-smoothstep(.70,.92,u));
+		float depth = (.077*smoothstep(.03,.24,-q.z)-.042*smoothstep(.17,.43,q.z))
+			*(1.-smoothstep(.52,.75,u));
+		vec3 fitted = q+vec3(-sign(q.x)*width,0.,depth)*hip;
+		p += inverse(mat3(sf_pelvis))*(limit_rise(q,fitted)-q)*sf_flex.z;
+		return;
+	}
 	float side = smoothstep(-0.2,0.2,q.x);
 	float load = mix(sf_flex.y,sf_flex.x,side);
 	float band = 1.0-smoothstep(0.16,0.40,abs(q.y));
@@ -145,13 +157,17 @@ var hips := -1
 var thighs := []
 var span := 0.0
 var layers := []
+var mail_layers := []
 
 # //#GPT: Only respond to relative rotation, never to root motion or a hidden inner layer.
 func update_mail() -> void:
 	if not is_inside_tree() or not rig.is_inside_tree(): return
+	var under_mail := mail_layers.any(func(mi): return is_instance_valid(mi) and mi.visible)
 	var enabled := layers.any(func(mi): return is_instance_valid(mi) and mi.visible)
-	var tr := rig.get_bone_global_rest(hips)*rig.get_bone_global_pose(hips).affine_inverse()*rig.global_transform.affine_inverse()*part.global_transform
-	tr.origin -= rig.get_bone_global_rest(hips).origin
+	var frame := rig.get_bone_global_rest(hips)*rig.get_bone_global_pose(hips).affine_inverse()
+	frame.origin -= rig.get_bone_global_rest(hips).origin
+	var tr := frame*rig.global_transform.affine_inverse()*part.global_transform
+	var radii := rise_skin.sample(self,frame) if under_mail else PackedVector4Array()
 	var flex := Vector3.ZERO
 	if enabled:
 		flex.z = span
@@ -161,7 +177,9 @@ func update_mail() -> void:
 			flex[i] = smoothstep(0.03,0.55,delta)
 	for sm in surfaces:
 		sm.set_shader_parameter("sf_pelvis",tr)
-		sm.set_shader_parameter("sf_flex",flex)
+		sm.set_shader_parameter("sf_under_mail",under_mail)
+		if under_mail: sm.set_shader_parameter("sf_rise_radius",radii)
+		sm.set_shader_parameter("sf_flex",Vector3(0,0,span) if under_mail else flex)
 
 # //#GPT: Only use the companion selected for automatic waist fitting. Manual bakes have no profiles.
 func setup_mail(parts: Array) -> bool:
@@ -175,11 +193,14 @@ func setup_mail(parts: Array) -> bool:
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not data is Dictionary or not data.get("profiles") is Dictionary: return false
 	for mi in parts:
-		if mi.get_meta("sf3d_kind") != "brayette" or mi.get_meta("sf3d_layer") <= part.get_meta("sf3d_layer"): continue
+		var kind = mi.get_meta("sf3d_kind")
+		if kind not in ["brayette","hauberk"] or mi.get_meta("sf3d_layer") <= part.get_meta("sf3d_layer"): continue
 		var name := str(mi.get_meta("sf3d_src","")).get_file().get_basename().trim_prefix("wear_")
-		if data.profiles.has(name): layers.append(mi)
-	if layers.is_empty(): return false
-	for mi in layers: mi.visibility_changed.connect(update_mail)
+		if not data.profiles.has(name): continue
+		if kind == "hauberk": mail_layers.append(mi)
+		else: layers.append(mi)
+	if layers.is_empty() and mail_layers.is_empty(): return false
+	for mi in layers + mail_layers: mi.visibility_changed.connect(update_mail)
 	rig.skeleton_updated.connect(update_mail)
 	return true
 
