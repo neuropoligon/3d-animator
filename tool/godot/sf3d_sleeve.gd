@@ -190,12 +190,16 @@ uniform vec4 sf_cuff_start[2];
 uniform vec4 sf_cuff_end[2];
 uniform vec4 sf_cuff_arm[2];
 uniform vec2 sf_strap_mid;
-void fold_cuff(inout vec3 p) {
+uniform vec4 sf_strap_face[2];
+uniform sampler2D sf_sleeve_mask : filter_nearest, repeat_disable;
+uniform vec2 sf_arm_side;
+void fold_cuff(inout vec3 p,int id) {
 	for(int k=0;k<2;k++){
 		vec4 a=sf_cuff_start[k], b=sf_cuff_end[k], shoulder=sf_cuff_arm[k];
 		if(a.w<=0.0) continue;
 		vec3 axis=b.xyz-a.xyz;
-		float t=clamp(dot(p-a.xyz,axis)/max(1e-10,dot(axis,axis)),0.0,1.0);
+		float axial=dot(p-a.xyz,axis)/max(1e-10,dot(axis,axis));
+		float t=clamp(axial,0.0,1.0);
 		vec3 from_guard=p-(a.xyz+axis*t);
 		float gap=length(from_guard)/a.w;
 		vec3 dir=normalize(shoulder.xyz-a.xyz);
@@ -217,6 +221,19 @@ void fold_cuff(inout vec3 p) {
 		float edge_contact=1.0-smoothstep(.86,1.34,gap);
 		if (b.w>0.0 && side>.00001)
 			p-=radial/side*(min(.19*a.w,.56*room)*fold*edge_contact);
+		// //#GPT: Keep compressed mail outside the fitted strap support plane.
+		vec4 face=sf_strap_face[k];
+		if(face.w>0.0 && b.w>0.0){
+			float span=1.0-smoothstep(b.w+.15,b.w+.40,abs(axial-sf_strap_mid[k]));
+			float depth=dot(p-a.xyz,face.xyz);
+			float front=smoothstep(-.85,-.16,depth/a.w);
+			float contact=1.0-smoothstep(1.28,1.66,gap);
+			float sleeve_zone=1.0-smoothstep(.64,.90,side/shoulder.w);
+			vec2 sides=texelFetch(sf_sleeve_mask,ivec2(id%256,id/256),0).rg;
+			float local_mask=mix(sides.r,sides.g,sf_arm_side[k]);
+			float weight=local_mask*sleeve_zone*smoothstep(-.25,.05,bend)*front*contact*span;
+			p+=face.xyz*(weight*clamp(face.w-depth,0.0,1.24*a.w));
+		}
 	}
 }
 """
@@ -239,11 +256,12 @@ func bind_guards(node,parts: Array) -> void:
 			var radii := PackedFloat32Array()
 			var low := INF
 			var high := -INF
+			var offsets := PackedVector3Array()
 			var first := INF
 			var last := -INF
 			for s in other.mesh.get_surface_count():
 				var mat: Material = other.mesh.surface_get_material(s)
-				var strap := mat!=null and mat.resource_name.to_lower().ends_with("_strap")
+				var strap := mat!=null and mat.resource_name.to_lower().get_slice(".",0).ends_with("_strap")
 				for vertex in other.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
 					var p: Vector3 = tr*vertex-start
 					var t := p.dot(line)/line.length_squared()
@@ -253,16 +271,52 @@ func bind_guards(node,parts: Array) -> void:
 					high=maxf(high,t)
 					radii.append(r)
 					if strap:
+						offsets.append(p-t*line)
 						first=minf(first,t)
 						last=maxf(last,t)
 			if high-low<.15: continue
 			radii.sort()
 			var mid := (first+last-low*2)*.5/(high-low) if last>first else 0.0
 			var half_span := (last-first)*.5/(high-low) if last>first else 0.0
-			guards.append([other,arm,elbow,wrist,low,high,radii[int(radii.size()*.8)],mid,half_span])
+			var normal := Vector3.ZERO
+			for r in offsets: normal+=r
+			var reach := 0.0
+			if normal.length()>offsets.size()*radii[-1]*.25:
+				normal=normal.normalized()
+				for r in offsets: reach=maxf(reach,r.dot(normal))
+			var local := rig.get_bone_global_rest(elbow).basis.inverse()*normal
+			guards.append([other,arm,elbow,wrist,low,high,radii[int(radii.size()*.8)],mid,half_span,local,reach,0 if side=="left" else 1])
+	bind_sleeve_mask(node)
+
+# //#GPT: The forearm can pass the ribs. Restrict its support plane to
+# the corresponding sleeve by projecting rest vertices onto the upper arm.
+func bind_sleeve_mask(node) -> void:
+	if guards.is_empty() or not node.part.mesh: return
+	var rig: Skeleton3D = node.rig
+	for s in node.part.mesh.get_surface_count():
+		var sm = node.part.get_surface_override_material(s)
+		if not sm in node.mail_materials: continue
+		var v: PackedVector3Array = E._relative(rig,node.part)*node.part.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+		var img := Image.create_empty(256,ceili(v.size()/256.0),false,Image.FORMAT_RG8)
+		for g in guards:
+			var origin := rig.get_bone_global_rest(g[1]).origin
+			var axis := rig.get_bone_global_rest(g[2]).origin-origin
+			if axis.length_squared()<1e-9: continue
+			for i in v.size():
+				var offset := v[i]-origin
+				var t := axis.dot(offset)/axis.length_squared()
+				if t<.15 or t>1.45: continue
+				var dist := (offset-t*axis).length()/axis.length()
+				var w := smoothstep(.15,.43,t)*(1.0-smoothstep(.48,.75,dist))
+				if w>0.0:
+					img.set_pixel(i%256,i>>8,Color(w,0,0) if g[11]==0 else Color(0,w,0))
+		sm.set_shader_parameter("sf_sleeve_mask",ImageTexture.create_from_image(img))
 
 # //#GPT: Update the fold with the visible forearm, including layer toggles.
 func drive_guards(node,tr: Transform3D) -> void:
+	var arm_side := Vector2.ZERO
+	var faces := PackedVector4Array()
+	faces.resize(2)
 	var mid := Vector2.ZERO
 	var a := PackedVector4Array()
 	var b := PackedVector4Array()
@@ -279,7 +333,10 @@ func drive_guards(node,tr: Transform3D) -> void:
 		var start := elbow.lerp(wrist,g[4])
 		var end := elbow.lerp(wrist,g[5])
 		a[k]=Vector4(start.x,start.y,start.z,g[6]*tr.basis.get_scale().abs().x)
+		arm_side[k]=g[11]
 		mid[k]=g[7]
+		var normal: Vector3 = (tr.basis*node.rig.get_bone_global_pose(g[2]).basis*g[9]).normalized()
+		faces[k]=Vector4(normal.x,normal.y,normal.z,g[10]*tr.basis.get_scale().abs().x*1.12)
 		b[k]=Vector4(end.x,end.y,end.z,g[8])
 		c[k]=Vector4(arm.x,arm.y,arm.z,maxf(arm.distance_to(elbow),.00001))
 		k+=1
@@ -288,3 +345,5 @@ func drive_guards(node,tr: Transform3D) -> void:
 		sm.set_shader_parameter("sf_cuff_end",b)
 		sm.set_shader_parameter("sf_cuff_arm",c)
 		sm.set_shader_parameter("sf_strap_mid",mid)
+		sm.set_shader_parameter("sf_arm_side",arm_side)
+		sm.set_shader_parameter("sf_strap_face",faces)

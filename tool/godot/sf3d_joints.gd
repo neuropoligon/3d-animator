@@ -273,7 +273,7 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 				code += " drape_mail(VERTEX,NORMAL); support_mail(VERTEX);"
 				if node.cuffs:
 					patch+=node.cuffs.FOLD
-					code+=" fold_cuff(VERTEX);"
+					code+=" fold_cuff(VERTEX,VERTEX_ID);"
 				node.mail_materials.append(sm)
 			sh.code = sm.shader.code.replace(key,patch + key + "\n " + code + "\n")
 			sm.shader = sh

@@ -31,6 +31,61 @@ func contrast_colour(mi: MeshInstance3D, s: int) -> Color:
 		"trousers": return Color(.32,.08,.56)
 		_: return Color(.18,.18,.18)
 
+# //#GPT: Use the actual skin binds so a hand in front of the belt is not
+# classified as exposed waist. Sample before rasterisation, including fingers.
+func arm_ids(mi: MeshInstance3D, s: int, source: Material) -> Material:
+	var rig := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+	if not rig or not mi.skin: return source
+	var a := mi.mesh.surface_get_arrays(s)
+	if a[Mesh.ARRAY_BONES]==null or a[Mesh.ARRAY_WEIGHTS]==null: return source
+	var arm := {}
+	for i in mi.skin.get_bind_count():
+		var label := String(mi.skin.get_bind_name(i))
+		var bone := rig.find_bone(label) if label else mi.skin.get_bind_bone(i)
+		while bone>=0:
+			var key := String(rig.get_bone_name(bone)).to_lower().replace("_","")
+			if "forearm" in key or "lowerarm" in key or "hand" in key or "wrist" in key:
+				arm[i]=true
+				break
+			bone=rig.get_bone_parent(bone)
+	if arm.is_empty(): return source
+	var n: int = a[Mesh.ARRAY_VERTEX].size()
+	var stride := int(a[Mesh.ARRAY_BONES].size()/maxi(1,n))
+	var mask := Image.create(256,ceili(n/256.0),false,Image.FORMAT_R8)
+	var found := false
+	for i in n:
+		var w := 0.0
+		for j in stride:
+			var k := i*stride+j
+			if arm.has(a[Mesh.ARRAY_BONES][k]): w+=a[Mesh.ARRAY_WEIGHTS][k]
+		if w>0:
+			mask.set_pixel(i%256,i>>8,Color(w,0,0))
+			found=true
+	if not found: return source
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	var mode := "cull_back"
+	if source is BaseMaterial3D:
+		if source.cull_mode==BaseMaterial3D.CULL_DISABLED: mode="cull_disabled"
+		if source.cull_mode==BaseMaterial3D.CULL_FRONT: mode="cull_front"
+		sh.code="shader_type spatial;\nrender_mode unshaded, "+mode+";\nvoid vertex() { }\nvoid fragment() { ALBEDO = vec3(1.,0.,1.); }"
+	elif source is ShaderMaterial:
+		mat=source.duplicate()
+		sh.code=source.shader.code
+	else: return source
+	if not sh.code.contains("void vertex() {") or not sh.code.contains("void fragment() {"): return source
+	sh.code=sh.code.replace("void vertex() {","""uniform sampler2D qa_arm : filter_nearest;
+varying float qa_weight;
+void vertex() {
+	qa_weight=texelFetch(qa_arm,ivec2(VERTEX_ID%256,VERTEX_ID/256),0).r;
+""")
+	var pos := sh.code.find("ALBEDO = ",sh.code.find("void fragment() {"))
+	if pos<0: return source
+	sh.code=sh.code.insert(pos+9,"qa_weight>0.5 ? vec3(0.0,0.42,0.12) : ")
+	mat.shader=sh
+	mat.set_shader_parameter("qa_arm",ImageTexture.create_from_image(mask))
+	return mat
+
 # //#GPT: preserve the SF3D vertex shader and alpha discard when identifying a moving layer.
 func mark(mi: MeshInstance3D, color: Color):
 	if not mi.mesh:
@@ -50,6 +105,8 @@ func mark(mi: MeshInstance3D, color: Color):
 			id_mat.shader = sh
 		elif mat is BaseMaterial3D:
 			id_mat.cull_mode = mat.cull_mode
+		if c==Color.MAGENTA and "--contrast" in OS.get_cmdline_user_args():
+			id_mat=arm_ids(mi,s,id_mat)
 		mi.set_surface_override_material(s, id_mat)
 
 # //#GPT: freeze a single evaluated pose for both captures and reject missing inputs.
