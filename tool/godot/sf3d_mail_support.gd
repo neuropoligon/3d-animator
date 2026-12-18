@@ -21,6 +21,7 @@ float thigh_front(vec3 p, vec3 hip, vec3 axis) {
 	float dx = abs(p.x-mid.x);
 	return mid.z+.49-.17*dx*dx-.12*smoothstep(.36,.72,dx);
 }
+// //#GPT: Ease into thigh contact across the side rows.
 float hanging_shift(vec3 p) {
 	float edge = smoothstep(.075,.84,-p.y)*smoothstep(.08,.47,p.z);
 	float left = thigh_front(p,hem_left,hem_left_axis);
@@ -35,12 +36,12 @@ float hanging_shift(vec3 p) {
 	shift*=1.-.16*shift/max(max(room,pull),.0001);
 	// The existing seated-pose wrap owns the cloth once the knee is high.
 	float release = 1.-smoothstep(.23,.53,max(hem_bend.x,hem_bend.y));
-	float contact = clamp((floor_z+.01-p.z)*.85,0.,.088);
-	contact*=smoothstep(.24,.48,p.z)*smoothstep(.09,.39,-p.y);
+	float contact = clamp((floor_z+.01-p.z)*.78,0.,.088);
+	contact*=smoothstep(-.15,.45,p.z)*smoothstep(.06,.45,-p.y);
 	return (shift-contact)*release;
 }
-// Reduce the flare at the sides only where the leg has moved away.
-float gather_side(vec3 p) {
+// //#GPT: Trade lateral travel for hem lift so wide strides do not stretch the rings.
+vec2 carry_side(vec3 p) {
 	float side = sign(p.x);
 	vec3 hip = side>0. ? hem_left : hem_right;
 	vec3 axis = side>0. ? hem_left_axis : hem_right_axis;
@@ -50,19 +51,29 @@ float gather_side(vec3 p) {
 	float fold = .092+.024*sin(p.z*18.+p.y*1.7);
 	// A splayed thigh carries its own side of the skirt laterally.
 	// Keep the opposite side free and the top row attached to the belt.
-	float spread = smoothstep(.26,.78,abs(p.x))*clamp(side*t*axis.x-.022,0.,.37);
+	float spread = smoothstep(0.,.82,abs(p.x))*clamp(side*t*axis.x+.03,0.,.27);
+	spread *= smoothstep(.10,.24,-p.y);
 	spread *= .94*smoothstep(.08,.30,side*axis.x);
 	spread *= 1.-smoothstep(.23,.53,max(hem_bend.x,hem_bend.y));
-	return side*(free*min(fold,.68*max(0.,room))-spread);
+	float travel = spread-free*min(fold,.68*max(0.,room));
+	// //#GPT: Bridge the hip crease before the lower rows follow the thigh.
+	// Use the remaining clearance after lateral carry so the two lifts do not stack.
+	float hip_band = smoothstep(-.70,-.31,p.y)*(1.-smoothstep(-.05,.24,p.y));
+	hip_band *= smoothstep(.28,.50,abs(p.x))*(1.-smoothstep(.11,.55,abs(p.z-hip.z*.5)));
+	float gap = abs(hip.x)+.225-abs(p.x)-travel;
+	travel += hip_band*clamp(.65*gap,0.,.062);
+	return vec2(side*travel,.50*spread);
 }
+// //#GPT: Distribute twist between legs and rotate normals with the lifted edge.
 void drape_mail(inout vec3 p, inout vec3 n) {
 	if (hem_bend.z <= 0.0) return;
 	vec3 q = (hem_frame * vec4(p,1.0)).xyz / hem_bend.z;
 	if (q.y > 0.36 || q.y < -2.0) return;
-	float flex = mix(hem_bend.y,hem_bend.x,smoothstep(-0.33,0.33,q.x));
-	float panel = smoothstep(-0.52,0.38,q.z);
+	float across = smoothstep(-.60,.60,q.x);
+	float flex = mix(hem_bend.y,hem_bend.x,across);
+	float panel = smoothstep(-.95,.49,q.z);
 	float slack = 1.0-smoothstep(-0.37,0.39,q.y);
-	float lag = mix(hem_lag.y,hem_lag.x,smoothstep(-0.33,0.33,q.x));
+	float lag = mix(hem_lag.y,hem_lag.x,across);
 	float angle = (flex+lag*slack)*panel*slack;
 	float c = cos(angle), s = sin(angle);
 	mat2 bend = mat2(vec2(c,-s),vec2(s,c));
@@ -87,7 +98,7 @@ void drape_mail(inout vec3 p, inout vec3 n) {
 	normal.yz = bend*normal.yz;
 	// //#GPT: Gravity acts on free mail below the hip, after knee lift.
 	vec3 bent = q+vec3(gather,move)+drop+ripple;
-	if (bent.y<-.015 && bent.z>.06) {
+	if (bent.y<-.015 && bent.z>-.15) {
 		float pull = hanging_shift(bent);
 		if (abs(pull)>.00001) {
 			vec2 slope = vec2(hanging_shift(bent+vec3(.006,0.,0.)),hanging_shift(bent+vec3(0.,.006,0.)));
@@ -96,11 +107,14 @@ void drape_mail(inout vec3 p, inout vec3 n) {
 			bent.y-=.13*max(0.,pull);
 		}
 	}
-	if (bent.y<-.1 && abs(bent.x)>.26) {
-		float tuck = gather_side(bent);
-		vec2 change = vec2(gather_side(bent+vec3(0.,.006,0.)),gather_side(bent+vec3(0.,0.,.006)));
-		normal.yz+=normal.x*clamp((change-vec2(tuck))/.006,vec2(-.65),vec2(.65));
-		bent.x-=tuck;
+	if (bent.y<.24) {
+		vec2 carry = carry_side(bent);
+		vec3 tx = vec3(1.,0.,0.)+vec3((carry_side(bent+vec3(.006,0.,0.))-carry)/.006,0.);
+		vec3 ty = vec3(0.,1.,0.)+vec3((carry_side(bent+vec3(0.,.006,0.))-carry)/.006,0.);
+		vec3 tz = vec3(0.,0.,1.)+vec3((carry_side(bent+vec3(0.,0.,.006))-carry)/.006,0.);
+		vec3 tilted = normal.x*cross(ty,tz)+normal.y*cross(tz,tx)+normal.z*cross(tx,ty);
+		if (dot(tilted,tilted)>.000001) normal = tilted;
+		bent.xy+=carry;
 	}
 	p+=back*(bent-q)*hem_bend.z;
 	n = normalize(back*normal);
