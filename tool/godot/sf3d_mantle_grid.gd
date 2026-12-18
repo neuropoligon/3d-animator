@@ -187,3 +187,93 @@ func build(mi: MeshInstance3D, surface: int, layers: Array) -> bool:
 		image.set_pixel(i%WIDTH,2*(i/WIDTH)+1,Color(best[4],best[5],best[6],best[7]))
 	lookup=ImageTexture.create_from_image(image)
 	return true
+
+# //#GPT: Diffuse abrupt bind changes across connected rings once at fitting.
+# Weld coincident UV copies for the solve, never two nearby folded sheets.
+static func relax_mail(a: Array, v: PackedVector3Array, neck_rest: Vector3, width: float, mantle: bool) -> int:
+	if width<.00001 or a[Mesh.ARRAY_WEIGHTS]==null or a[Mesh.ARRAY_INDEX]==null or v.is_empty(): return 0
+	var weights: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+	var bones: PackedInt32Array = a[Mesh.ARRAY_BONES]
+	var stride := weights.size()/v.size()
+	var ids := PackedInt32Array()
+	ids.resize(v.size())
+	ids.fill(-1)
+	var by_position := {}
+	var neighbours := []
+	var source := []
+	var fade := PackedFloat32Array()
+	for i in v.size():
+		var q := (v[i]-neck_rest)/width
+		var amount := smoothstep(-.65,-.42,q.y)*(1.0-smoothstep(.12,.28,q.y))
+		if not mantle: amount*=smoothstep(.15,.35,absf(q.x))*(1.0-smoothstep(.65,.94,absf(q.x)))
+		if amount<=0: continue
+		var key := Vector3i((q*100000.0).round())
+		if not by_position.has(key):
+			by_position[key]=source.size()
+			source.append({})
+			neighbours.append({})
+			fade.append(amount)
+		var id: int = by_position[key]
+		ids[i]=id
+		var row: Dictionary = source[id]
+		for k in range(i*stride,(i+1)*stride):
+			if weights[k]>0: row[bones[k]]=row.get(bones[k],0.0)+weights[k]
+	var indices: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+	for k in range(0,indices.size()-2,3):
+		for h in 3:
+			var u := indices[k+h]
+			var z := indices[k+(h+1)%3]
+			var i := ids[u]
+			var j := ids[z]
+			if i<0 or j<0 or i==j: continue
+			var w := 1.0/maxf(.012,v[u].distance_to(v[z])/width)
+			neighbours[i][j]=w
+			neighbours[j][i]=w
+	for row in source:
+		var total := 0.0
+		for b in row: total+=row[b]
+		if total>0:
+			for b in row: row[b]/=total
+	var state := source
+	# Hold a small share of the original bind on each pass.
+	for pass_id in 14:
+		var next := []
+		for i in source.size():
+			var row := {}
+			var total := 0.0
+			for j in neighbours[i]:
+				var w: float = neighbours[i][j]
+				total+=w
+				for b in state[j]: row[b]=row.get(b,0.0)+w*state[j][b]
+			var blend := .98*fade[i] if total>0 else 0.0
+			for b in row: row[b]*=blend/total
+			for b in source[i]: row[b]=row.get(b,0.0)+(1.0-blend)*source[i][b]
+			next.append(row)
+		state=next
+	# //#GPT: Avoid a jump when two influences trade fourth place.
+	if stride==4 and state.any(func(r): return r.size()>4):
+		bones.resize(8*v.size())
+		weights.resize(8*v.size())
+		for i in range(v.size()-1,-1,-1):
+			for k in 4:
+				bones[i*8+k]=bones[i*4+k]
+				weights[i*8+k]=weights[i*4+k]
+				bones[i*8+k+4]=0
+				weights[i*8+k+4]=0.0
+		stride=8
+	var count := 0
+	for i in ids.size():
+		if ids[i]<0 or neighbours[ids[i]].is_empty(): continue
+		var row: Dictionary = state[ids[i]]
+		var keys := row.keys()
+		keys.sort_custom(func(x,y): return row[x]>row[y])
+		var total := 0.0
+		for k in mini(stride,keys.size()): total+=row[keys[k]]
+		if total<.00001: continue
+		for k in stride:
+			bones[i*stride+k]=keys[k] if k<keys.size() else 0
+			weights[i*stride+k]=row[keys[k]]/total if k<keys.size() else 0.0
+		count+=1
+	a[Mesh.ARRAY_BONES]=bones
+	a[Mesh.ARRAY_WEIGHTS]=weights
+	return count

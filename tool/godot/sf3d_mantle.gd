@@ -179,13 +179,28 @@ func _process(_delta: float) -> void:
 			var crown := smoothstep(-.16,-.02,q.y)*(1.0-smoothstep(.15,.31,absf(q.z)))
 			var penetration := arch.dot(support.normalized())/span
 			var contact := smoothstep(-.075,.012,penetration)
-			settle+=support*.18*pressure*slack*crown*contact
+			settle+=support*(.36 if sleeves.material else .18)*pressure*slack*crown*contact
 		# The leading edge rests above the moving sleeve, not at its centre.
 		var lip := smoothstep(.10,.24,q.z)*(1.0-smoothstep(-.05,.05,q.y))
 		if not s[1].is_empty():
 			settle-=down*span*.020*lip*margin*smoothstep(.15,.32,absf(q.x))
 		if not s[1].is_empty():
 			settle+=rear_cut(s[11],support,arch,span,down,pressure)
+		# //#GPT: Draw the side lip towards its backing only within sliding range.
+		if sleeves.material and not s[1].is_empty():
+			# //#GPT: Let the raised shoulder arch settle onto the sleeve.
+			var ridge := smoothstep(.36,.48,absf(q.x))*(1.0-smoothstep(.57,.74,absf(q.x)))
+			ridge*=smoothstep(-.16,.01,q.y)*(1.0-smoothstep(.075,.16,q.y))
+			ridge*=1.0-smoothstep(.07,.20,absf(q.z))
+			settle+=down*span*.046*ridge*smoothstep(.045,.11,distance)
+			# //#GPT: The hanging outer corner must follow gravity even
+			# when the upper arm faces the camera.
+			var flap := smoothstep(.26,.46,absf(q.x))*smoothstep(.085,.20,-q.z)
+			flap*=smoothstep(.005,.15,-q.y)*(1.0-smoothstep(.22,.38,-q.y))
+			settle+=down*span*.066*flap*smoothstep(.06,.12,distance)
+			var edge_zone := smoothstep(.29,.50,absf(q.x))*smoothstep(.02,.18,-q.y)
+			var allowance := smoothstep(.11,.21,distance)*(1.0-smoothstep(.23,.37,distance))
+			settle+=support*.18*edge_zone*allowance
 		if rigid: settle*=.30
 		free*=rear*maxf(margin,smoothstep(.25,.42,q.z))
 		var target := anchor+pin*(settle+down*span*(.012*free+.003*pressure*rear))
@@ -203,7 +218,8 @@ func _process(_delta: float) -> void:
 		var lag := (pos[i]-target).limit_length(span*.026)*pin*free*(1.0-pressure)
 		anchors[i]=anchor
 		moves[i]=target-anchor+lag
-	tension()
+	# //#GPT: Share extension across the mantle before driving the sleeves.
+	for pass_id in (3 if sleeves.material else 1): tension()
 	sleeves.update(self)
 	for i in moves.size():
 		var delta := local*moves[i]
@@ -219,7 +235,7 @@ func tension() -> void:
 		for j in grid.samples[i][10]:
 			var edge := anchors[i]-anchors[j]
 			var rest: float = grid.samples[i][9].distance_to(grid.samples[j][9])*grid.span
-			var allowed := maxf(rest*1.025,edge.length()*.94)
+			var allowed := maxf(rest*1.025,edge.length()*(.80 if sleeves.material else .94))
 			var current := edge+moves[i]-moves[j]
 			var size := current.length()
 			if size<=allowed or size<1e-8: continue

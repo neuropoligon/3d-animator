@@ -176,7 +176,11 @@ static func cuffs(mi: MeshInstance3D, rig: Skeleton3D, mesh: Mesh) -> Mesh:
 					weights[a]=total-weights[b]
 					changed+=1
 			arrays[Mesh.ARRAY_WEIGHTS]=weights
-		out.add_surface_from_arrays(mesh.surface_get_primitive_type(s),arrays,mesh.surface_get_blend_shape_arrays(s),{},mesh.surface_get_format(s)&Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+			var neck_id := E._bone_named(rig,"neck")
+			if neck_id>=0 and arms.size()==2:
+				var width: float = arms[0][0].distance_to(arms[1][0])
+				changed+=preload("sf3d_mantle_grid.gd").relax_mail(arrays,v,rig.get_bone_global_rest(neck_id).origin,width,false)
+		out.add_surface_from_arrays(mesh.surface_get_primitive_type(s),arrays,mesh.surface_get_blend_shape_arrays(s),{},Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if arrays[Mesh.ARRAY_WEIGHTS]!=null and arrays[Mesh.ARRAY_WEIGHTS].size()==8*arrays[Mesh.ARRAY_VERTEX].size() else 0)
 		out.surface_set_material(s,mat)
 	if changed==0: return mesh
 	mi.set_meta("sf3d_cuff_source",mesh)

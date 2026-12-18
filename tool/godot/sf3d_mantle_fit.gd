@@ -70,7 +70,7 @@ func offset(q: Vector3, mail: bool) -> Vector3:
 	if mail:
 		var rear := smoothstep(.18,.30,-q.z)
 		var sleeve := side*smoothstep(.14,.28,absf(q.z))
-		reserve+=.024*rear+.066*sleeve
+		reserve+=.024*rear+.060*sleeve
 	var lift := clampf(reserve-gap,0.0,.135 if mail else .059)
 	if not mail:
 		# The sides tuck beneath the arch. Do not lift them with the back panel.
@@ -92,7 +92,7 @@ func offset(q: Vector3, mail: bool) -> Vector3:
 	return ray/r*band*(lift*(.90 if mail else .83)-fall*slack)
 
 # //#GPT: Refit the mesh delivered by clearance, never the last fitted copy.
-# One output per change of lower layer, preserving vertex order and weights.
+# One output per layer change. Retain vertex order for the motion lookup.
 func fit(mi: MeshInstance3D, index: int, rig: Skeleton3D, neck: Vector3, span: float, layers: Array, body: MeshInstance3D) -> void:
 	var own := float(mi.get_meta("sf3d_layer",3.8))
 	var mail := layers.any(func(p): return p.get_meta("sf3d_kind","")=="hauberk" and float(p.get_meta("sf3d_layer",2.4))<own)
@@ -136,19 +136,31 @@ func fit(mi: MeshInstance3D, index: int, rig: Skeleton3D, neck: Vector3, span: f
 	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var changed := 0
 	for i in v.size():
-		var move := offset((tr*v[i]-neck)/span,mail)
+		var q := (tr*v[i]-neck)/span
+		var move := offset(q,mail)
+		if mail:
+			# //#GPT: Ease the collar and front hem, then bring the side lip
+			# back towards the sleeve outside the raised central panel.
+			var lip := smoothstep(.34,.48,absf(q.x))*(1.0-smoothstep(.57,.72,absf(q.x)))
+			move.z+=.017*lip*smoothstep(.15,.28,-q.z)*smoothstep(.04,.16,-q.y)
+			var bridge := smoothstep(.075,.24,q.z)*(1.0-smoothstep(.40,.63,q.z))
+			var hem := smoothstep(.18,.32,-q.y)*(1.0-smoothstep(.35,.52,absf(q.x)))
+			move+=Vector3(0,0,-.045)*hem*smoothstep(.16,.33,-q.z)
+			bridge*=smoothstep(-.26,-.06,q.y)*(1.0-smoothstep(.06,.21,q.y))
+			move+=Vector3(0,.036,.045)*bridge*(1.0-smoothstep(.23,.44,absf(q.x)))
 		if move.length_squared()<1e-10: continue
 		v[i]+=inv*move*span
 		changed+=1
 	if not changed: return
 	arrays[Mesh.ARRAY_VERTEX]=v
+	if mail: preload("sf3d_mantle_grid.gd").relax_mail(arrays,tr*v,neck,span,true)
 	var out := ArrayMesh.new()
 	for b in base.get_blend_shape_count():
 		out.add_blend_shape(base.get_blend_shape_name(b))
 	out.blend_shape_mode=base.blend_shape_mode
 	for s in base.get_surface_count():
 		var data := arrays if s==index else base.surface_get_arrays(s)
-		out.add_surface_from_arrays(base.surface_get_primitive_type(s),data,E._shapes_after(base,s,data[Mesh.ARRAY_VERTEX]),{},base.surface_get_format(s)&Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+		out.add_surface_from_arrays(base.surface_get_primitive_type(s),data,E._shapes_after(base,s,data[Mesh.ARRAY_VERTEX]),{},Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if data[Mesh.ARRAY_WEIGHTS]!=null and data[Mesh.ARRAY_WEIGHTS].size()==8*data[Mesh.ARRAY_VERTEX].size() else 0)
 		out.surface_set_material(s,base.surface_get_material(s))
 	mi.set_meta("sf3d_mantle_source",base)
 	mi.set_meta("sf3d_mantle_result",out)
