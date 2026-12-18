@@ -84,6 +84,18 @@ static func adapt(sk: Skeleton3D) -> void:
 		var old := lift.duplicate()
 		for j in N:
 			lift[j]=maxf(old[j]*.98,(old[j-1]+old[j]*2+old[(j+1)%N])*.25)
+	# //#GPT: Sparse waistband sectors must not produce a step across one
+	# triangle. Smooth the support height, retaining the measured rise at the rim.
+	var guide := high.duplicate()
+	for j in N:
+		var window := PackedFloat32Array()
+		for k in range(-2,3):
+			var value := high[posmod(j+k,N)]
+			if value>-.35 and value<.55: window.append(value)
+		if window.is_empty(): continue
+		window.sort()
+		var mid := window[window.size()/2]
+		guide[j]=lerpf(mid,clampf(high[j],mid-.05,mid+.05),.45)
 	var base := pants.mesh as ArrayMesh
 	var out := ArrayMesh.new()
 	for b in base.get_blend_shape_count(): out.add_blend_shape(base.get_blend_shape_name(b))
@@ -95,18 +107,21 @@ static func adapt(sk: Skeleton3D) -> void:
 		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		for i in v.size():
 			var p := (pants.transform*v[i]-origin)/span
-			if p.y<-.39: continue
+			if p.y< -1.24: continue
 			var u := atan2(p.x,p.z)*N/TAU
 			var j := posmod(floori(u),N)
 			var k := (j+1)%N
 			var f := u-floorf(u)
-			var top := lerpf(high[j],high[k],f)
-			var dy := lerpf(lift[j],lift[k],f)*smoothstep(top-.49,top,p.y)
+			var top := lerpf(guide[j],guide[k],f)
+			# Spread the rise beyond the first two rows and keep the rim seated.
+			var rise := clampf((p.y-top+.86)/.86,0.0,1.0)
+			var dy := lerpf(lift[j],lift[k],f)*lerpf(rise*rise*(3.0-2.0*rise),rise,.42)
 			if dy<.0001: continue
 			var radial := Vector3(p.x,0,p.z).normalized()
 			p+=Vector3.UP*dy-radial*dy*lerpf(.35,.49,smoothstep(.35,.88,-radial.z))*smoothstep(-.055,.16,p.y+dy)
 			v[i]=inv*(origin+p*span)
 			changed+=1
+		waist_weights(sk,pants,arrays,v,origin,span)
 		arrays[Mesh.ARRAY_VERTEX]=v
 		out.add_surface_from_arrays(base.surface_get_primitive_type(s),arrays,E._shapes_after(base,s,v),{},base.surface_get_format(s)&Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 		out.surface_set_material(s,base.surface_get_material(s))
@@ -147,3 +162,61 @@ static func tuck(shirt: MeshInstance3D, origin: Vector3, span: float, high: Pack
 		out.surface_set_material(s,base.surface_get_material(s))
 	shirt.set_meta("sf3d_press_out",out)
 	shirt.mesh=out
+
+# //#GPT: The raised waistband still carries thigh weights from the low cut.
+# Average only pelvis, spine and thigh influences in a continuous spatial field.
+# Sharing cells across the UV split keeps adjacent fabric rings together.
+static func waist_weights(sk: Skeleton3D, pants: MeshInstance3D, arrays: Array, v: PackedVector3Array, origin: Vector3, span: float) -> void:
+	if not pants.skin or arrays[Mesh.ARRAY_WEIGHTS]==null: return
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var stride := weights.size()/v.size()
+	if stride<4: return
+	var binds := PackedInt32Array([-1,-1,-1,-1])
+	var slots := [E._bone_named(sk,"hips"),E._bone_named(sk,"spine"),E._bone_named(sk,"leftupleg"),E._bone_named(sk,"rightupleg")]
+	if slots.has(-1): return
+	for i in pants.skin.get_bind_count():
+		var label := pants.skin.get_bind_name(i)
+		var id := sk.find_bone(label) if label!="" else pants.skin.get_bind_bone(i)
+		var k := slots.find(id)
+		if k>=0: binds[k]=i
+	if binds.has(-1): return
+	var bins := {}
+	var active := PackedInt32Array()
+	var raw := PackedVector4Array()
+	raw.resize(v.size())
+	const STEP := .15
+	for i in v.size():
+		var p := (pants.transform*v[i]-origin)/span
+		if p.y<-.92: continue
+		var w := Vector4.ZERO
+		for j in range(i*stride,(i+1)*stride):
+			var k := binds.find(bones[j])
+			if k>=0: w[k]+=weights[j]
+		var total := w.x+w.y+w.z+w.w
+		if total<.94: continue
+		active.append(i)
+		raw[i]=w/total
+		var cell := Vector3i((p/STEP).round())
+		bins[cell]=bins.get(cell,Vector4.ZERO)+raw[i]
+	for i in active:
+		var p := (pants.transform*v[i]-origin)/span
+		var fade := smoothstep(-.84,-.35,p.y)
+		if fade<=0.0: continue
+		var q := p/STEP
+		var center := Vector3i(q.round())
+		var mean := Vector4.ZERO
+		for x in range(-1,2):
+			for y in range(-1,2):
+				for z in range(-1,2):
+					var cell := center+Vector3i(x,y,z)
+					if not bins.has(cell): continue
+					var influence := maxf(0.0,1.0-q.distance_squared_to(Vector3(cell))/2.25)
+					mean+=bins[cell]*influence*influence
+		mean/=maxf(.00001,mean.x+mean.y+mean.z+mean.w)
+		var w := raw[i].lerp(mean,fade*.92)
+		for j in stride:
+			bones[i*stride+j]=binds[mini(j,3)]
+			weights[i*stride+j]=w[j] if j<4 else 0.0
+	arrays[Mesh.ARRAY_BONES]=bones
+	arrays[Mesh.ARRAY_WEIGHTS]=weights

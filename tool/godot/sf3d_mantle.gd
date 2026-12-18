@@ -18,6 +18,7 @@ void vertex() {
         VERTEX+=sf_mail_point(ids.x)+sf_mail_point(ids.y)+sf_mail_point(ids.z)+sf_mail_point(ids.w);
     }
 """
+var sleeves := preload("sf3d_sleeve.gd").new()
 var rig: Skeleton3D
 var cloth: MeshInstance3D
 var surface: int
@@ -76,6 +77,7 @@ static func attach(room: Node, worn: Dictionary, sk: Skeleton3D, clock: Animatio
 func rebuild(layers: Array) -> void:
 	time=-1
 	grid=null
+	sleeves.disable()
 	mat.set_shader_parameter("sf_mail_active",false)
 	var n := E._bone_named(rig,"neck")
 	var l := E._bone_named(rig,"leftarm")
@@ -93,6 +95,7 @@ func rebuild(layers: Array) -> void:
 	var panels := layers.filter(func(p): return p.get_meta("sf3d_kind") in ["hauberk","cuirass","pauldron"])
 	if not g.build(cloth,surface,panels): return
 	grid=g
+	sleeves.bind(self,layers)
 	var count := grid.samples.size()
 	field=Image.create_empty(256,ceili(float(count+1)/256),false,Image.FORMAT_RGBAF)
 	texture=ImageTexture.create_from_image(field)
@@ -118,6 +121,7 @@ func point(links: Array) -> Vector3:
 # of the free edge. A seek or a paused timeline must never accumulate velocity.
 func _process(_delta: float) -> void:
 	if not is_instance_valid(cloth) or not cloth.visible or not cloth.mesh:
+		if sleeves.material: sleeves.material.set_shader_parameter("sf_sleeve_on",false)
 		time=-1
 		return
 	var current := [cloth.mesh.get_instance_id()]
@@ -200,6 +204,7 @@ func _process(_delta: float) -> void:
 		anchors[i]=anchor
 		moves[i]=target-anchor+lag
 	tension()
+	sleeves.update(self)
 	for i in moves.size():
 		var delta := local*moves[i]
 		field.set_pixel((i+1)%256,(i+1)/256,Color(delta.x,delta.y,delta.z,0))

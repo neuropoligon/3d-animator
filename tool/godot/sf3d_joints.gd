@@ -3,6 +3,7 @@ extends Node
 const E = preload("res://sf3d_equip.gd")
 const Contact = preload("res://sf3d_contact.gd")
 var contact: RefCounted
+var cuffs: RefCounted
 const FABRIC = ["hauberk","undercloth","trousers","skirt"]
 const ARMS = ["bracer","rerebrace","elbow","hauberk","undercloth","cuirass"]
 const LEGS = ["trousers","skirt","tassets","greave","cuisse","poleyn","hauberk","undercloth","cuirass"]
@@ -242,6 +243,8 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 		if kind not in ARMS and kind not in LEGS: continue
 		var node := new()
 		node.part = mi
+		# //#GPT: Fit chain sleeves only against worn forearm guards.
+		if kind=="hauberk": node.cuffs=preload("sf3d_sleeve.gd").new()
 		node.rig = sk
 		node.h = E._height(sk)
 		if kind in ["undercloth","trousers"]:
@@ -268,6 +271,9 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 			if drape and m.resource_name.to_lower().ends_with("_mail"):
 				patch += DRAPE + Support.PATCH
 				code += " drape_mail(VERTEX,NORMAL); support_mail(VERTEX);"
+				if node.cuffs:
+					patch+=node.cuffs.FOLD
+					code+=" fold_cuff(VERTEX);"
 				node.mail_materials.append(sm)
 			sh.code = sm.shader.code.replace(key,patch + key + "\n " + code + "\n")
 			sm.shader = sh
@@ -276,6 +282,7 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 			node.free()
 			continue
 		mi.add_child(node)
+		if node.cuffs: node.cuffs.bind_guards(node,parts)
 		node.setup(parts,kind)
 		if tuck: node.update_mail()
 		if not node.mail_materials.is_empty():
@@ -335,6 +342,7 @@ func update_pose() -> void:
 	var a := PackedVector4Array()
 	var b := PackedVector4Array()
 	if contact and not contact.spans.is_empty(): contact.drive(self,tr,scale)
+	if cuffs: cuffs.drive_guards(self,tr)
 	var motion := PackedFloat32Array()
 	motion.resize(8)
 	a.resize(8)

@@ -1541,6 +1541,9 @@ static func _press_cloth(skel: Node) -> void:
 				out = _follow(src, press, _relative(character, body).affine_inverse() * _relative(character, mi), reach, press_reach,gain,fade,thin_zone,rules,sleeved)
 				mi.set_meta("sf3d_press_key", key)
 				mi.set_meta("sf3d_press_done", out)
+		# //#GPT: Stabilize sleeve weights on the derived garment only.
+		if mi.visible and mi.get_meta("sf3d_kind")=="hauberk" and skel is Skeleton3D and out:
+			out=preload("sf3d_sleeve.gd").cuffs(mi,skel,out)
 		mi.set_meta("sf3d_press_src", src)
 		mi.set_meta("sf3d_press_out", out)
 		mi.mesh = out

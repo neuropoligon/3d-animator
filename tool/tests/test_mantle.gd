@@ -85,9 +85,20 @@ func run():
 			if kind=="undercloth" and part.visible: shirt=name
 			if kind=="trousers" and part.visible: trousers=part
 	assert(backing!="")
+	# //#GPT: Hidden mail must never keep pressing another garment.
+	var sleeve = d.sleeves.material
+	if room._worn[backing][0].get_meta("sf3d_kind")=="hauberk":
+		assert(sleeve and not d.sleeves.contacts.is_empty())
+		d.cloth.hide()
+		d._process(.03)
+		assert(not sleeve.get_shader_parameter("sf_sleeve_on"))
+		d.cloth.show()
+		d._process(.03)
+		assert(sleeve.get_shader_parameter("sf_sleeve_on"))
 	var dressed = vertices(d)
 	room.Equip.show(room._worn[backing],false)
 	d._process(.03)
+	if sleeve: assert(not sleeve.get_shader_parameter("sf_sleeve_on"))
 	var light = vertices(d)
 	var waist = trousers.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].duplicate() if trousers else null
 	assert(light!=dressed)
@@ -103,6 +114,7 @@ func run():
 	room.Equip.show(room._worn[backing],true)
 	d._process(.03)
 	assert(vertices(d)==dressed)
+	if sleeve: assert(d.sleeves.material.get_shader_parameter("sf_sleeve_on"))
 	print("MANTLE_RESTORED ",backing)
 	print("MANTLE_TEST_OK ",label)
 	quit()
