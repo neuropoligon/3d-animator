@@ -2169,7 +2169,14 @@ static func _hide_body(character: Node) -> void:
 	var head_weld := {}
 	var guard_head := false
 	var make_band: Callable = character.get_meta("sf3d_lining", Callable())
-	var outfit := [skel.get_instance_id(), make_band, guard]
+	# //#GPT: Only close a covered waist. Bare arms and open cuirass armholes stay exposed.
+	var worn_layers := {}
+	for part in skel.get_children():
+		if part is MeshInstance3D and part.visible and part.mesh and part.has_meta("sf3d_kind"):
+			worn_layers[part.get_meta("sf3d_kind")]=true
+	var waist_fit := make_band.is_valid() and worn_layers.has_all(["belt","undercloth","trousers"]) and not worn_layers.has("cuirass")
+	var sleeve_fit := make_band.is_valid() and worn_layers.has_all(["hauberk","undercloth"])
+	var outfit := [skel.get_instance_id(), make_band, guard, waist_fit, sleeve_fit]
 	var hide := {}   # (and the pieces' parts out over shown higher ones: _hide_pieces, at the end)
 	var press := {}
 	var weld := {}
@@ -2244,6 +2251,7 @@ static func _hide_body(character: Node) -> void:
 			am.blend_shape_mode = (full as ArrayMesh).blend_shape_mode
 		var taken := 0
 		var seams := []
+		var gussets := []
 		var pits := []
 		if armholes or mail_sleeve:
 			var local := _relative(skel,mi).affine_inverse()
@@ -2315,7 +2323,7 @@ static func _hide_body(character: Node) -> void:
 					arrays[Mesh.ARRAY_BONES] = bones
 					arrays[Mesh.ARRAY_WEIGHTS] = wgt
 			if not press.is_empty():   # (after the look-ups: the masks are written for the places at rest)
-				if mail_sleeve and not pits.is_empty(): verts=verts.duplicate()
+				if mail_sleeve or waist_fit or sleeve_fit: verts=verts.duplicate()
 				for i in verts.size():
 					var d = _press_at(head_press if not head.is_empty() and head[i] else press, verts[i])
 					if d != null:
@@ -2324,6 +2332,8 @@ static func _hide_body(character: Node) -> void:
 				# //#GPT: Resolve shoulder pressure after composing all visible layers.
 				if mail_sleeve and not pits.is_empty():
 					preload("sf3d_press.gd").smooth_pits(arrays[Mesh.ARRAY_VERTEX],verts,idx,pits)
+				if waist_fit:
+					taken+=preload("sf3d_press.gd").seat_waist(skel,mi,arrays[Mesh.ARRAY_VERTEX],verts,_bone_named)
 				arrays[Mesh.ARRAY_VERTEX] = verts
 			var keep := PackedInt32Array()
 			for t in range(0, idx.size(), 3):
@@ -2332,12 +2342,21 @@ static func _hide_body(character: Node) -> void:
 					taken += 1
 					continue
 				keep.append(idx[t]); keep.append(idx[t + 1]); keep.append(idx[t + 2])
+			# //#GPT: Partition retained triangles before upload, preserving
+			# identical positions and skin weights along each stitched edge.
+			if (waist_fit or sleeve_fit) and arrays[Mesh.ARRAY_NORMAL]!=null and full.get_surface_count()+gussets.size()<256:
+				var patch := preload("sf3d_lining.gd").back_seams(skel,mi,verts,keep,waist_fit,sleeve_fit,_bone_named)
+				if not patch.is_empty():
+					gussets.append([s,patch])
+					taken+=patch.size()/3
 			if keep.is_empty() and idx.size() >= 3:
 				keep = PackedInt32Array([idx[0], idx[0], idx[0]])
 			arrays[Mesh.ARRAY_INDEX] = keep
 			am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, _shapes_after(full, s, arrays[Mesh.ARRAY_VERTEX]),
 				{}, full.surface_get_format(s) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 			am.surface_set_material(s, full.surface_get_material(s))
+		for gusset in gussets:
+			preload("sf3d_lining.gd").add_fabric(am,gusset[0],am.surface_get_arrays(gusset[0]),gusset[1],{},false)
 		for seam in seams:
 			make_band.call(am, seam[0], seam[1], seam[2], seam[3])
 		mi.mesh = am if taken > 0 else full

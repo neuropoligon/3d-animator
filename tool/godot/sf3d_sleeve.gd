@@ -189,6 +189,7 @@ const FOLD = """
 uniform vec4 sf_cuff_start[2];
 uniform vec4 sf_cuff_end[2];
 uniform vec4 sf_cuff_arm[2];
+uniform vec2 sf_strap_mid;
 void fold_cuff(inout vec3 p) {
 	for(int k=0;k<2;k++){
 		vec4 a=sf_cuff_start[k], b=sf_cuff_end[k], shoulder=sf_cuff_arm[k];
@@ -206,11 +207,22 @@ void fold_cuff(inout vec3 p) {
 		float flex=smoothstep(-.8,.15,bend)*(1.0-smoothstep(.31,.56,bend));
 		float touch=1.0-smoothstep(.72,1.22,gap);
 		p+=dir*(.40*a.w*root*flex*touch);
+		// At deep flexion compress the inner fold toward the upper arm
+		// only across the measured strap span. Keep the elbow crease free.
+		vec3 radial=p-shoulder.xyz+dir*(along*shoulder.w);
+		float side=length(radial);
+		float zone=1.0-smoothstep(b.w,b.w+.14,abs(t-sf_strap_mid[k]));
+		float fold=smoothstep(.33,.57,bend)*zone*smoothstep(.28,.65,along);
+		float room=max(0.0,side-.16*shoulder.w);
+		float edge_contact=1.0-smoothstep(.86,1.34,gap);
+		if (b.w>0.0 && side>.00001)
+			p-=radial/side*(min(.19*a.w,.56*room)*fold*edge_contact);
 	}
 }
 """
 var guards := []
 
+# //#GPT: Use only strap surfaces on the same side as the measured guard.
 func bind_guards(node,parts: Array) -> void:
 	for side in ["left","right"]:
 		var rig: Skeleton3D = node.rig
@@ -227,7 +239,11 @@ func bind_guards(node,parts: Array) -> void:
 			var radii := PackedFloat32Array()
 			var low := INF
 			var high := -INF
+			var first := INF
+			var last := -INF
 			for s in other.mesh.get_surface_count():
+				var mat: Material = other.mesh.surface_get_material(s)
+				var strap := mat!=null and mat.resource_name.to_lower().ends_with("_strap")
 				for vertex in other.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
 					var p: Vector3 = tr*vertex-start
 					var t := p.dot(line)/line.length_squared()
@@ -236,11 +252,18 @@ func bind_guards(node,parts: Array) -> void:
 					low=minf(low,t)
 					high=maxf(high,t)
 					radii.append(r)
+					if strap:
+						first=minf(first,t)
+						last=maxf(last,t)
 			if high-low<.15: continue
 			radii.sort()
-			guards.append([other,arm,elbow,wrist,low,high,radii[int(radii.size()*.8)]])
+			var mid := (first+last-low*2)*.5/(high-low) if last>first else 0.0
+			var half_span := (last-first)*.5/(high-low) if last>first else 0.0
+			guards.append([other,arm,elbow,wrist,low,high,radii[int(radii.size()*.8)],mid,half_span])
 
+# //#GPT: Update the fold with the visible forearm, including layer toggles.
 func drive_guards(node,tr: Transform3D) -> void:
+	var mid := Vector2.ZERO
 	var a := PackedVector4Array()
 	var b := PackedVector4Array()
 	var c := PackedVector4Array()
@@ -256,10 +279,12 @@ func drive_guards(node,tr: Transform3D) -> void:
 		var start := elbow.lerp(wrist,g[4])
 		var end := elbow.lerp(wrist,g[5])
 		a[k]=Vector4(start.x,start.y,start.z,g[6]*tr.basis.get_scale().abs().x)
-		b[k]=Vector4(end.x,end.y,end.z,0.0)
+		mid[k]=g[7]
+		b[k]=Vector4(end.x,end.y,end.z,g[8])
 		c[k]=Vector4(arm.x,arm.y,arm.z,maxf(arm.distance_to(elbow),.00001))
 		k+=1
 	for sm in node.mail_materials:
 		sm.set_shader_parameter("sf_cuff_start",a)
 		sm.set_shader_parameter("sf_cuff_end",b)
 		sm.set_shader_parameter("sf_cuff_arm",c)
+		sm.set_shader_parameter("sf_strap_mid",mid)

@@ -178,3 +178,37 @@ static func follow_skin(arrays: Array, rules: Dictionary) -> Vector2i:
 	if count.y>0:
 		arrays[Mesh.ARRAY_INDEX]=keep if not keep.is_empty() else PackedInt32Array([0,0,0])
 	return count
+
+# //#GPT: Close only covered seams. Keep the character mesh intact, including
+# masks, welds and all vertices below the edge of a short sleeve.
+static func seat_waist(sk: Skeleton3D, body: MeshInstance3D, rest: PackedVector3Array, moved: PackedVector3Array, bone: Callable) -> int:
+	var hip: int = bone.call(sk,"hips")
+	var left: int = bone.call(sk,"leftarm")
+	var right: int = bone.call(sk,"rightarm")
+	if mini(hip,mini(left,right))<0: return 0
+	var center := sk.get_bone_global_rest(hip).origin
+	var arms := [sk.get_bone_global_rest(left).origin,sk.get_bone_global_rest(right).origin]
+	var span: float = arms[0].distance_to(arms[1])
+	if span<1e-5: return 0
+	if not sk.is_inside_tree() or not body.is_inside_tree(): return 0
+	var tr := sk.global_transform.affine_inverse()*body.global_transform
+	var inv := tr.basis.inverse()
+	var count := 0
+	for i in rest.size():
+		var p := tr*rest[i]
+		var q := (p-center)/span
+		var delta := Vector3.ZERO
+		if absf(q.y)<.26:
+			var axis := Vector3(q.x,0,q.z)
+			var r := axis.length()
+			var band := 1.0-smoothstep(.04,.23,absf(q.y))
+			var region := smoothstep(.08,.19,r)*(1.0-smoothstep(.54,.69,r))
+			delta=-axis.normalized()*band*region*.046
+		if delta.length_squared()<1e-10: continue
+		var extra := inv*(delta*span)
+		# Do not stack a full second press on deeply recessed vertices.
+		var inward := maxf(0.0,(moved[i]-rest[i]).dot(extra.normalized()))
+		var weight := 1.0-smoothstep(.035,.14,inward/span)
+		moved[i]+=extra*weight
+		count+=1
+	return count

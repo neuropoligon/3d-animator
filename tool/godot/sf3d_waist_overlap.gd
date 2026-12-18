@@ -153,8 +153,14 @@ static func tuck(shirt: MeshInstance3D, origin: Vector3, span: float, high: Pack
 			var rise := lerpf(lift[j],lift[k],f)
 			var top := lerpf(high[j],high[k],f)+rise
 			var depth := smoothstep(-.02,.16,top-p.y)*smoothstep(.06,.22,rise)
-			if depth<=0.0: continue
+			if top+.19<=p.y: continue
 			var radial := Vector3(p.x,0,p.z).normalized()
+			# //#GPT: The shirt is cut higher over the sides. Leave enough
+			# fabric inside the raised trousers when the hips twist.
+			var flank := smoothstep(.20,.42,absf(p.x))
+			var overlap := smoothstep(.05,.20,rise)*flank
+			var edge := 1.0-smoothstep(top-.06,top+.19,p.y)
+			p.y-=.088*overlap*edge
 			p-=radial*.092*depth
 			v[i]=inv*(origin+p*span)
 		arrays[Mesh.ARRAY_VERTEX]=v

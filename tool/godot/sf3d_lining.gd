@@ -132,3 +132,69 @@ static func add_fabric(mesh: ArrayMesh, surface: int, arrays: Array, band: Packe
 	if mesh.get_surface_count() > index:
 		mesh.surface_set_material(index, mat)
 		mesh.surface_set_name(index, "SF3D_Lining")
+
+# //#GPT: Back the sleeve/torso join and the waistband with a narrow cloth
+# gusset. Require real shirt geometry nearby, keeping intentional openings free.
+static func back_seams(sk: Skeleton3D, body: MeshInstance3D, verts: PackedVector3Array, ids: PackedInt32Array, waist: bool, sleeve: bool, bone: Callable) -> PackedInt32Array:
+	if not body.is_inside_tree() or not sk.is_inside_tree(): return PackedInt32Array()
+	var hip: int = bone.call(sk,"hips")
+	var left: int = bone.call(sk,"leftarm")
+	var right: int = bone.call(sk,"rightarm")
+	if mini(hip,mini(left,right))<0: return PackedInt32Array()
+	var center := sk.get_bone_global_rest(hip).origin
+	var arms := [sk.get_bone_global_rest(left).origin,sk.get_bone_global_rest(right).origin]
+	var span: float = arms[0].distance_to(arms[1])
+	if span<1e-5: return PackedInt32Array()
+	var step := span*.13
+	var covered := {}
+	for part in sk.get_children():
+		if not part is MeshInstance3D or not part.visible or not part.mesh or part.get_meta("sf3d_kind","")!="undercloth": continue
+		var shirt: Mesh = part.get_meta("sf3d_cinch_base",part.mesh)
+		for s in shirt.get_surface_count():
+			for v in shirt.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
+				var p: Vector3 = part.transform*v
+				var key := Vector3i((p/step).round())
+				if not covered.has(key): covered[key]=PackedVector3Array()
+				covered[key].append(p)
+	if covered.is_empty(): return PackedInt32Array()
+	var tr := sk.global_transform.affine_inverse()*body.global_transform
+	var band := PackedInt32Array()
+	var keep := PackedInt32Array()
+	for t in range(0,ids.size(),3):
+		var p := tr*((verts[ids[t]]+verts[ids[t+1]]+verts[ids[t+2]])/3.0)
+		var q := (p-center)/span
+		var belt := waist and absf(q.y)<.148 and Vector2(q.x,q.z).length()<.58
+		var pit := false
+		if sleeve and q.y>.47:
+			var d: Vector3 = (p-arms[0 if q.x>0 else 1])/span
+			pit=absf(d.x)<.22 and d.y<-.035 and d.y>-.41 and absf(d.z)<.32
+		var near := false
+		if belt or pit:
+			var key := Vector3i((p/step).round())
+			near=covered.has(key)
+			for offset in [Vector3i.UP,Vector3i.DOWN,Vector3i.LEFT,Vector3i.RIGHT,Vector3i.BACK,Vector3i.FORWARD]:
+				if near: break
+				near=covered.has(key+offset)
+			if not near and pit:
+				# Adjacent triangles can round into diagonally touching bins.
+				# Confirm actual proximity rather than extending the whole cut.
+				for dx in range(-1,2):
+					for dy in range(-1,2):
+						for dz in range(-1,2):
+							for cloth_point in covered.get(key+Vector3i(dx,dy,dz),[]):
+								if p.distance_squared_to(cloth_point)<step*step*2.25:
+									near=true
+									break
+							if near: break
+						if near: break
+					if near: break
+		var dst := band if near else keep
+		dst.append(ids[t])
+		dst.append(ids[t+1])
+		dst.append(ids[t+2])
+	# Share the exact boundary with the skin rather than leaving two nearly
+	# coincident surfaces. The source resource stays unchanged on removal.
+	if not band.is_empty():
+		ids.clear()
+		ids.append_array(keep)
+	return band

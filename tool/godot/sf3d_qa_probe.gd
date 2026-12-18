@@ -11,6 +11,26 @@ func flat(c: Color) -> StandardMaterial3D:
 	m.albedo_color = c
 	return m
 
+# //#GPT: Optional --contrast uses one colour per layer, including separate
+# bracer straps. Leave the regular numeric ID pass unchanged.
+func contrast_colour(mi: MeshInstance3D, s: int) -> Color:
+	if mi.mesh.surface_get_name(s)=="SF3D_Lining": return Color.BLUE
+	if not mi.has_meta("sf3d_piece"): return Color.MAGENTA
+	var mat := mi.mesh.surface_get_material(s)
+	var suffix := mat.resource_name.to_lower().get_slice(".",0) if mat else ""
+	match mi.get_meta("sf3d_kind",""):
+		"undercloth","tunic","vest": return Color.GREEN
+		"hauberk": return Color.CYAN
+		"coif","pelerine": return Color(1,.35,0)
+		"pauldron","rerebrace": return Color.WHITE
+		"bracer":
+			if suffix.ends_with("_strap"): return Color.RED
+			if suffix.ends_with("_detail"): return Color(1,.6,.6)
+			return Color(.04,.12,.52)
+		"belt": return Color.YELLOW
+		"trousers": return Color(.32,.08,.56)
+		_: return Color(.18,.18,.18)
+
 # //#GPT: preserve the SF3D vertex shader and alpha discard when identifying a moving layer.
 func mark(mi: MeshInstance3D, color: Color):
 	if not mi.mesh:
@@ -20,6 +40,7 @@ func mark(mi: MeshInstance3D, color: Color):
 	for s in mi.mesh.get_surface_count():
 		var mat = whole if whole else mi.get_active_material(s)
 		var c := Color.BLUE if mi.mesh.surface_get_name(s) == "SF3D_Lining" else color
+		if "--contrast" in OS.get_cmdline_user_args(): c=contrast_colour(mi,s)
 		var id_mat: Material = flat(c)
 		if mat is ShaderMaterial and mat.shader and mat.shader.code.contains("ALBEDO = a.rgb;"):
 			var sh := Shader.new()
@@ -34,6 +55,8 @@ func mark(mi: MeshInstance3D, color: Color):
 # //#GPT: freeze a single evaluated pose for both captures and reject missing inputs.
 func run():
 	var a := OS.get_cmdline_user_args()
+	var contrast := "--contrast" in a
+	if contrast: a.remove_at(a.find("--contrast"))
 	var out: String = a[0]
 	var label: String = a[1]
 	var frame := int(a[2])
@@ -88,13 +111,14 @@ func run():
 	if normal != "" and root.get_texture().get_image().save_png(normal) != OK:
 		quit(1)
 		return
+	var background := Color.BLACK if contrast else Color.MAGENTA
 	var envs = room.find_children("*", "WorldEnvironment", true, false)
 	if envs.size() > 0:
 		envs[0].environment.background_mode = Environment.BG_COLOR
-		envs[0].environment.background_color = Color(1, 0, 1)
+		envs[0].environment.background_color = background
 	for n in room.get_children():
 		if n is MeshInstance3D and n.mesh is PlaneMesh:
-			n.material_override = flat(Color(1, 0, 1))
+			n.material_override = flat(background)
 	for n in room._model.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		if not mi.has_meta("sf3d_piece"):
