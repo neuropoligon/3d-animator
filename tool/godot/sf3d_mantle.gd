@@ -168,6 +168,14 @@ func _process(_delta: float) -> void:
 		var rear := smoothstep(-.27,-.06,q.z)
 		var margin := smoothstep(-.34,-.16,q.y)
 		var settle := support*limit*(.045+.48*pressure)*rear*margin
+		# //#GPT: Spend only the remaining slack under a moving inner arch.
+		# Keep the rear gusset and the folded sleeve lip free to slide.
+		if not rigid and pressure>0.0 and distance>.10:
+			var slack := smoothstep(.10,.18,distance)*limit
+			var crown := smoothstep(-.16,-.02,q.y)*(1.0-smoothstep(.15,.31,absf(q.z)))
+			var penetration := arch.dot(support.normalized())/span
+			var contact := smoothstep(-.075,.012,penetration)
+			settle+=support*.18*pressure*slack*crown*contact
 		# The leading edge rests above the moving sleeve, not at its centre.
 		var lip := smoothstep(.10,.24,q.z)*(1.0-smoothstep(-.05,.05,q.y))
 		if not s[1].is_empty():

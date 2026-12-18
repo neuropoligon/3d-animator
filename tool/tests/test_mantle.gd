@@ -8,6 +8,17 @@ func _initialize():
 # //#GPT: A pause must freeze the hem, a seek must remove momentum, and
 # toggling the plate must discard all contact samples from the old outfit.
 func run():
+	# //#GPT: A close arch limits expansion, removing it restores clearance.
+	var fitter = load("res://sf3d_mantle_fit.gd").new()
+	var probe := Vector3(.43,-.31,-.34)
+	var bin := Vector2i(8,-10)
+	fitter.surface[bin]=.33
+	var open = fitter.offset(probe,true)
+	assert(open.length()>.01)
+	fitter.arch[bin]=.341
+	assert(fitter.offset(probe,true).length()<open.length()*.1)
+	fitter.arch[bin]=.58
+	assert(fitter.offset(probe,true).is_equal_approx(open))
 	var solver = load("res://sf3d_mantle.gd")
 	var free = solver.rear_cut(1.0,Vector3.BACK*.12,Vector3.ZERO,1.0,Vector3.DOWN,0.0)
 	var held = solver.rear_cut(1.0,Vector3.BACK*.12,Vector3.UP*.04,1.0,Vector3.DOWN,1.0)
@@ -66,16 +77,19 @@ func run():
 	# accumulate offsets or require rebuilding a GLB.
 	var backing := ""
 	var shirt := ""
+	var trousers: MeshInstance3D
 	for name in room._worn:
 		for part in room._worn[name]:
 			var kind = part.get_meta("sf3d_kind","")
 			if kind in ["hauberk","cuirass"] and part.visible: backing=name
 			if kind=="undercloth" and part.visible: shirt=name
+			if kind=="trousers" and part.visible: trousers=part
 	assert(backing!="")
 	var dressed = vertices(d)
 	room.Equip.show(room._worn[backing],false)
 	d._process(.03)
 	var light = vertices(d)
+	var waist = trousers.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].duplicate() if trousers else null
 	assert(light!=dressed)
 	if shirt!="":
 		room.Equip.show(room._worn[shirt],false)
@@ -85,6 +99,7 @@ func run():
 		room.Equip.show(room._worn[shirt],true)
 		d._process(.03)
 		assert(vertices(d)==light)
+		if trousers: assert(trousers.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]==waist)
 	room.Equip.show(room._worn[backing],true)
 	d._process(.03)
 	assert(vertices(d)==dressed)

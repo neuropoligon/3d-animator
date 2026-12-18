@@ -1441,7 +1441,9 @@ static func _hide_pieces(skel: Node) -> void:
 			am.add_surface_from_arrays(full.surface_get_primitive_type(s), arrays, full.surface_get_blend_shape_arrays(s))
 			am.surface_set_material(s, full.surface_get_material(s))
 		mi.mesh = am
-	_press_cloth(skel)   # (the last step every change of what is worn or shown ends with)
+	_press_cloth(skel)
+	# //#GPT: Measure both garment edges after the active presses and before clearance.
+	if skel is Skeleton3D: preload("sf3d_waist_overlap.gd").adapt(skel)
 	_apply_clearance(skel)   # (its baked offsets, if any: after the press, never twice)
 
 

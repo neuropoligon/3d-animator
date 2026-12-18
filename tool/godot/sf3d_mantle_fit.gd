@@ -6,10 +6,11 @@ const ANGLE := .16
 var center: Vector3
 var width: float
 var surface := {}
+var arch := {}
 
 # //#GPT: The projection starts inside the chest. Sample only indexed faces
 # so hidden panels and discarded parts of a shirt do not prop up the cape.
-func sample(mi: MeshInstance3D, rig: Skeleton3D, body := false) -> void:
+func sample(mi: MeshInstance3D, rig: Skeleton3D, body := false, ceiling := false) -> void:
 	var mesh: Mesh = mi.get_meta("sf3d_body_mesh",mi.mesh) if body else mi.mesh
 	var tr := rig.global_transform.affine_inverse()*mi.global_transform
 	for s in mesh.get_surface_count():
@@ -31,7 +32,9 @@ func sample(mi: MeshInstance3D, rig: Skeleton3D, body := false) -> void:
 			var r := Vector2(p.y,p.z).length()
 			if r<.06 or r>.82: continue
 			var cell := Vector2i(roundi(p.x/STEP),roundi(atan2(p.z,p.y)/ANGLE))
-			surface[cell]=maxf(surface.get(cell,0.0),r)
+			if ceiling:
+				arch[cell]=minf(arch.get(cell,INF),r)
+			else: surface[cell]=maxf(surface.get(cell,0.0),r)
 
 # //#GPT: Average nearby occupied bins instead of snapping to isolated triangles.
 func radius(x: float, angle: float) -> float:
@@ -72,6 +75,18 @@ func offset(q: Vector3, mail: bool) -> Vector3:
 	if not mail:
 		# The sides tuck beneath the arch. Do not lift them with the back panel.
 		lift*=1.0-smoothstep(.31,.48,absf(q.x))
+	# //#GPT: Cap the expansion at the nearest inner arc. A shallow edge
+	# already touching the plate gets no extra thickness from the sleeve.
+	if lift>0.0 and not arch.is_empty():
+		var uv := Vector2(q.x/STEP,atan2(ray.z,ray.y)/ANGLE)
+		var cell := Vector2i(uv.round())
+		var room := INF
+		for dx in range(-1,2):
+			for dy in range(-1,2):
+				var bin := cell+Vector2i(dx,dy)
+				if arch.has(bin):
+					room=minf(room,float(arch[bin])+.018*uv.distance_squared_to(Vector2(bin))-r)
+		lift*=smoothstep(.012,.094,room)
 	var fall := clampf(gap-.041,0.0,.094)
 	var slack := 0.0 if mail else .56
 	return ray/r*band*(lift*(.90 if mail else .83)-fall*slack)
@@ -98,7 +113,9 @@ func fit(mi: MeshInstance3D, index: int, rig: Skeleton3D, neck: Vector3, span: f
 	var cached := not surface.is_empty()
 	for layer in layers:
 		var kind: String = layer.get_meta("sf3d_kind","")
-		if kind=="pauldron": continue
+		if kind=="pauldron":
+			sample(layer,rig,false,true)
+			continue
 		if float(layer.get_meta("sf3d_layer",E.LAYER.get(kind,0.0)))>=own:
 			if kind=="cuirass": return
 			continue

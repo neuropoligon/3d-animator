@@ -34,7 +34,7 @@ class FeedbackTests(unittest.TestCase):
     def test_mantle_cache(self):
         def key():
             return fb.cache_path(self.root, self.root, ["coif_short"], 1)
-        for script in ("sf3d_mantle.gd", "sf3d_mantle_grid.gd", "sf3d_mantle_fit.gd"):
+        for script in ("sf3d_mantle.gd", "sf3d_mantle_grid.gd", "sf3d_mantle_fit.gd", "sf3d_waist_overlap.gd"):
             before = key()
             (self.root / script).write_bytes(b"changed")
             self.assertNotEqual(before, key())
