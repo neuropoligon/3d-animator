@@ -26,7 +26,25 @@ func sample(rate: int) -> float:
 	if back != Vector2.ZERO or switch != Vector2.ZERO or seek != Vector2.ZERO: return -1
 	return lag.x
 
+# //#GPT: The free skirt follows gravity at the same speed regardless of sample rate.
+func fall(rate: int) -> float:
+	var fabric := Driver.Support.new()
+	fabric.follow(0.0,"walk",0)
+	for i in range(1,rate/5+1):
+		fabric.follow(-.4*i*5.0/rate,"walk",float(i)/rate)
+	var value := fabric.swing
+	assert(fabric.follow(-.4,"walk",.2)==value)
+	assert(fabric.follow(.3,"walk",.2)==.3)
+	assert(fabric.follow(.1,"walk",0)==.1)
+	assert(fabric.follow(-.15,"other",.01)==-.15)
+	assert(fabric.follow(.2,"other",1.0)==.2)
+	return value
+
 func _initialize():
+	var a := fall(30)
+	var b := fall(120)
+	print("HEM_SWING ",a," ",b)
+	assert(a>-.4 and a<-.15 and absf(a-b)<.01)
 	var low := sample(30)
 	var high := sample(120)
 	print("HEM_LAG ",low," ",high)

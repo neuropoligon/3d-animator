@@ -1,6 +1,111 @@
 extends RefCounted
 ## Upper thigh plates below the mail. Each leg uses its own measured section.
 const E = preload("res://sf3d_equip.gd")
+# //#GPT: Rotate the lower front around the belt separately for each thigh. Leave the back hanging.
+const DRAPE = """
+uniform mat4 hem_frame;
+uniform vec3 hem_bend;
+uniform vec2 hem_lag;
+uniform vec3 hem_down;
+uniform vec3 hem_left;
+uniform vec3 hem_right;
+uniform vec3 hem_left_axis;
+uniform vec3 hem_right_axis;
+uniform float hem_swing;
+
+// //#GPT: Front support for each leg at the current cloth height. Bridge
+// the two legs instead of letting the centre slip between them.
+float thigh_front(vec3 p, vec3 hip, vec3 axis) {
+	float t = clamp((hip.y-p.y)/max(-axis.y,.10),0.,.87);
+	vec3 mid = hip+t*axis;
+	float dx = abs(p.x-mid.x);
+	return mid.z+.49-.17*dx*dx-.12*smoothstep(.36,.72,dx);
+}
+float hanging_shift(vec3 p) {
+	float edge = smoothstep(.075,.84,-p.y)*smoothstep(.08,.47,p.z);
+	float left = thigh_front(p,hem_left,hem_left_axis);
+	float right = thigh_front(p,hem_right,hem_right_axis);
+	float floor_z = .5*(left+right+length(vec2(left-right,.035)));
+	float room = max(p.z-floor_z,0.);
+	// Gather spare width into shallow vertical folds. Soft saturation
+	// leaves the inner and outer faces distinct at contact.
+	float phase = 19.*p.x+1.6*p.y+hem_swing;
+	float pull = edge*max(.0,.115-.55*hem_swing+.022*cos(phase));
+	float shift = min(room,pull);
+	shift*=1.-.16*shift/max(max(room,pull),.0001);
+	// The existing seated-pose wrap owns the cloth once the knee is high.
+	float release = 1.-smoothstep(.23,.53,max(hem_bend.x,hem_bend.y));
+	float contact = clamp((floor_z+.01-p.z)*.85,0.,.088);
+	contact*=smoothstep(.24,.48,p.z)*smoothstep(.09,.39,-p.y);
+	return (shift-contact)*release;
+}
+// Reduce the flare at the sides only where the leg has moved away.
+float gather_side(vec3 p) {
+	float side = sign(p.x);
+	vec3 hip = side>0. ? hem_left : hem_right;
+	vec3 axis = side>0. ? hem_left_axis : hem_right_axis;
+	float t = clamp((hip.y-p.y)/max(-axis.y,.1),0.,.87);
+	float room = side*(p.x-hip.x-t*axis.x)-.245;
+	float free = smoothstep(.16,.88,-p.y)*(1.-smoothstep(.23,.53,max(hem_bend.x,hem_bend.y)));
+	float fold = .092+.024*sin(p.z*18.+p.y*1.7);
+	// A splayed thigh carries its own side of the skirt laterally.
+	// Keep the opposite side free and the top row attached to the belt.
+	float spread = smoothstep(.26,.78,abs(p.x))*clamp(side*t*axis.x-.022,0.,.37);
+	spread *= .94*smoothstep(.08,.30,side*axis.x);
+	spread *= 1.-smoothstep(.23,.53,max(hem_bend.x,hem_bend.y));
+	return side*(free*min(fold,.68*max(0.,room))-spread);
+}
+void drape_mail(inout vec3 p, inout vec3 n) {
+	if (hem_bend.z <= 0.0) return;
+	vec3 q = (hem_frame * vec4(p,1.0)).xyz / hem_bend.z;
+	if (q.y > 0.36 || q.y < -2.0) return;
+	float flex = mix(hem_bend.y,hem_bend.x,smoothstep(-0.33,0.33,q.x));
+	float panel = smoothstep(-0.52,0.38,q.z);
+	float slack = 1.0-smoothstep(-0.37,0.39,q.y);
+	float lag = mix(hem_lag.y,hem_lag.x,smoothstep(-0.33,0.33,q.x));
+	float angle = (flex+lag*slack)*panel*slack;
+	float c = cos(angle), s = sin(angle);
+	mat2 bend = mat2(vec2(c,-s),vec2(s,c));
+	vec2 offset = q.yz - vec2(0.24,clamp(q.z*0.68,0.0,0.42));
+	mat3 local = mat3(hem_frame);
+	mat3 back = inverse(local);
+	// Ease the sides toward the raised leg and let the loose rear edge hang inward.
+	vec2 move = bend*offset-offset;
+	float fold = flex*slack*slack;
+	move.y += 0.095*fold*(1.0-panel);
+	float gather = -0.07*q.x*fold*(1.0-panel);
+	// The belt pins the top. Gravity pulls the free edge down, away from contact.
+	float load = smoothstep(0.12,1.22,flex);
+	float free_edge = slack*slack*(1.0-panel*load);
+	vec3 drop = hem_down*(0.059*free_edge);
+	float phase = 17.0*q.y + 2.4*abs(q.x) + 1.8*lag;
+	float amplitude = 0.034*load*panel*slack*(1.0-smoothstep(0.62,1.22,-q.y));
+	vec3 ridge = normalize(vec3(0.55*q.x,0.0,0.62));
+	vec3 ripple = ridge*amplitude*(0.65+sin(phase));
+	vec3 normal = local*n;
+	normal.y -= dot(normal,ridge)*17.0*amplitude*cos(phase);
+	normal.yz = bend*normal.yz;
+	// //#GPT: Gravity acts on free mail below the hip, after knee lift.
+	vec3 bent = q+vec3(gather,move)+drop+ripple;
+	if (bent.y<-.015 && bent.z>.06) {
+		float pull = hanging_shift(bent);
+		if (abs(pull)>.00001) {
+			vec2 slope = vec2(hanging_shift(bent+vec3(.006,0.,0.)),hanging_shift(bent+vec3(0.,.006,0.)));
+			normal.xy += normal.z*clamp((slope-vec2(pull))/.006,vec2(-.8),vec2(.8));
+			bent.z-=pull;
+			bent.y-=.13*max(0.,pull);
+		}
+	}
+	if (bent.y<-.1 && abs(bent.x)>.26) {
+		float tuck = gather_side(bent);
+		vec2 change = vec2(gather_side(bent+vec3(0.,.006,0.)),gather_side(bent+vec3(0.,0.,.006)));
+		normal.yz+=normal.x*clamp((change-vec2(tuck))/.006,vec2(-.65),vec2(.65));
+		bent.x-=tuck;
+	}
+	p+=back*(bent-q)*hem_bend.z;
+	n = normalize(back*normal);
+}
+"""
 const PATCH = """
 uniform vec4 mail_start_0;
 uniform vec4 mail_end_0;
@@ -26,6 +131,45 @@ void support_mail(inout vec3 p) {
 """
 
 var plates := [[],[]]
+
+var swing := 0.0
+var velocity := 0.0
+var last_time := -1.0
+var last_clip := ""
+var last_target := 0.0
+
+# //#GPT: Heavy, damped return in the pelvis frame. Seeking, pausing
+# and wardrobe changes must not integrate a second step or retain old lag.
+func follow(target: float, clip: String, now: float) -> float:
+	var dt := now-last_time
+	if last_time<0 or now<0 or clip!=last_clip or dt<0 or dt>.12 or (is_zero_approx(dt) and not is_equal_approx(target,last_target)):
+		swing=target
+		velocity=0.0
+	elif dt>.000001:
+		var steps := ceili(dt*120.0)
+		var step := dt/steps
+		for i in steps:
+			var goal := lerpf(last_target,target,float(i+1)/steps)
+			velocity+=((goal-swing)*225.0-velocity*25.0)*step
+			swing+=velocity*step
+		swing=clampf(swing,target-.16,target+.16)
+	last_time=now
+	last_target=target
+	last_clip=clip
+	return swing
+
+# //#GPT: Convert leg segments into the same local space used by drape_mail.
+func drive_hem(driver, frame: Transform3D, origin: Vector3, down: Vector3) -> void:
+	var sk: Skeleton3D=driver.rig
+	var gravity := follow(down.z,driver.hem_clip,driver.hem_time)
+	for i in 2:
+		var hip := sk.get_bone_global_pose(driver.thighs[i]).origin
+		var knee := sk.get_bone_global_pose(driver.knees[i]).origin
+		var name := "hem_left" if i==0 else "hem_right"
+		for mat in driver.mail_materials:
+			mat.set_shader_parameter(name,(frame*hip-origin)/driver.span)
+			mat.set_shader_parameter(name+"_axis",frame.basis*(knee-hip)/driver.span)
+			if i==0: mat.set_shader_parameter("hem_swing",gravity)
 
 # //#GPT: Sample the upper half of the actual plate. Skip spikes and the opposite limb.
 func bind(driver, parts: Array) -> void:

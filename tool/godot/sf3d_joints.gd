@@ -41,46 +41,6 @@ var joints := []
 var covers := []
 var h: float
 
-# //#GPT: Rotate the lower front around the belt separately for each thigh. Leave the back hanging.
-const DRAPE = """
-uniform mat4 hem_frame;
-uniform vec3 hem_bend;
-uniform vec2 hem_lag;
-uniform vec3 hem_down;
-void drape_mail(inout vec3 p, inout vec3 n) {
-	if (hem_bend.z <= 0.0) return;
-	vec3 q = (hem_frame * vec4(p,1.0)).xyz / hem_bend.z;
-	if (q.y > 0.36 || q.y < -2.0) return;
-	float flex = mix(hem_bend.y,hem_bend.x,smoothstep(-0.33,0.33,q.x));
-	float panel = smoothstep(-0.52,0.38,q.z);
-	float slack = 1.0-smoothstep(-0.37,0.39,q.y);
-	float lag = mix(hem_lag.y,hem_lag.x,smoothstep(-0.33,0.33,q.x));
-	float angle = (flex+lag*slack)*panel*slack;
-	float c = cos(angle), s = sin(angle);
-	mat2 bend = mat2(vec2(c,-s),vec2(s,c));
-	vec2 offset = q.yz - vec2(0.24,clamp(q.z*0.68,0.0,0.42));
-	mat3 local = mat3(hem_frame);
-	mat3 back = inverse(local);
-	// Ease the sides toward the raised leg and let the loose rear edge hang inward.
-	vec2 move = bend*offset-offset;
-	float fold = flex*slack*slack;
-	move.y += 0.095*fold*(1.0-panel);
-	float gather = -0.07*q.x*fold*(1.0-panel);
-	// The belt pins the top. Gravity pulls the free edge down, away from contact.
-	float load = smoothstep(0.12,1.22,flex);
-	float free_edge = slack*slack*(1.0-panel*load);
-	vec3 drop = hem_down*(0.059*free_edge);
-	float phase = 17.0*q.y + 2.4*abs(q.x) + 1.8*lag;
-	float amplitude = 0.034*load*panel*slack*(1.0-smoothstep(0.62,1.22,-q.y));
-	vec3 ridge = normalize(vec3(0.55*q.x,0.0,0.62));
-	vec3 ripple = ridge*amplitude*(0.65+sin(phase));
-	p += back*(vec3(gather,move)+drop+ripple)*hem_bend.z;
-	vec3 normal = local*n;
-	normal.y -= dot(normal,ridge)*17.0*amplitude*cos(phase);
-	normal.yz = bend*normal.yz;
-	n = normalize(back*normal);
-}
-"""
 const Support = preload("res://sf3d_mail_support.gd")
 var support
 var knees := []
@@ -124,6 +84,7 @@ func settle(target: Vector2, clip: String, time: float) -> Vector2:
 # //#GPT: Never reuse the previous outfit's motion after an equipment change.
 func reset_hem() -> void:
 	hem_time = -1.0
+	if support: support.last_time=-1.0
 	if part.visible: update_hem()
 
 # //#GPT: Signed flexion in the pelvis frame ignores root rotation and neutral leg splay.
@@ -150,7 +111,9 @@ func update_hem() -> void:
 		mat.set_shader_parameter("hem_bend",bend)
 		mat.set_shader_parameter("hem_lag",lag)
 		mat.set_shader_parameter("hem_down",down)
-	if support: support.update(self)
+	if support:
+		support.drive_hem(self,frame,origin.origin,down)
+		support.update(self)
 
 # //#GPT: Skip rigs without both hip and knee pairs.
 func setup_hem() -> bool:
@@ -269,7 +232,7 @@ static func install(worn: Dictionary, sk: Skeleton3D, animation: AnimationPlayer
 				patch += Contact.PATCH
 				code = " seat_cloth(VERTEX,0.0);" if dynamic_only else code+" seat_cloth(VERTEX,1.0);"
 			if drape and m.resource_name.to_lower().ends_with("_mail"):
-				patch += DRAPE + Support.PATCH
+				patch += Support.DRAPE + Support.PATCH
 				code += " drape_mail(VERTEX,NORMAL); support_mail(VERTEX);"
 				if node.cuffs:
 					patch+=node.cuffs.FOLD
