@@ -62,7 +62,24 @@ vec2 carry_side(vec3 p) {
 	hip_band *= smoothstep(.28,.50,abs(p.x))*(1.-smoothstep(.11,.55,abs(p.z-hip.z*.5)));
 	float gap = abs(hip.x)+.225-abs(p.x)-travel;
 	travel += hip_band*clamp(.65*gap,0.,.062);
-	return vec2(side*travel,.50*spread);
+	vec2 carry = vec2(side*travel,.50*spread);
+	// //#GPT: The seated wrap suppresses spread on both sides. Restore the
+	// outward rotation of each free thigh, without pulling the other leg.
+	float wrap = smoothstep(.23,.53,max(hem_bend.x,hem_bend.y));
+	float flex = side>0. ? hem_bend.x : hem_bend.y;
+	float outward = atan(max(0.,side*axis.x),max(.10,-axis.y));
+	if (wrap>0. && outward>0. && flex<.97) {
+		vec2 point = p.xy+carry;
+		// Keep the waist under the belt pouch. Only a raised knee needs
+		// the rotation to reach the crease itself.
+		float pin = 1.-smoothstep(.10,.43,flex);
+		float weight = smoothstep(.29*pin,.49+.13*pin,-point.y)*smoothstep(0.,.99,abs(point.x));
+		float angle = .82*min(outward,.58)*weight*wrap*(1.-smoothstep(.61,.97,flex));
+		vec2 arm = vec2(abs(point.x)-.46,point.y+.105);
+		vec2 turn = (cos(angle)-1.)*arm+sin(angle)*vec2(-arm.y,arm.x);
+		carry += vec2(side*turn.x,turn.y);
+	}
+	return carry;
 }
 // //#GPT: Distribute twist between legs and rotate normals with the lifted edge.
 void drape_mail(inout vec3 p, inout vec3 n) {
@@ -115,6 +132,27 @@ void drape_mail(inout vec3 p, inout vec3 n) {
 		vec3 tilted = normal.x*cross(ty,tz)+normal.y*cross(tz,tx)+normal.z*cross(tx,ty);
 		if (dot(tilted,tilted)>.000001) normal = tilted;
 		bent.xy+=carry;
+	}
+	// //#GPT: The front flap pivots with an inward knee, the rear with a
+	// trailing leg. Keep both corrections away from the belt and centre seam.
+	if (bent.y<.12) {
+		float side = sign(bent.x);
+		vec3 axis = side>0. ? hem_left_axis : hem_right_axis;
+		float knee = side>0. ? hem_bend.x : hem_bend.y;
+		float reach = max(0.,atan(-axis.z,max(.10,-axis.y))-.16);
+		float tilt = min(.40,reach)*smoothstep(-.29,.29,-bent.z)
+			*smoothstep(-.12,.40,-bent.y)*smoothstep(0.,.52,abs(bent.x));
+		if (tilt>0.) {
+			float ct = cos(tilt), st = sin(tilt);
+			mat2 swing = mat2(vec2(ct,st),vec2(-st,ct));
+			vec2 hinge = vec2(-.09,-.26);
+			bent.yz = hinge+swing*(bent.yz-hinge);
+			normal.yz = swing*normal.yz;
+		}
+		float inward = smoothstep(.28,.65,knee)*smoothstep(.05,.24,-side*axis.x);
+		float front = smoothstep(.18,.69,bent.z)*smoothstep(.10,.58,-bent.y);
+		float inner = (1.-smoothstep(.26,.65,abs(bent.x)))*smoothstep(0.,.18,abs(bent.x));
+		bent.yz += vec2(.036,.090)*inward*front*inner;
 	}
 	p+=back*(bent-q)*hem_bend.z;
 	n = normalize(back*normal);
