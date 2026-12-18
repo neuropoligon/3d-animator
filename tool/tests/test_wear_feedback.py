@@ -30,11 +30,11 @@ class FeedbackTests(unittest.TestCase):
         self.assertFalse(fb.better(before,dict(self.after,triangleChecks=[dict(hit,index=3)])))
         self.assertTrue(fb.better(before,dict(self.after,triangleChecks=[])))
 
-    # //#GPT: The same export must be measured again if the mantle solver changes.
+    # //#GPT: The same export must be measured again if the mantle or cuff solver changes.
     def test_mantle_cache(self):
         def key():
             return fb.cache_path(self.root, self.root, ["coif_short"], 1)
-        for script in ("sf3d_mantle.gd", "sf3d_mantle_grid.gd", "sf3d_mantle_fit.gd", "sf3d_waist_overlap.gd", "sf3d_sleeve.gd", "sf3d_lining.gd"):
+        for script in ("sf3d_mantle.gd", "sf3d_mantle_grid.gd", "sf3d_mantle_fit.gd", "sf3d_waist_overlap.gd", "sf3d_sleeve.gd", "sf3d_arm_rim.gd", "sf3d_lining.gd"):
             before = key()
             (self.root / script).write_bytes(b"changed")
             self.assertNotEqual(before, key())

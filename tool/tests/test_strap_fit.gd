@@ -40,7 +40,7 @@ func verify():
 	var sleeve = preload("res://sf3d_sleeve.gd").new()
 	var shader := ShaderMaterial.new()
 	shader.shader=Shader.new()
-	shader.shader.code="shader_type spatial;\n"+sleeve.FOLD+"\nvoid vertex(){fold_cuff(VERTEX,VERTEX_ID);}"
+	shader.shader.code="shader_type spatial;\n"+sleeve.FOLD+"\nvoid vertex() {fold_cuff(VERTEX,VERTEX_ID); vec4 v = MODELVIEW_MATRIX * vec4(VERTEX,1.0);}"
 	a[Mesh.ARRAY_VERTEX]=PackedVector3Array([Vector3(.7,.1,0),Vector3(-.2,.1,0),Vector3(.8,.1,.02)])
 	mail.mesh=ArrayMesh.new()
 	mail.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
@@ -48,6 +48,11 @@ func verify():
 	var node := {"rig":sk,"part":mail,"mail_materials":[shader]}
 	sleeve.bind_guards(node,[guard])
 	assert(sleeve.guards.size()==1)
+	# //#GPT: Final rim displacement must be present in both display and triangle capture.
+	var source := shader.shader.code
+	assert(source.count("seat_mail_rim(VERTEX);")==1)
+	assert(source.find("seat_mail_rim(VERTEX);")<source.find("vec4 v = MODELVIEW_MATRIX"))
+	assert(source.find("seat_mail_rim(VERTEX);")>source.find("fold_cuff(VERTEX,"))
 	var field: Image = shader.get_shader_parameter("sf_sleeve_mask").get_image()
 	assert(field.get_pixel(0,0).r==1 and field.get_pixel(1,0).r==0)
 	sk.set_bone_pose_rotation(1,Quaternion(Vector3.RIGHT,PI/2))
@@ -57,5 +62,6 @@ func verify():
 	guard.hide()
 	sleeve.drive_guards(node,Transform3D.IDENTITY)
 	assert(shader.get_shader_parameter("sf_strap_face")[0]==Vector4.ZERO)
+	assert(shader.get_shader_parameter("sf_cuff_start")[0]==Vector4.ZERO)
 	print("STRAP_TEST_OK")
 	quit()

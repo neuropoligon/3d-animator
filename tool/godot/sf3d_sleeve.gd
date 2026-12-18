@@ -40,6 +40,7 @@ func bind(driver, panels: Array) -> void:
 		var m := sleeve.get_surface_override_material(s) as ShaderMaterial
 		var hook := "vec4 v = MODELVIEW_MATRIX * vec4(VERTEX"
 		if not m or not m.shader or not m.shader.code.contains(hook): continue
+		if m.shader.code.contains("seat_mail_rim(VERTEX);"): hook="seat_mail_rim(VERTEX);"
 		if not m.shader.code.contains("sf_sleeve_links"):
 			var shader := Shader.new()
 			shader.code=m.shader.code.replace("void vertex() {",UNIFORMS+"void vertex() {").replace(hook,APPLY+hook)
@@ -286,31 +287,7 @@ func bind_guards(node,parts: Array) -> void:
 				for r in offsets: reach=maxf(reach,r.dot(normal))
 			var local := rig.get_bone_global_rest(elbow).basis.inverse()*normal
 			guards.append([other,arm,elbow,wrist,low,high,radii[int(radii.size()*.8)],mid,half_span,local,reach,0 if side=="left" else 1])
-	bind_sleeve_mask(node)
-
-# //#GPT: The forearm can pass the ribs. Restrict its support plane to
-# the corresponding sleeve by projecting rest vertices onto the upper arm.
-func bind_sleeve_mask(node) -> void:
-	if guards.is_empty() or not node.part.mesh: return
-	var rig: Skeleton3D = node.rig
-	for s in node.part.mesh.get_surface_count():
-		var sm = node.part.get_surface_override_material(s)
-		if not sm in node.mail_materials: continue
-		var v: PackedVector3Array = E._relative(rig,node.part)*node.part.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
-		var img := Image.create_empty(256,ceili(v.size()/256.0),false,Image.FORMAT_RG8)
-		for g in guards:
-			var origin := rig.get_bone_global_rest(g[1]).origin
-			var axis := rig.get_bone_global_rest(g[2]).origin-origin
-			if axis.length_squared()<1e-9: continue
-			for i in v.size():
-				var offset := v[i]-origin
-				var t := axis.dot(offset)/axis.length_squared()
-				if t<.15 or t>1.45: continue
-				var dist := (offset-t*axis).length()/axis.length()
-				var w := smoothstep(.15,.43,t)*(1.0-smoothstep(.48,.75,dist))
-				if w>0.0:
-					img.set_pixel(i%256,i>>8,Color(w,0,0) if g[11]==0 else Color(0,w,0))
-		sm.set_shader_parameter("sf_sleeve_mask",ImageTexture.create_from_image(img))
+	preload("sf3d_arm_rim.gd").bind_sleeve_mask(node,guards)
 
 # //#GPT: Update the fold with the visible forearm, including layer toggles.
 func drive_guards(node,tr: Transform3D) -> void:
