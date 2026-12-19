@@ -585,6 +585,9 @@ def _fit_entry(fit: Path) -> dict:
             "under": (saved.get("state") or {}).get("under") or [],   # the pieces it was put on over
             "part": (saved.get("state") or {}).get("part"),
             "t": int(glb.stat().st_mtime) if glb.exists() else 0,   # when it was last put on (of two shoes, the one worn now)
+            # (its source's version: the pictures' addresses change with it - a piece saved anew under the same name kept
+            # showing the old one's picture, the browser had it by its address)
+            "v": int(fit.with_name(base + ".src.glb").stat().st_mtime) if fit.with_name(base + ".src.glb").exists() else 0,
             "procedural": bool(saved.get("procedural"))}   # made in «Equipment: procedural»: opened as made (its own weights)
 
 

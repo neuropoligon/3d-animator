@@ -6943,6 +6943,21 @@ function wearBootGuess(parts, box) {
   return reach(bot) > 1.5 * Math.max(reach(top), 1e-9) ? 'boot' : null;
 }
 const wearItem = (name) => name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'item';
+// a new piece named as one saved for this character: the same file again keeps the name (it is fitted anew), another
+// gets its own (name_2...) - «Надеть» wrote the armor-future cuisse over the saved silver cuisse, both cuisse.glb, its
+// fitting, mask and source gone (the user, 2026-12-19: «не перезаписывается ли доспех»)
+async function wearFreeItem(item, buf) {
+  const f = wearFits.find((x) => x.item === item); if (!f) return item;
+  try {
+    const r = await fetch(fileUrl(f.src) + '?t=' + Date.now());
+    if (r.ok) {
+      const old = new Uint8Array(await r.arrayBuffer()), now = new Uint8Array(buf);
+      if (old.length === now.length && old.every((x, i) => x === now[i])) return item;
+    }
+  } catch (e) { /* not readable: a new name, nothing is lost */ }
+  let n = 2; while (wearFits.some((x) => x.item === `${item}_${n}`)) n++;
+  return `${item}_${n}`;
+}
 async function wearLoad(buf, name, state, keepPart = false, ready = false) {
   wearMaskApply(null);   // (the body whole for a new piece: the last one's mask stayed on, its torso cut away - 2026-12-19)
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
@@ -6966,7 +6981,8 @@ async function wearLoad(buf, name, state, keepPart = false, ready = false) {
   for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
   if (wear && wear.fitted) scene.remove(wear.fitted);
   const wideFirst = !!state && !state.topFirst;   // (a fitting saved before an upright piece went on top first: as it was)
-  wear = { name, item: wearItem(name), b64: btoa(bin), parts, pca: wearShape(parts, null, wideFirst), wideFirst, handles: [], sel: -1, fit: {}, rings: [], ringSel: -1,
+  const item0 = wearItem(name), item = state || ready ? item0 : await wearFreeItem(item0, buf);
+  wear = { name, item, b64: btoa(bin), parts, pca: wearShape(parts, null, wideFirst), wideFirst, handles: [], sel: -1, fit: {}, rings: [], ringSel: -1,
            capTurn: !state || !!state.capTurn,   // (a pauldron turned onto the arm: new fittings; old ones as saved)
            capBendAuto: !state };   // (its arm guard bent at the shoulder by itself: a new piece)
   wear.wall = wallGrid(parts, wear.pca);
@@ -6994,6 +7010,7 @@ async function wearLoad(buf, name, state, keepPart = false, ready = false) {
     $('wStatus').textContent = state ? '{{js:ed.saved_fitting_opened}}' : '{{js:ed.the_piece_is_in_place_adjust_it_with}}';
     if (wear.tooLong && !isSkelMode()) $('wStatus').textContent = '{{js:ed.the_piece_is_much_longer_than_this}}' + (wear.skel ? '{{js:ed.choose_the_whole_piece_by_its_own}}' : '');
   }
+  if (item !== item0) $('wStatus').textContent += ' ' + '{{js:ed.wear_renamed}}'.replace('{0}', item0).replace('{1}', item);
   wearGroup.visible = true;
   wearShowOthers();
   wearHistReset();
@@ -7005,7 +7022,7 @@ function wearListFits() {
   $('wSavedRow').hidden = true;   // (the list is the pictures below; the select stays as the chosen one's place)
   $('wSaved').innerHTML = wearFits.map((f, i) => `<option value="${i}">${f.item}${f.glb ? '' : '{{js:ed.not_put_on}}'}</option>`).join('');
   $('wSavedBox').hidden = !wearFits.length;
-  wearTiles($('wSavedTiles'), wearFits.map((f) => ({ label: f.item, glb: f.src || f.glb, off: !f.glb, title: f.item + (f.glb ? '' : '{{js:ed.not_put_on}}') })),
+  wearTiles($('wSavedTiles'), wearFits.map((f) => ({ label: f.item, glb: f.src || f.glb, v: f.v, off: !f.glb, title: f.item + (f.glb ? '' : '{{js:ed.not_put_on}}') })),
     (i) => { $('wSaved').value = String(i); $('wOpen').onclick(); },
     async (i) => {   // the piece's own files (its .glb, .src.glb, .mask.json, .fit.json) into the Recycle Bin
       const f = wearFits[i]; if (!f) return;
@@ -7091,7 +7108,7 @@ function wearUnderList() {
     othersShown();   // (the ones found shown with it)
   }
   const pic = (it) => { const f = wearFits.find((x) => x.item === it), p = f && (f.src || f.glb);   // (each with its picture)
-    return p ? `<img src="/api/thumb?path=${encodeURIComponent(p)}" alt="" width="28" height="28" style="object-fit:contain" onerror="this.remove()">` : ''; };
+    return p ? `<img src="/api/thumb?path=${encodeURIComponent(p)}${f.v ? '&v=' + f.v : ''}" alt="" width="28" height="28" style="object-fit:contain" onerror="this.remove()">` : ''; };
   $('wUnder').innerHTML = others.map((g) => `<label class="chk"><input type="checkbox" data-item="${g.userData.item}"${wear.under.has(g.userData.item) ? ' checked' : ''}> ${pic(g.userData.item)}${g.userData.item}</label>`).join('');
   for (const c of $('wUnder').querySelectorAll('input')) c.onchange = () => {
     if (c.checked) wear.under.add(c.dataset.item); else wear.under.delete(c.dataset.item);
@@ -7674,7 +7691,7 @@ function wearTiles(box, items, pick, del) {
   box.innerHTML = '';
   items.forEach((it, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'wtile' + (it.off ? ' off' : ''); b.title = it.title || it.label;
-    if (it.glb) { const im = document.createElement('img'); im.loading = 'lazy'; im.alt = ''; im.src = '/api/thumb?path=' + encodeURIComponent(it.glb); im.onerror = () => im.remove(); b.append(im); }
+    if (it.glb) { const im = document.createElement('img'); im.loading = 'lazy'; im.alt = ''; im.src = '/api/thumb?path=' + encodeURIComponent(it.glb) + (it.v ? '&v=' + it.v : ''); im.onerror = () => im.remove(); b.append(im); }
     const s = document.createElement('span'); s.textContent = it.label; b.append(s);
     if (del) {
       const x = document.createElement('i'); x.className = 'wdel'; x.title = '{{js:ed.wear_del}}'; x.innerHTML = BIN_SVG;
