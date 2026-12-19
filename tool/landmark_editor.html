@@ -5932,7 +5932,7 @@ async function beltLoad(path) {
 // blender_wear_fit hang_out: rays from out past its points back in, the first surface at a point or out past it (not
 // farther out than half the piece: an arm hanging by); a flat scroll case on the hip hung half inside the thigh
 function beltOut(M, dir) {
-  const tg = [...meshes]; if (wearOthers.visible) wearOthers.traverse((o) => { if (o.isMesh) tg.push(o); });
+  const tg = [...meshes]; if (wearOthers.visible) for (const g of wearOthers.children) if (g.visible) g.traverse((o) => { if (o.isMesh) tg.push(o); });
   const size = wear.box.getSize(new V3()).length() * new V3().setFromMatrixScale(M).x, gap = 6 * H / 1750;
   const rc = new THREE.Raycaster(), v = new V3(), back = dir.clone().negate();
   let need = 0;
@@ -7001,6 +7001,15 @@ async function wearShowOthers() {   // every other saved piece that is already p
     try { const g = await wearSkinned(f.glb); g.userData.item = f.item; wearOthers.add(g); } catch (e) { /* the result was deleted: skip it */ }
   }
   wearUnderList();
+  othersShown();
+}
+// the other pieces in view: every one with «Показывать другие надетые вещи», else the ones this piece goes over -
+// ticked in «Поверх этих вещей» - on the hero with it, so the set it is fitted into is seen (the user, 2026-12-19:
+// a knee guard over a cuisse and a greave, the two ticked and not shown)
+function othersShown() {
+  const all = $('wOthers').checked;
+  wearOthers.visible = wearOn;
+  for (const g of wearOthers.children) g.visible = all || !!(wear && wear.under && g.userData.item !== wear.item && wear.under.has(g.userData.item));
 }
 // «Поверх этих вещей»: the pieces already put on that this one goes over (a boot over a greave, a cuirass over a
 // cuisse): Blender takes their outer wall as the surface to clear. A new piece starts with the ones it overlaps
@@ -7009,7 +7018,7 @@ const slotOf = (part) => (part === 'boot' || part === 'foot' ? 'feet' : part || 
 function wearUnderList() {
   const others = wearOthers.children.filter((g) => wear && g.userData.item && g.userData.item !== wear.item);
   $('wUnderBox').hidden = !wear || !others.length;
-  if (!wear || !others.length) return;
+  if (!wear || !others.length) { othersShown(); return; }
   // by default: the pieces whose box overlaps one of this one's copies by a good part, on another body part (two
   // boots are alternatives, a greave under a boot is a layer), unless they went on over this one. Each copy on its
   // own: the two copies' one box (a boot on each forearm) spanned the chest and took the beard and the cuirass in.
@@ -7040,6 +7049,7 @@ function wearUnderList() {
     }
     wear.under = new Set([...last.values()].map((g) => g.userData.item));
     wear.underAuto = true; wear.underKey = key;
+    othersShown();   // (the ones found shown with it)
   }
   const pic = (it) => { const f = wearFits.find((x) => x.item === it), p = f && (f.src || f.glb);   // (each with its picture)
     return p ? `<img src="/api/thumb?path=${encodeURIComponent(p)}" alt="" width="28" height="28" style="object-fit:contain" onerror="this.remove()">` : ''; };
@@ -7047,8 +7057,10 @@ function wearUnderList() {
   for (const c of $('wUnder').querySelectorAll('input')) c.onchange = () => {
     if (c.checked) wear.under.add(c.dataset.item); else wear.under.delete(c.dataset.item);
     wear.underAuto = false;   // (the user's own choice: no longer counted anew)
+    othersShown();   // (ticked: on the hero; unticked: off, unless all are shown)
     if (previewOn()) wearDraw();   // (the fit preview clears the pieces it goes over)
   };
+  othersShown();   // (a saved fitting's own ticks too)
 }
 //#GPT: open a saved fitting once, using the existing item list after loading the rig.
 let initialFit = new URLSearchParams(location.search).get('refit');
@@ -7058,7 +7070,7 @@ async function wearMode(on) {
   if (!on) wearMaskApply(null);   // (the body whole again out of «Броня»)
   $('wearPanel').hidden = !on; wearGroup.visible = on && !!wear && !(wear && wear.fitted && wear.fittedShown);
   if (wear && wear.fitted) wear.fitted.visible = on;
-  wearOthers.visible = on && $('wOthers').checked;
+  othersShown();
   if (on) { wearListFits(); if (!wearOthers.children.length) wearShowOthers(); }
   // only the armour tools: no bones, no bone highlight, no pose bar (the pose check has its two buttons in the panel)
   if (skelHelp) skelHelp.visible = !on && poseOn;
@@ -7696,7 +7708,7 @@ $('wConform').addEventListener('input', () => {
   if (!wear || !previewOn() || _pvFrame) return;
   _pvFrame = requestAnimationFrame(() => { _pvFrame = 0; if (wear) wearDraw(); });
 });
-$('wOthers').addEventListener('change', () => { wearOthers.visible = wearOn && $('wOthers').checked; });
+$('wOthers').addEventListener('change', othersShown);
 for (const id of ['wGloveK', 'wGloveT']) $(id).addEventListener('input', () => { gloveCurl(); if (wear) wearDraw(); });
 for (const id of ['wPart', 'wSide']) $(id).addEventListener('change', () => {
   replaceUi();
