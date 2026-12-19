@@ -5122,7 +5122,7 @@ function solve4(H, g) {   // H x = g, 4x4
   for (let r = 3; r >= 0; r--) { let s = A[r][4]; for (let k = r + 1; k < 4; k++) s -= A[r][k] * x[k]; x[r] = s / A[r][r]; }
   return x;
 }
-function wearShape(parts, force = null) {   // force: the tube axis when it is known (wearOpenAxis)
+function wearShape(parts, force = null, wideFirst = false) {   // force: the tube axis when it is known (wearOpenAxis)
   const P = [];
   for (const p of parts) { const a = p.geo.attributes.position, st = Math.max(1, Math.floor(a.count / 4000)); for (let i = 0; i < a.count; i += st) P.push(new V3().fromBufferAttribute(a, i)); }
   const m = P.reduce((s, p) => s.add(p), new V3()).multiplyScalar(1 / P.length);
@@ -5136,7 +5136,12 @@ function wearShape(parts, force = null) {   // force: the tube axis when it is k
   const td = P.map((p) => { const d = p.clone().sub(m), t = d.dot(v); t0 = Math.min(t0, t); t1 = Math.max(t1, t); return [t, d.addScaledVector(v, -t).length()]; });
   const L = t1 - t0, mid = m.clone().addScaledVector(v, (t0 + t1) / 2);
   const endR = (lo, hi) => median(td.filter(([t]) => t >= lo && t <= hi).map((q) => q[1]));
-  if (endR(t1 - .2 * L, t1) > endR(t0, t0 + .2 * L)) v = v.clone().negate();   // the wide end first
+  // which end goes first, to the limb's upper joint (the hip, the knee, the elbow): a piece standing upright in its file -
+  // as image-to-3D makes it, like its picture - its top; else the wide end. The wide end first put a cuisse whose lower
+  // rim flares out over the knee on the thigh upside down (the user, 2026-12-19: armor-future). Fittings saved before
+  // keep the wide end (wideFirst: their turns were made on it)
+  if (!wideFirst && Math.abs(v.y) > .7) { if (v.y > 0) v = v.clone().negate(); }
+  else if (endR(t1 - .2 * L, t1) > endR(t0, t0 + .2 * L)) v = v.clone().negate();   // the wide end first
   const rs = td.map((q) => q[1]).sort((a, b) => a - b);
   return { mid, axis: v, L, rin: rs[Math.floor(rs.length * .15)], E };
 }
@@ -6017,6 +6022,20 @@ async function wearExport() {   // the copies as shown, as one GLB (plain meshes
   return btoa(bin);
 }
 const wv = (id) => +$(id).value;
+// the gizmo's frame on a limb (move, turn, size and the points' arrows): Y along the bone, X the body's own sideways
+// (left-right) square to the bone, Z forward square to both - the body's frame laid onto the bone. The shortest turn from
+// the world's up onto the bone (setFromUnitVectors) left X and Z wherever it fell - a thigh pointing down: half a turn
+// about an arbitrary axis - so the rings stood aslant to the leg and a piece had to be turned at odd angles (the user,
+// 2026-12-19: «привязывать к оси той части тела на которой находится предмет»)
+function limbFrameQ(u) {
+  const y = u.clone().normalize();
+  let x = new V3(1, 0, 0).addScaledVector(y, -y.x);
+  if (x.lengthSq() < 1e-6) x = new V3(0, 0, 1).addScaledVector(y, -y.z);   // (a bone across the body: the forward instead)
+  x.normalize();
+  const z = new V3().crossVectors(x, y).normalize();
+  return new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+const limbFrameOld = (u) => new Q().setFromUnitVectors(new V3(0, 1, 0), u);   // (the frame fittings were saved in before)
 function wearAuto() {
   $('wearPanel').classList.toggle('glove', $('wPart').value === 'hand');
   $('wearPanel').classList.toggle('cap', $('wPart').value === 'pauldron');
@@ -6042,7 +6061,7 @@ function wearAuto() {
   $('wRigidName').parentNode.title = cap ? '{{js:ed.follows_the_arm_hint}}' : '{{js:ed.1_the_piece_moves_with_the_bone_and}}';
   if (!!(wear.pca && wear.pca.upright) !== up || !!(wear.pca && wear.pca.boot) !== (part === 'boot') || !!(wear.pca && wear.pca.cap) !== cap || (cap && wear.pca.capPart !== part)
       || !!(wear.pca && wear.pca.head) !== (part === 'head')) {   // another axis (and its wall grid); a helmet: its face too
-    wear.pca = cap ? wearShapeCap(wear.parts, wear.name, part) : up ? wearShapeUpright(wear.parts, part === 'boot', part === 'head') : wearShape(wear.parts, wear.openAxis);
+    wear.pca = cap ? wearShapeCap(wear.parts, wear.name, part) : up ? wearShapeUpright(wear.parts, part === 'boot', part === 'head') : wearShape(wear.parts, wear.openAxis, wear.wideFirst);
     wear.wall = wallGrid(wear.parts, wear.pca); wearDeform();
   }
   const P = wear.pca;
@@ -6053,8 +6072,9 @@ function wearAuto() {
   $('wConform').value = part === 'head' ? 0 : .5;
   wearDeform();
   wear.off = new V3(); wear.fit = {}; wearHelper.scale.set(1, 1, 1);
-  // the gizmo's own frame: at the middle of the bone, its Y along the bone (turning about Y = about its own axis)
-  wear.q0 = new Q().setFromUnitVectors(new V3(0, 1, 0), L.u); wearHelper.quaternion.copy(wear.q0);
+  // the gizmo's own frame: at the middle of the bone, its Y along the bone (turning about Y = about its own axis), X
+  // and Z the body's own sideways and forward turned onto the bone (limbFrameQ)
+  wear.q0 = limbFrameQ(L.u); wearHelper.quaternion.copy(wear.q0);
   wear.mid = L.A.clone().addScaledVector(L.u, .5 * L.len);
   if (cap) return wearAutoCap(L);
   // a glove keeps its proportions too, its fingertips at the hand's: the hand's segment (the wrist to the hand's end) was
@@ -6770,6 +6790,8 @@ function wearSelect(i, copy = wear.selCopy || 0, tw = false) {
 function wearState() {
   const st = { autoAxis:wear.autoAxis!==false,autoGap:wear.autoGap!==false, part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
                off: (wear.off || new V3()).toArray(), q: wearHelper.quaternion.toArray(), sc: wearHelper.scale.toArray(),
+               q0: wear.q0 ? wear.q0.toArray() : null,   // (the frame q is in: limbFrameQ; none - the old one)
+               topFirst: !wear.wideFirst,   // (an upright piece's top to the limb's upper joint: wearShape; none - the wide end)
                fit: Object.fromEntries(Object.entries(wear.fit || {}).map(([k, m]) => [k, Array.from(m.elements)])),
                handles: wear.handles.map((h) => ({ p: h.p.toArray(), d: h.d.toArray(), r: h.r })),
                rings: (wear.rings || []).map((g) => ({ pts: g.pts.map((p) => p.toArray()), s: g.s, b: g.b, sym: g.sym })),
@@ -6804,6 +6826,16 @@ function wearRestore(st) {
   if (st.off || !isBelt()) wear.off = new V3().fromArray(st.off || [0, 0, 0]);   // (on a belt with none saved: where its numbers put it)
   if (st.q) wearHelper.quaternion.fromArray(st.q);
   if (st.sc) wearHelper.scale.fromArray(st.sc);
+  // the turn saved was made in the frame it names (q0), or before the body's frame (none: the shortest turn onto the
+  // bone): the same turn of the piece in this one - it stays where it was put. Sized unevenly across the bone (x != z)
+  // it cannot change frames without changing shape: it keeps the frame it was made in
+  const Lr = !isReady() && !isSkelMode() && wear.q0 ? limbOf($('wPart').value, $('wSide').value) : null;
+  if (st.q && Lr) {
+    const was = st.q0 ? new Q().fromArray(st.q0) : limbFrameOld(Lr.u), s = wearHelper.scale;
+    if (Math.abs(s.x - s.z) <= 1e-4 * Math.max(Math.abs(s.x), Math.abs(s.z), 1e-9)) {
+      wearHelper.quaternion.copy(wearHelper.quaternion.clone().multiply(was.clone().invert()).multiply(wear.q0));
+    } else wear.q0 = was;
+  }
   wear.fit = Object.fromEntries(Object.entries(st.fit || {}).map(([k, m]) => [k, new THREE.Matrix4().fromArray(m)]));
   wear.handles = (st.handles || []).map((h) => ({ p: new V3().fromArray(h.p), d: new V3().fromArray(h.d), r: h.r }));
   wear.rings = (st.rings || []).map((g) => ({ pts: g.pts.map((p) => new V3().fromArray(p)), s: g.s, b: g.b, sym: g.sym }));
@@ -6933,14 +6965,15 @@ async function wearLoad(buf, name, state, keepPart = false, ready = false) {
   let bin = ''; const u8 = new Uint8Array(buf);
   for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
   if (wear && wear.fitted) scene.remove(wear.fitted);
-  wear = { name, item: wearItem(name), b64: btoa(bin), parts, pca: wearShape(parts), handles: [], sel: -1, fit: {}, rings: [], ringSel: -1,
+  const wideFirst = !!state && !state.topFirst;   // (a fitting saved before an upright piece went on top first: as it was)
+  wear = { name, item: wearItem(name), b64: btoa(bin), parts, pca: wearShape(parts, null, wideFirst), wideFirst, handles: [], sel: -1, fit: {}, rings: [], ringSel: -1,
            capTurn: !state || !!state.capTurn,   // (a pauldron turned onto the arm: new fittings; old ones as saved)
            capBendAuto: !state };   // (its arm guard bent at the shoulder by itself: a new piece)
   wear.wall = wallGrid(parts, wear.pca);
   wear.skel = wearSkelRead(gltf, parts, wear.pca);
   if (!wear.skel) {   // a piece without a skeleton sits on one limb as a tube: along the way it is open
     const a = wear.openAxis = wearOpenAxis(parts, wear.pca);
-    if (a) { wear.pca = wearShape(parts, a); wear.wall = wallGrid(parts, wear.pca); }
+    if (a) { wear.pca = wearShape(parts, a, wear.wideFirst); wear.wall = wallGrid(parts, wear.pca); }
   }
   const guess = wearGuessPart(name) || (wear.skel ? null : wearShapeGuess(parts, wear.pca));
   if (ready && !state) $('wPart').value = 'ready';
