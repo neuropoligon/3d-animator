@@ -22,12 +22,15 @@ from i18n import t as _t
 
 
 def mount(app, tasks, allowed, char):
+    import body_api
     import face_edits as FE
     import landmarks as LM
     import sf3d_tool as T
     import sf3d_ui as UI
     from pages import inject
     from fastapi.responses import HTMLResponse
+
+    body_api.mount(app, T.load_config)
 
     def rigged_of(cid: str) -> Path:
         v = char(cid)

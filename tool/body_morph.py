@@ -39,8 +39,9 @@ NC = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
 class GLB:
+    # //#GPT: release the input file before the builder cleans up its temporary models.
     def __init__(self, path):
-        b = open(path, "rb").read()
+        b = Path(path).read_bytes()
         n = struct.unpack("<I", b[12:16])[0]
         self.j = json.loads(b[20:20 + n])
         off = 20 + n
@@ -585,11 +586,18 @@ def register(thin, other, out, steps=STEPS, log=print):
     return res
 
 
-def body(src, dst, reg, name="muscle"):
+# //#GPT: optionally soften muscle definition in the exported morph normals.
+def body(src, dst, reg, name="muscle", *, smooth_shading=0):
     r = np.load(Path(reg) / "reg.npz")
     V, F, D = r["V"], r["F"], r["d"]
     nb, _ = vnormals(V, F)
     nm, _ = vnormals(V + D, F)
+    if smooth_shading:
+        soft = smooth_on(V, F, nm, iters=smooth_shading)
+        soft /= np.maximum(np.linalg.norm(soft, axis=1, keepdims=True), 1e-12)
+        fade = np.clip(np.linalg.norm(D, axis=1, keepdims=True)/.005, 0, 1)
+        nm += (soft-nm)*fade
+        nm /= np.maximum(np.linalg.norm(nm, axis=1, keepdims=True), 1e-12)
     tree = cKDTree(V)
     g = GLB(src)
     mesh = g.j["meshes"][body_of(g)]

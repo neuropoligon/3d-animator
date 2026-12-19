@@ -9,6 +9,13 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Text, Tooltip } from '@mantine/core';
 import { IconFocusCentered, IconGridDots, IconBox, IconUser, IconShape, IconBulb, IconBulbOff } from '@tabler/icons-react';
 import { useT } from '../i18n';
+import { useViewerTint } from './useViewerTint';
+import { usePortrait, type PortraitState } from './livePortrait';
+import { releasePortrait } from './releasePortrait';
+import { fantasyField } from './fantasyProportions';
+import type { Proportions } from './humanProportions';
+import { useMotionPreview, type MotionPreview } from './useMotionPreview';
+import {useFitPreview,type Preview} from '../autoFit/useFitPreview';
 import LoadingVeil from './LoadingVeil';
 
 const COLLISION = /-(conv)?colonly$/;
@@ -29,7 +36,7 @@ function drawTag(sprite: THREE.Sprite, text: string) {
   old?.dispose();
 }
 type View = 'front' | 'side' | 'back' | 'top';
-export interface Measured { faces: number; size: [number, number, number] }
+export interface Measured { targets?: string[]; faces: number; size: [number, number, number] }
 
 /** a part of the model's texture lit up: labels - a picture of the texture's size whose red channel is each texel's
  *  group number (0: none), group - the one shown, color - its tint */
@@ -37,20 +44,10 @@ export interface Tint { labels: string; group: number; color?: string }
 // extras: more GLBs in the same place (the pieces a character wears, in its rest pose as it is: Equipment → Fitting
 // room), each loaded once and shown or hidden; the camera frames the model alone
 export interface Extra { url: string; visible: boolean }
-interface Props { url: string | null; empty?: string; onMeasured?: (m: Measured | null) => void; person?: boolean; tint?: Tint | null; extras?: Extra[] }
+interface Props { fitPreview?:Preview; url: string | null; empty?: string; onMeasured?: (m: Measured | null) => void; person?: boolean; tint?: Tint | null; extras?: Extra[]; morphs?: Record<string, number>; closeup?: boolean; gaze?: number; portrait?: PortraitState; motion?: MotionPreview | null; proportions?: Proportions }
 
-const pixelsOf = (src: CanvasImageSource, w: number, h: number) => {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const x = c.getContext('2d', { willReadFrequently: true })!;
-  x.imageSmoothingEnabled = false;
-  x.drawImage(src, 0, 0, w, h);
-  return x.getImageData(0, 0, w, h);
-};
-const loadImg = (url: string) => new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
-
-//#GPT: expose failed attachments and retry them on request.
-export default function Viewer3D({ url, empty, onMeasured, person: personDefault = false, tint = null, extras }: Props) {
+//#GPT: play fitted morphs and their embedded clips on the same loaded scene.
+export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: personDefault = false, tint = null, extras, morphs, closeup, gaze, portrait, motion, proportions }: Props) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<any>(null);
@@ -65,6 +62,7 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
   const [col, setCol] = useState(false);
   const [person, setPerson] = useState(personDefault);
   const [light, setLight] = useState(true);
+  const [liveSize,setLiveSize] = useState<number[]>();
   const [info, setInfo] = useState<Measured | null>(null);
 
   // the scene, once
@@ -125,10 +123,17 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
     ro.observe(el);
     resize();
     let raf = 0;
-    const tick = () => { controls.update(); renderer.render(scene, cam); raf = requestAnimationFrame(tick); };
-    tick();
+    const tick = () => {
+      const current=ctx.current;
+      if (current?.updatePortrait) { current.updatePortrait(); current.updatePortrait=undefined; }
+      controls.update();
+      current?.animateRig?.();
+      renderer.render(scene, cam);
+      raf = requestAnimationFrame(tick);
+    };
     ctx.current = { renderer, scene, cam, controls, gridH, man, tag, root, extra, extraOf: new Map<string, THREE.Object3D | null>(),
       box: new THREE.Box3(), loader: new GLTFLoader() };
+    tick();
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -139,10 +144,19 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
     };
   }, []);
 
+  const currentView = useRef({ view, closeup });
+  currentView.current = { view, closeup };
+  //#GPT: centre portrait views on the pilot's face while retaining the normal framing elsewhere.
   const frame = (v: View = view) => {
     const c = ctx.current;
     if (!c) return;
-    const box: THREE.Box3 = c.box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)) : c.box.clone();
+    const box: THREE.Box3 = currentView.current.closeup
+      ? new THREE.Box3(new THREE.Vector3(-.09, .795, -.047), new THREE.Vector3(.09, 1.005, .081))
+      : c.box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)) : c.box.clone();
+    if(currentView.current.closeup && proportions?.species) {
+      const field=fantasyField(proportions);
+      for(const v of [box.min,box.max]) field.move(v).multiplyScalar(field.scale);
+    }
     if (c.man.visible) box.union(new THREE.Box3().setFromObject(c.man));
     const centre = box.getCenter(new THREE.Vector3());
     const r = box.getSize(new THREE.Vector3()).length() / 2 || 1;
@@ -161,9 +175,12 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
   useEffect(() => {
     const c = ctx.current;
     if (!c) return;
+    const preserveCamera = closeup !== undefined && !c.box.isEmpty();
+    c.fitScene=undefined;
     c.root.clear();
     c.box.makeEmpty();
     setInfo(null);
+    setLiveSize(undefined);
     onMeasured?.(null);
     setErr(null);
     if (!url) { frame(); return; }
@@ -171,8 +188,9 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
     setBusy(true);
     setPct(null);
     c.loader.load(url, (g: any) => {
-      if (!alive) return;
+      if (!alive) { if (closeup !== undefined) releasePortrait(g.scene); return; }
       const scene: THREE.Object3D = g.scene;
+      const targets = new Set<string>();
       let faces = 0;
       scene.traverse((o: any) => {
         if (COLLISION.test(o.name || '')) { o.userData.collision = true; o.visible = col; return; }
@@ -180,10 +198,12 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
           let inCol = false;
           o.traverseAncestors((a: any) => { if (a.userData.collision) inCol = true; });
           if (inCol) return;
+          Object.keys(o.morphTargetDictionary ?? {}).forEach(name => targets.add(name));
           const gi = o.geometry;
           faces += gi.index ? gi.index.count / 3 : gi.attributes.position.count / 3;
         }
       });
+      c.fitScene=g;
       c.root.add(scene);
       scene.updateMatrixWorld(true);
       const box = new THREE.Box3();
@@ -194,20 +214,38 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
         if (!inCol) box.expandByObject(o);
       });
       c.box.copy(box);
+      if(fitPreview) c.box.union(new THREE.Box3().setFromCenterAndSize(box.getCenter(new THREE.Vector3()),
+        new THREE.Vector3().fromArray(fitPreview.fit.size)));
       const size = box.getSize(new THREE.Vector3());
       c.gridH.position.y = box.min.y;
       c.man.position.set(box.min.x - 0.45, box.min.y + 1.75 / 2, box.getCenter(new THREE.Vector3()).z);
-      const m: Measured = { faces: Math.round(faces), size: [size.x, size.y, size.z] };
+      const m: Measured = { targets: [...targets], faces: Math.round(faces), size: [size.x, size.y, size.z] };
       setInfo(m);
       onMeasured?.(m);
       applyLook();
-      frame();
+      if (!preserveCamera) frame(currentView.current.view);
       setBusy(false);
     }, (e: ProgressEvent) => { if (alive && e.total) setPct(Math.round((100 * e.loaded) / e.total)); },
     (e: any) => { if (alive) { setErr(String(e?.message || e)); setBusy(false); } });
-    return () => { alive = false; };
+    return () => { alive = false; if (closeup !== undefined) releasePortrait(c.root); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
+
+  useFitPreview(ctx,info,fitPreview);
+  usePortrait(ctx,info,portrait,morphs,gaze,proportions);
+  useMotionPreview(ctx,info,motion,proportions,box=>{
+    const c=ctx.current;
+    //#GPT: preserve manual zoom as either metre-scale fantasy rig grows to three metres.
+    const framing=(b:THREE.Box3)=>Math.max(proportions?.species?1.12:1.90,b.max.y-b.min.y,
+      proportions?.species?(b.max.x-b.min.x)/Math.max(.9,c.cam.aspect*1.14):0);
+    const ratio=framing(box)/framing(c.box);
+    if(!currentView.current.closeup && ratio!==1) c.cam.position.sub(c.controls.target).multiplyScalar(ratio).add(c.controls.target);
+    const dy=(box.max.y-c.box.max.y)/2;
+    c.box.copy(box);
+    if(currentView.current.closeup) frame(currentView.current.view);
+    else { c.controls.target.y+=dy; c.cam.position.y+=dy; }
+    setLiveSize(box.getSize(new THREE.Vector3()).toArray());
+  });
 
   // the extras: the ones not loaded yet loaded, the ones gone taken out, each shown as asked
   const extrasKey = (extras || []).map((x) => `${x.url}|${x.visible ? 1 : 0}`).join('\n');
@@ -269,63 +307,8 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
   useEffect(() => { if (ctx.current) drawTag(ctx.current.tag, t('web.v_person_tag')); }, [t]);
   useEffect(applyLook, [grid, wire, col, person, light]);
 
-  // a group of the texture lit up on the model (Model materials: the row under the mouse); the textures made once per
-  // group and kept, the model's own map back when nothing is pointed at
-  const tintCache = useRef<{ url: string | null; labels: ImageData | null; made: Map<string, THREE.Texture> }>({ url: null, labels: null, made: new Map() });
-  useEffect(() => {
-    const c = ctx.current;
-    if (!c) return;
-    let alive = true;
-    const maps: { o: any; slot: any }[] = [];
-    c.root.traverse((o: any) => {
-      if (!o.isMesh || o.userData.collision) return;
-      for (const m of [o.userData.lit, o.userData.flat, o.material].flat().filter(Boolean)) {
-        if (m.map || m.userData?.origMap) maps.push({ o, slot: m });
-      }
-    });
-    const restore = () => { for (const { slot } of maps) if (slot.userData?.origMap) { slot.map = slot.userData.origMap; slot.needsUpdate = true; } };
-    if (!tint) { restore(); return; }
-    (async () => {
-      const tc = tintCache.current;
-      for (const { slot } of maps) {
-        const orig: THREE.Texture = slot.userData?.origMap || slot.map;
-        slot.userData = { ...slot.userData, origMap: orig };
-        const img: any = orig.image;
-        if (!img?.width) continue;
-        const W = img.width, H = img.height;
-        if (tc.url !== tint.labels || !tc.labels || tc.labels.width !== W) {
-          tc.url = tint.labels; tc.made.clear();
-          tc.labels = pixelsOf(await loadImg(tint.labels), W, H);
-        }
-        const key = `${orig.uuid}/${tint.group}`;
-        let tex = tc.made.get(key);
-        if (!tex) {
-          const base = pixelsOf(img, W, H), lab = tc.labels!.data, px = base.data;
-          const col = new THREE.Color(tint.color || '#ff8a3d');
-          const cr = col.r * 255, cg = col.g * 255, cb = col.b * 255;
-          for (let i = 0; i < px.length; i += 4) {
-            if (lab[i] === tint.group) {   // (the group: its own colours, brighter, a little of its tint)
-              px[i] = Math.min(255, px[i] * 0.75 + cr * 0.45); px[i + 1] = Math.min(255, px[i + 1] * 0.75 + cg * 0.45); px[i + 2] = Math.min(255, px[i + 2] * 0.75 + cb * 0.45);
-            } else {   // (the rest: dark and grey)
-              const g = (px[i] + px[i + 1] + px[i + 2]) / 3 * 0.25;
-              px[i] = g; px[i + 1] = g; px[i + 2] = g;
-            }
-          }
-          const cv = document.createElement('canvas');
-          cv.width = W; cv.height = H;
-          cv.getContext('2d')!.putImageData(base, 0, 0);
-          tex = new THREE.CanvasTexture(cv);
-          tex.flipY = orig.flipY; tex.colorSpace = orig.colorSpace; tex.wrapS = orig.wrapS; tex.wrapT = orig.wrapT;
-          tex.channel = orig.channel;
-          tc.made.set(key, tex);
-        }
-        if (!alive) return;
-        slot.map = tex; slot.needsUpdate = true;
-      }
-    })().catch(() => restore());
-    return () => { alive = false; };
-  }, [tint?.labels, tint?.group, tint?.color, info]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { frame(view); }, [view, person]); // eslint-disable-line react-hooks/exhaustive-deps
+  useViewerTint(ctx,tint,info);
+  useEffect(() => { frame(view); }, [view, person, closeup]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {   // F: the model in the frame again
     const onKey = (e: KeyboardEvent) => {
@@ -355,7 +338,8 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
       {info && (
         <div className="viewer-badge">
           <span>{info.faces.toLocaleString()}<em>{t('web.v_faces_unit')}</em></span>
-          <span>{fmt(info.size[0])} × {fmt(info.size[1])} × {fmt(info.size[2])}<em>{t('web.m')}</em></span>
+          <span>{(fitPreview ? info.size.map((x,i)=>THREE.MathUtils.lerp(x,fitPreview.fit.size[i],fitPreview.value))
+          :liveSize??info.size).map(fmt).join(' × ')}<em>{t('web.m')}</em></span>
         </div>
       )}
       {!url && empty && <Text className="viewer-empty">{empty}</Text>}

@@ -1,0 +1,25 @@
+config_version=5
+
+[application]
+config/name="SF3D Character Lab"
+run/main_scene="res://lab.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1320
+window/size/viewport_height=864
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[importer_defaults]
+scene={
+"animation/fps": 120.0,
+"animation/optimizer/enabled": false,
+"meshes/generate_lods": false
+}
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.048,0.062,0.088,1)

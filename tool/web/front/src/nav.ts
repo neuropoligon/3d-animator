@@ -27,6 +27,7 @@ export const SECTIONS: Section[] = [
   { id: 'character', key: 'web.sec_character', icon: IconUser, object: 'character', steps: [
     { id: 'overview', key: 'web.step_overview', about: 'web.about_char_overview' },
     { id: 'skeleton', key: 'ui.skeleton', about: 'web.about_char_skeleton' },
+    { id: 'body', key: 'web.body_title', about: 'web.body_about' },
     { id: 'shape', key: 'web.step_shape', about: 'web.about_char_shape' },
     { id: 'face', key: 'web.step_face', about: 'web.about_char_face' },
     { id: 'look', key: 'web.step_look', about: 'web.about_char_look' },

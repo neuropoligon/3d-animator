@@ -22,8 +22,9 @@ def _rgb(hex_or_rgb):
     return [float(x) / 255 for x in m[:3]] if len(m) >= 3 else [0.5, 0.5, 0.5]
 
 
+# //#GPT: include external canines in preview cache keys and saved sets.
 def _job(seed, iris, pupil, slit, sclera_yel, veins, per_side, missing, missing_rand, yellow, crooked, fangs, tongue_col,
-         eye_style, iris_size, t_height, t_volume, canines):
+         eye_style, iris_size, t_height, t_volume, canines, upper_tusks=0, lower_tusks=0):
     white, yel = [0.93, 0.91, 0.87], [0.95, 0.86, 0.55]
     sclera = [w + (y - w) * float(sclera_yel) for w, y in zip(white, yel)]
     return {"seed": int(seed or 0), "preview_glb": True,
@@ -31,7 +32,8 @@ def _job(seed, iris, pupil, slit, sclera_yel, veins, per_side, missing, missing_
                     "style": "anime" if eye_style == _t("face.anime") else "real", **({"iris_size": float(iris_size)} if iris_size else {})},
             "teeth": {"per_side": int(per_side), "missing": missing or "", "missing_random": float(missing_rand),
                       "yellow": float(yellow), "crooked": float(crooked), "fangs": float(fangs),
-                      "height": float(t_height), "volume": float(t_volume), "canines": bool(canines)},
+                      "height": float(t_height), "volume": float(t_volume), "canines": bool(canines),
+                      "upper_tusks": float(upper_tusks), "lower_tusks": float(lower_tusks)},
             "tongue": {"colour": _rgb(tongue_col)}}
 
 
@@ -75,13 +77,15 @@ def _run(cfg, job, out):
     yield "fail", "".join(log)[-1500:]
 
 
+# //#GPT: accept optional outer canines without changing previous callers.
 def generate(cfg, name, iris, pupil, slit, sclera_yel, veins, per_side, missing, missing_rand, yellow, crooked, fangs,
-             tongue_col, seed, eye_style=_t("face.realistic"), iris_size=0, t_height=1.0, t_volume=1.0, canines=True):
+             tongue_col, seed, eye_style=_t("face.realistic"), iris_size=0, t_height=1.0, t_volume=1.0, canines=True,
+             upper_tusks=0, lower_tusks=0):
     """The set saved to export/face_parts/<name>."""
     name = re.sub(r"[^\w.-]+", "_", (name or "face_parts").strip()) or "face_parts"
     out = Path(cfg["export_dir"]) / "face_parts" / name
     job = _job(seed, iris, pupil, slit, sclera_yel, veins, per_side, missing, missing_rand, yellow, crooked, fangs, tongue_col,
-               eye_style, iris_size, t_height, t_volume, canines)
+               eye_style, iris_size, t_height, t_volume, canines, upper_tusks, lower_tusks)
     for kind, info in _run(cfg, job, out):
         if kind == "fail":
             return _t("face.failed") + info, None, None, None

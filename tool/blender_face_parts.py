@@ -287,11 +287,15 @@ def arch(upper):
 
 tu, gu = arch(True)
 tl, gl = arch(False)
+# //#GPT: keep the external crowns independently skinnable by the mouth assembler.
+from blender_tusks import make_tusks
+outer = [float(T.get(key, 0)) if canines else 0. for key in ("upper_tusks", "lower_tusks")]
+ut, lt = [make_tusks(i == 0, val, missing, yellow, material) for i, val in enumerate(outer)]
 gap = 0.0007                                            # upper edge just in front of / over the lower one
-for o in (tu, gu):
+for o in (tu, gu, ut):
     if o:
         o.location = (0, -0.0006, gap)
-for o in (tl, gl):
+for o in (tl, gl, lt):
     if o:
         o.location = (0, 0.0006, -gap)
 
@@ -331,7 +335,7 @@ def export(objs, name):
 
 
 export(eyes, "eyes.glb")
-export([tu, tl, gu, gl], "teeth.glb")
+export([tu, tl, gu, gl, ut, lt], "teeth.glb")
 export([tongue], "tongue.glb")
 
 try:
@@ -350,17 +354,17 @@ for rot, en in (((math.radians(60), 0, math.radians(-30)), 3.0), ((math.radians(
     scene.collection.objects.link(s)
 # layout for the picture: eyes left, teeth (open) centre, tongue right
 eyes[0].location = (-0.07, 0, 0.0); eyes[1].location = (-0.07, 0.3, 0.0)   # one eye in the picture
-for o in (tu, gu):
+for o in (tu, gu, ut):
     if o:
         o.location = (0.0, o.location.y, 0.012)
-for o in (tl, gl):
+for o in (tl, gl, lt):
     if o:
         o.location = (0.0, o.location.y, -0.012)
 tongue.location = (0.075, 0, 0); tongue.rotation_euler = (math.radians(-25), 0, math.radians(55))   # shown three-quarter
 if job.get("preview_glb"):   # the editor's live view: the same layout in 3D, both eyes (the second above the first)
     keep = eyes[1].location.copy()
     eyes[1].location = (-0.07, 0, 2.6 * eye_r)
-    export([*eyes, tu, tl, gu, gl, tongue], "preview.glb")
+    export([*eyes, tu, tl, gu, gl, ut, lt, tongue], "preview.glb")
     eyes[1].location = keep
     print("FACE_PARTS_GLB", flush=True)   # the live view can show the 3D before the picture is rendered
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); scene.collection.objects.link(cam); scene.camera = cam
@@ -371,6 +375,6 @@ bpy.ops.render.render(write_still=True)
 
 info = {"eye_radius": eye_r, "arch_width": arch_w, "teeth_per_side": per, "teeth_upper": len(tu.data.polygons) if tu else 0,
         "missing": sorted(f"{a}{b}" for a, b in missing), "yellow": yellow, "crooked": crooked, "fangs": fangs,
-        "tongue_length": tlen, "files": ["eyes.glb", "teeth.glb", "tongue.glb", "preview.png"]}
+        "upper_tusks": outer[0], "lower_tusks": outer[1], "tongue_length": tlen, "files": ["eyes.glb", "teeth.glb", "tongue.glb", "preview.png"]}
 (OUT / "parts.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
 print("FACE_PARTS_OK", json.dumps(info), flush=True)

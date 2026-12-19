@@ -103,13 +103,15 @@ def magic_godot_task(value: str):
 EYE_STYLES = {"real": "face.realistic", "anime": "face.anime"}
 
 
+# //#GPT: pass external canine lengths to kit preview and save.
 def _args(p: dict) -> list:
     """The panel's settings in face_parts_ui's order (seed first: its live view's)."""
     return [int(p.get("seed", 1) or 0), p.get("iris", "#4d8033"), float(p.get("pupil", .42)), bool(p.get("slit")),
             float(p.get("sclera", 0)), float(p.get("veins", .35)), int(p.get("per_side", 7)), str(p.get("missing", "") or ""),
             float(p.get("missing_rand", 0)), float(p.get("yellow", .15)), float(p.get("crooked", .2)), float(p.get("fangs", 0)),
             p.get("tongue", "#b8545c"), _t(EYE_STYLES.get(p.get("eye_style"), "face.realistic")), float(p.get("iris_size", 0)),
-            float(p.get("t_height", 1)), float(p.get("t_volume", 1)), bool(p.get("canines", True))]
+            float(p.get("t_height", 1)), float(p.get("t_volume", 1)), bool(p.get("canines", True)),
+            float(p.get("upperTusks", 0)), float(p.get("lowerTusks", 0))]
 
 
 _preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face-preview")

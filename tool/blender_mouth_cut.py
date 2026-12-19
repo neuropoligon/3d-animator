@@ -1178,12 +1178,13 @@ for o in parts:
     o.matrix_world = Matrix.Translation(anchor) @ Matrix.Scale(s, 4) @ o.matrix_world
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 for o in parts:
-    on_jaw = o.name.startswith(("Teeth_Lower", "Gum_Lower", "Tongue"))
+    # //#GPT: external lower canines follow the lower arch and bypass internal penetration correction.
+    on_jaw = o.name.startswith(("Teeth_Lower", "Gum_Lower", "Tongue", "Tusk_Lower"))
     skin(o, lambda p, j=on_jaw: JAW_IN if j else 0.0)
 # push each row back until no vertex is in front of the skin (recessed chins, sloping lips); upper and lower apart,
 # so a recessed chin does not hide the upper teeth from the side
 groups = {"upper": [o for o in parts if o.name.startswith(("Teeth_Upper", "Gum_Upper"))],
-          "lower": [o for o in parts if not o.name.startswith(("Teeth_Upper", "Gum_Upper"))]}
+          "lower": [o for o in parts if not o.name.startswith(("Teeth_Upper", "Gum_Upper", "Tusk_"))]}
 pushed = {}
 # against the skin as rebuilt (the relaxed face mask sits a little inside the old lips: a gum behind the old skin
 # poked through the new lower lip) as well as the old one
@@ -1911,7 +1912,7 @@ for _ti, _t in enumerate(_tris):
         _n.normalize()
         if _bvh0.ray_cast((_a + _b + _c) / 3 + _n * W * 1e-4, _n, 6 * W)[0] is None:
             _outer.add(_ti)
-_inner = [cav] + list(parts)
+_inner = [cav] + [o for o in parts if not o.name.startswith("Tusk_")]
 _keys = ["Basis"] + [k.name for k in face.data.shape_keys.key_blocks[1:]]
 
 
