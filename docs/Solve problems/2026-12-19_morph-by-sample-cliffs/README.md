@@ -130,5 +130,5 @@ flowchart LR
 ## Для любопытных
 
 - Файлы: `tool/goblin_reference.py` (перенос образца), `tool/goblin_body.py` (`close_slits`), `tool/glb_fix.py` (`fill_holes`, параметры `where` и `two_sided`), `tool/skin_transition.py` (щели орка), `tool/tests/test_goblin_body.py`, `tool/lang/ru.json`, `tool/lang/en.json` (`web.body_reference`)
-- Коммиты: `c1791d5` — `fill_holes`: выбор дыр по месту и двусторонние заплатки. Правки самого морфа лежат в файлах конструктора, которого в git ещё нет
+- Коммиты: `c1791d5` — `fill_holes`: выбор дыр по месту и двусторонние заплатки; `0c81726` — конструктор персонажей целиком, вместе с правками морфа
 - Как повторить: тестовая копия `work/body_morph/fix_morph/bench_server.py <порт> [before]`, кадры `node work/body_morph/fix_morph/shots.mjs <порт> <папка> <метка>`, заломы `python work/body_morph/fix_morph/creases.py <glb> ref_muscular ref_young`, щели `python work/body_morph/fix_morph/holes.py <glb>`
