@@ -128,6 +128,11 @@
         <label><input type="checkbox" id="cBones" checked> {{af.bones}}</label>
       </div>
     </div>
+    <div class="box" id="weapBox" hidden>
+      <h3>{{af.weapons}}</h3>
+      <div class="row" id="weapList"></div>
+      <div class="note" id="weapNote">{{af.weapons_note}}</div>
+    </div>
     <div class="box">
       <h3>{{af.layers}} <span class="note" id="layCount"></span></h3>
       <div class="layers" id="layers"></div>
@@ -312,6 +317,7 @@ let lastPose = null, lastW = null, basePose = null;
 let scan = { bad: [], under: [], before: null };
 
 // ---------------------------------------------------------------- load
+const GMAT = new THREE.MeshBasicMaterial({ color: 0x7fb8ff, transparent: true, opacity: 0.22, depthWrite: false });   // the ghost's
 async function load() {
   let buf = await (await fetch(D.glb)).arrayBuffer();
   g = C.readGLB(buf);
@@ -338,8 +344,7 @@ async function load() {
   model.traverse((o) => flatA.push(o)); ghost.traverse((o) => flatB.push(o));
   const idx = new Map(flatA.map((o, i) => [o, i]));
   ghostOf = objOf.map((o) => (o ? flatB[idx.get(o)] : null));
-  const gmat = new THREE.MeshBasicMaterial({ color: 0x7fb8ff, transparent: true, opacity: 0.22, depthWrite: false });
-  ghost.traverse((o) => { if (o.isMesh) { o.material = gmat; o.renderOrder = 2; o.frustumCulled = false; } });
+  ghost.traverse((o) => { if (o.isMesh) { o.material = GMAT; o.renderOrder = 2; o.frustumCulled = false; } });
   scene.add(ghost);
   // the floor: where the soles are at rest (the skin's lowest point in its bind pose)
   floorY = rig.skin.ok ? rig.skin.floor : restFloor();
@@ -357,6 +362,100 @@ async function load() {
   $('msg').hidden = true;
   setClip(names.has(D.clip) ? D.clip : D.clips.find((c) => names.has(c.name))?.name);
   resize();
+  weapUi();
+}
+
+// ---------------------------------------------------------------- weapons in the hands (seen through a fix; not in the clip)
+// D.weapons: [{id, label, url, own}], ticked one by one, the ticks kept per character. The character's OWN weapon is
+// skinned to its skeleton: its meshes are bound to the model's bones by name (as the game wears it) and once more,
+// see-through, to the ghost's - so the ghost shows where the weapon was before the fixes. A standard one
+// ({bone, scale, grip, fit, ref_height}) is put by this character's own hand at rest, as in «Watch the clips»
+// (viewer_anim.html's fitPlace): a handle across the palm, a shield on the back of the forearm.
+const weapG = new THREE.Group(), weapGhostG = new THREE.Group(); scene.add(weapG, weapGhostG);
+const WEAP = {};   // id -> {parts: [on the model], ghosts: [on the ghost]}, once loaded
+const weapKey = 'sf3d.animfix.weapons.' + D.id;
+const weapTicks = () => [...document.querySelectorAll('#weapList input')].filter((c) => c.checked).map((c) => c.dataset.w);
+function weapShow() {
+  const on = new Set(weapTicks());
+  for (const [id, it] of Object.entries(WEAP)) for (const o of [...it.parts, ...it.ghosts]) o.visible = on.has(id);
+}
+function weapFit(item, bone, w) {   // the item's place under `bone`, the model standing at rest
+  const s = /Left/.test(w.bone) ? 'L' : 'R', at = (k) => (rig.sem[k + '_' + s] === undefined ? null : new THREE.Vector3(...rig.rest.pos[rig.sem[k + '_' + s]]));
+  const Hd = at('hand'), I = at('index1'), P = at('pinky1'), M = at('middle1'), E = at('forearm'), Th = at('thumb2') || at('thumb1');
+  if (!Hd || !I || !P || !M || !E) return false;
+  const span = I.distanceTo(P), across = I.clone().sub(P).normalize(), along = M.clone().sub(Hd).normalize();
+  const palm = along.clone().cross(across).normalize();
+  if (Th && palm.dot(Th.clone().sub(Hd)) < 0) palm.negate();   // the palm is on the thumb's side
+  let X, Y, Z, O;
+  if (w.fit === 'grip') {
+    Y = across; X = along.clone().addScaledVector(Y, -along.dot(Y)).normalize(); Z = X.clone().cross(Y);
+    O = I.clone().add(P).multiplyScalar(.5).addScaledVector(palm, .45 * span);
+  } else {
+    Y = Hd.clone().sub(E).normalize(); Z = palm.clone().negate().addScaledVector(Y, palm.dot(Y)).normalize(); X = Y.clone().cross(Z);
+    O = E.clone().lerp(Hd, .55).addScaledVector(Z, .9 * span);
+  }
+  const k = w.scale * (w.ref_height ? H / w.ref_height : 1), R = new THREE.Matrix4().makeBasis(X, Y, Z);
+  const grip = new THREE.Vector3(...w.grip).multiplyScalar(k).applyMatrix4(R);
+  const W = new THREE.Matrix4().compose(O.sub(grip), new THREE.Quaternion().setFromRotationMatrix(R), new THREE.Vector3(k, k, k));
+  putPose(objOf, rig.restLocals()); model.updateMatrixWorld(true);   // (the bone's own frame at rest; show() poses the model again)
+  new THREE.Matrix4().copy(bone.matrixWorld).invert().multiply(W).decompose(item.position, item.quaternion, item.scale);
+  return true;
+}
+async function weapLoad(w) {
+  const gltf = await new GLTFLoader().loadAsync(w.url);
+  const it = { parts: [], ghosts: [] };
+  if (w.own) {
+    const names = (root) => { const m = new Map(); root.traverse((o) => { if (o.isBone && !m.has(o.name)) m.set(o.name, o); }); return m; };
+    const mb = names(model), gb = names(ghost), meshes = [];
+    gltf.scene.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o); });
+    for (const sm of meshes) {
+      const bn = sm.skeleton.bones.map((b) => b.name);
+      if (bn.some((n) => !mb.has(n) || !gb.has(n))) throw new Error(T('af.weapons_other_rig'));
+      for (const [map, grp, list, mat] of [[mb, weapG, it.parts, sm.material], [gb, weapGhostG, it.ghosts, GMAT]]) {
+        const m = new THREE.SkinnedMesh(sm.geometry, mat);
+        m.bind(new THREE.Skeleton(bn.map((n) => map.get(n)), sm.skeleton.boneInverses.map((x) => x.clone())), sm.bindMatrix);
+        m.frustumCulled = false; if (mat === GMAT) m.renderOrder = 2;
+        grp.add(m); list.push(m);
+      }
+    }
+    if (!meshes.length) throw new Error(T('af.weapons_other_rig'));
+  } else {
+    const item = gltf.scene, drop = [];
+    item.traverse((o) => { if (o.isMesh && /col/i.test(o.name)) drop.push(o); else if (o.isMesh) o.frustumCulled = false; });
+    drop.forEach((o) => o.parent.remove(o));   // (the item's collision proxy)
+    const j = rig.sem[(w.bone.endsWith('ForeArm') ? 'forearm_' : 'hand_') + (/Left/.test(w.bone) ? 'L' : 'R')];
+    if (j === undefined || !objOf[j] || !ghostOf[j] || !weapFit(item, objOf[j], w)) throw new Error(T('af.weapons_no_hand'));
+    const gi = item.clone(true);
+    gi.traverse((o) => { if (o.isMesh) { o.material = GMAT; o.renderOrder = 2; } });
+    objOf[j].add(item); ghostOf[j].add(gi);
+    it.parts.push(item); it.ghosts.push(gi);
+  }
+  return it;
+}
+async function weapPick(box) {
+  const w = (D.weapons || []).find((x) => x.id === box.dataset.w);
+  if (box.checked && w && !WEAP[w.id] && !box.disabled) {
+    box.disabled = true;
+    try { WEAP[w.id] = await weapLoad(w); }
+    catch (e) { box.checked = false; $('weapNote').textContent = T('af.weapons_failed', w.label, e.message); console.error(e); }
+    box.disabled = false;
+  }
+  weapShow(); if (clip) show();
+}
+function weapUi() {
+  const list = D.weapons || [];
+  $('weapBox').hidden = !list.length;
+  let was = []; try { was = JSON.parse(localStorage.getItem(weapKey) || '[]'); } catch (e) { was = []; }
+  for (const w of list) {
+    const lab = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox'; box.dataset.w = w.id; box.checked = was.includes(w.id);
+    lab.append(box, ' ' + w.label); $('weapList').appendChild(lab);
+    box.addEventListener('change', () => {
+      try { localStorage.setItem(weapKey, JSON.stringify(weapTicks())); } catch (e) { /* (no storage: the ticks last this visit) */ }
+      weapPick(box);
+    });
+    if (box.checked) weapPick(box);
+  }
 }
 function restFloor() {
   let lo = Infinity; const v = new THREE.Vector3();
@@ -411,6 +510,7 @@ function show() {   // the current frame: the model with the layers, the ghost w
   putPose(objOf, lastPose);
   ghost.visible = $('cGhost').checked && layers().some((L) => C.weight(L, frame) > 0);
   if (ghost.visible) putPose(ghostOf, basePose);
+  weapGhostG.visible = ghost.visible;
   model.updateMatrixWorld(true); ghost.updateMatrixWorld(true);
   placeMarkers();
   if (!tc.dragging) placeProxy();
@@ -423,7 +523,8 @@ function show() {   // the current frame: the model with the layers, the ghost w
 
 // ---------------------------------------------------------------- markers: joints, sticks, IK handles
 const FINGER = /(Thumb|Index|Middle|Ring|Pinky|Little)/i;
-const FACE = /(lip|Jaw|Eye|brow|lid|Tongue|teeth|cheek|nose|ear)/i;
+const FACE = /(lip|Jaw|Eye|brow|lid|Tongue|teeth|cheek|nose)/i;
+const EAR = /(?<![a-z])ear|Ear/;   // (its own word only: with «i» it caught «ForeArm» and the elbow hid with the face)
 let marks = [], sticks, handles = {};
 const sphere = new THREE.SphereGeometry(1, 14, 10);
 const octa = new THREE.OctahedronGeometry(1);
@@ -433,7 +534,7 @@ function buildMarkers() {
   for (const j of rig.joints) {
     const nm = rig.names[j];
     const m = new THREE.Mesh(sphere, markMat(0xe8e2d6));
-    m.renderOrder = 10; m.userData = { joint: j, finger: FINGER.test(nm), face: FACE.test(nm) };
+    m.renderOrder = 10; m.userData = { joint: j, finger: FINGER.test(nm), face: FACE.test(nm) || EAR.test(nm) };
     m.scale.setScalar((m.userData.finger || m.userData.face ? 0.0055 : 0.0105) * H);
     overlay.add(m); marks.push(m);
   }

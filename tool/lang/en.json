@@ -5241,5 +5241,10 @@
  "web.guide_adjust": "Review length and clearance in this pose",
  "web.guide_none": "No estimate available",
  "web.guide_approx": "{0} poses sampled",
- "web.imp_log_fingers_paint": "Painting the new fingers: skin, wrinkles, nails"
+ "web.imp_log_fingers_paint": "Painting the new fingers: skin, wrinkles, nails",
+ "af.weapons": "Weapons in hand",
+ "af.weapons_note": "For the view only: the clip holds no weapon. On the ghost it is where it was before the fixes.",
+ "af.weapons_failed": "{}: could not be shown — {}",
+ "af.weapons_other_rig": "the weapon was made for another skeleton",
+ "af.weapons_no_hand": "the skeleton has no hand with fingers"
 }

@@ -42,6 +42,64 @@ def mount(app, allowed, char, tasks=None, Task=None):
             raise HTTPException(404, _t("cc.none"))
         return Path(allowed(str(p)))
 
+    def weapons(cid: str) -> list:
+        """What the character can hold while a clip is fixed: its OWN weapons first (export/.../weapons/<item>.glb, skinned
+        to its skeleton - the page binds them to the model's bones, so they sit as in the game), then the viewer's
+        standard sword / shield / two-hander for the kinds it has none of, put by its own hand (fbxanim's goblin presets).
+        [{id, label, url, own}] + for a standard one {bone, scale, grip, fit, ref_height}."""
+        import fbxanim as FA
+        import wear_files as WF
+        from glbfix import set_metallic
+        tx = i18n.catalog()
+        out, have = [], set()
+        try:
+            r = rigged(cid)
+        except HTTPException:
+            return out
+        for item, glb, fit in WF.items_in(r.parent):
+            if glb is None or glb.parent.name != "weapons":
+                continue
+            style = ""
+            try:
+                style = (json.loads(fit.read_text(encoding="utf-8")).get("procedural") or {}).get("style") or "" if fit else ""
+            except (OSError, ValueError):
+                pass
+            label = tx.get("ag.style_" + style) or item
+            if style.startswith("shield_") and label != item:
+                label = f"{_t('ag.held_shield')}: {label.lower()}"
+            have.add("shield" if style.startswith("shield_") else style.replace("weapon_", ""))
+            try:
+                out.append({"id": item, "label": label, "url": "/file=" + Path(allowed(str(glb))).as_posix(), "own": True})
+            except HTTPException:
+                continue
+        seen = {}
+        for w in out:   # (two of one kind: told apart by their file names)
+            seen[w["label"]] = seen.get(w["label"], 0) + 1
+        for w in out:
+            if seen[w["label"]] > 1:
+                w["label"] = f"{w['label']} ({w['id']})"
+        sets = FA.WEAPON_SETS
+        std = (("sword", "ag.style_weapon_sword", sets[_t("anim.goblin_sword_and_shield")][0]),
+               ("shield", "ag.held_shield", sets[_t("anim.goblin_sword_and_shield")][1]),
+               ("greatsword", "ag.style_weapon_greatsword", sets[_t("anim.goblin_two_handed_sword")][0]))
+        for wid, key, p in std:
+            src = None if wid in have else FA._weapon_glb(p["model"])
+            if src is None:
+                continue
+            try:
+                tmp = AF._work() / "weapons" / f"{p['model']}.glb"
+                if not tmp.exists() or tmp.stat().st_mtime < src.stat().st_mtime:
+                    tmp.parent.mkdir(parents=True, exist_ok=True)
+                    tmp.write_bytes(src.read_bytes())
+                    set_metallic(tmp, 0.25, 0.85)   # (the item GLBs lack metallicFactor: a mirror otherwise)
+                    tmp.write_bytes(FA.shrink_glb(tmp, 512))
+                out.append({"id": "std_" + wid, "label": _t(key), "url": "/file=" + Path(allowed(str(tmp))).as_posix(), "own": False,
+                            "bone": p["bone"], "scale": p["scale"], "grip": p["grip"], "ref_height": 1.0,
+                            "fit": "forearm" if p["bone"].endswith("ForeArm") else "grip"})
+            except Exception:  # noqa: BLE001  (a broken item file: the clip opens without that weapon)
+                continue
+        return out
+
     def page(cid: str, kind: str, clip: str) -> str:
         src = src_of(cid, kind)
         st = AF.state(src)
@@ -52,7 +110,7 @@ def mount(app, allowed, char, tasks=None, Task=None):
                 "time": {n: e["time"] for n, e in st.items() if e.get("time")},
                 "baked": {n: e["baked"] for n, e in st.items() if e.get("baked") is not None},
                 "baked_time": {n: e["baked_time"] for n, e in st.items() if e.get("baked") is not None},
-                "fist": AF.fist_of(src) or None, "game": AF.load(src).get("game") or "",
+                "fist": AF.fist_of(src) or None, "game": AF.load(src).get("game") or "", "weapons": weapons(cid),
                 "core": "/editor/animfix/core.mjs", "api": "/api/animfix",
                 "tx": {k: v for k, v in i18n.catalog().items() if k.startswith("af.")}}
         text = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
