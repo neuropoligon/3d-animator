@@ -6,7 +6,7 @@
   "status": "solved",
   "date": "2026-12-19",
   "sessions": [{"name": "Морф по образцу: шипы, разрывы, кисти", "id": ""}],
-  "commits": [],
+  "commits": ["c1791d5"],
   "tags": ["morph", "character-constructor", "mesh-repair"],
   "video": {
     "potential": 4,
