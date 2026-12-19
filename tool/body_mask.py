@@ -218,6 +218,45 @@ def body_mask(body, pieces, share=.5, reach=.1, through=.1, thin=.04, around=.12
     return [list(x) for x in sorted(out)]
 
 
+def seen_kept(body, pieces, keys, deg=60, rays=24):
+    """keys without the skin seen from outside past the pieces - at a rim, down a bracer's opening, through a cuirass's
+    side gap or an eye hole: a ray along its normal or within deg of it (two rings, deg/2 and deg) gets out without
+    meeting the pieces or the body. Hidden, it showed as a hole from such an angle (the user, 2026-12-19: a goblin's
+    bracers and cuirass from Tripo). blender_knife_fit's own seen_kept (25 deg) made shared.
+    -> (keys kept, how many given back); entries of six (a vertex moved, not hidden) stay."""
+    pt, bt = _bvh(pieces), _bvh(body)
+    pts = [o.matrix_world @ v.co for o in pieces for v in o.data.vertices]
+    if not pts:
+        return list(keys), 0
+    size = (Vector([max(p[i] for p in pts) for i in range(3)]) - Vector([min(p[i] for p in pts) for i in range(3)])).length
+    zs = [(o.matrix_world @ v.co).z for o in body for v in o.data.vertices]
+    H = (max(zs) - min(zs)) if zs else size
+    reach = 1.5 * size
+    hid = {tuple(k) for k in keys if len(k) == 3}
+    gone = set()
+    for o in body:
+        W, N = o.matrix_world, o.matrix_world.to_3x3().inverted().transposed()
+        for v in o.data.vertices:
+            c = v.co
+            k = (round(c.x * 1000), round(c.z * 1000), round(-c.y * 1000))
+            if k not in hid or k in gone:
+                continue
+            p, n = W @ c, (N @ v.normal).normalized()
+            t1 = n.orthogonal().normalized()
+            t2 = n.cross(t1)
+            dirs = [n]
+            for i in range(rays):
+                a = 2 * math.pi * i / rays
+                th = math.radians(deg) * (.5 + .5 * (i % 2))
+                dirs.append((n * math.cos(th) + (t1 * math.cos(a) + t2 * math.sin(a)) * math.sin(th)).normalized())
+            o0 = p + n * 1e-4 * H
+            for d in dirs:
+                if pt.ray_cast(o0, d, reach)[0] is None and bt.ray_cast(o0 + d * 2e-3 * H, d, reach)[0] is None:
+                    gone.add(k)
+                    break
+    return [k for k in keys if not (len(k) == 3 and tuple(k) in gone)], len(gone)
+
+
 def ears(body, bones, centre, radius, zlo, zhi, out=1.3, share=.5):
     """What sticks out of the head sideways (a goblin's or an elf's ears), to go under a helmet with the head even where
     the helmet does not reach (a kettle hat's brim is above them): the body's vertices moving mostly with the head's

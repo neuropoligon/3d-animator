@@ -6912,6 +6912,7 @@ function wearBootGuess(parts, box) {
 }
 const wearItem = (name) => name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'item';
 async function wearLoad(buf, name, state, keepPart = false, ready = false) {
+  wearMaskApply(null);   // (the body whole for a new piece: the last one's mask stayed on, its torso cut away - 2026-12-19)
   const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, rej));
   gltf.scene.updateMatrixWorld(true);
   const parts = [];

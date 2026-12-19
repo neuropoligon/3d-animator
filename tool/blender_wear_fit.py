@@ -949,8 +949,16 @@ for pl in job["placements"]:
 bpy.data.objects.remove(src, do_unlink=True)
 
 if job.get("mask"):   # what of the body the pieces hide (the game takes it away while they are on: body_mask.py)
-    from body_mask import body_mask
-    keys = {tuple(x) for x in body_mask(body, pieces)}
+    from body_mask import body_mask, seen_kept
+    # only what it really covers, as the procedural pieces and the knife have it (cover=30: the piece over the skin
+    # also turned 30 deg each way; erode=1: a ring back at the edge), and none of the skin seen past it from outside -
+    # with the old defaults a finished piece took the skin at its rims and in its side gaps: holes down a bracer's
+    # opening and under a cuirass's arm, seen from an angle (the user, 2026-12-19)
+    MASK_SEEN_DEG = float(job.get("mask_seen_deg", 60))
+    keys, seen_back = seen_kept(body, pieces, body_mask(body, pieces, cover=30, erode=1), MASK_SEEN_DEG)
+    keys = {tuple(x) for x in keys}
+    for o in pieces:
+        report.setdefault(o.name, {})["mask_seen_kept"] = seen_back
     if job.get("mask_keep") and Path(job["mask_keep"]).exists():
         keys |= {tuple(x) for x in json.loads(Path(job["mask_keep"]).read_text(encoding="utf-8"))}
     keys |= head_keys   # (a closed helmet: the head under it out of the face - HEAD_HIDE)
