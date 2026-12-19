@@ -216,9 +216,12 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
                 continue
             cut = hulls[0]
             nf = len(cut.data.polygons)
-            if nf > 160000:   # (the hand's volume from its grid: dense - thinned, its shape kept, before the cut)
+            # (the hand's volume from its grid: dense - thinned, its shape kept, before the cut; for fingers built anew
+            # it is a few plain slopes, most of them inside the new fingers)
+            lim = int(opt.get("cutfaces", 40000 if "nf_V" in z.files else 160000))
+            if nf > lim:
                 dm = cut.modifiers.new("d", "DECIMATE")
-                dm.ratio = 160000 / nf
+                dm.ratio = lim / nf
                 bpy.ops.object.select_all(action="DESELECT")
                 bpy.context.view_layer.objects.active = cut
                 cut.select_set(True)
@@ -337,6 +340,112 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
             sb.to_mesh(me)
         sb.free()
     src_bm.free()
+    # ---- the fingers built anew (finger_build.py, nf_*): the cut took the old ones off the hand - each hand's new
+    # fingers (closed, reaching into the palm) are joined to it (Boolean union: the seam is where they come out of the
+    # hand); a union that goes wrong leaves them as closed pieces of their own standing in the hand. Their faces carry
+    # their place on the finger in the unwrap for now (u: finger * 1000 + row, v: column) - the tiles are laid below
+    new_mat, union = None, None
+    if "nf_V" in z.files and len(z["nf_V"]):
+        new_mat = bpy.data.materials.new("finger_new")
+        uvname = me.uv_layers.active.name if me.uv_layers.active else "UVMap"
+        NV, NF, NC, NOF = z["nf_V"], z["nf_F"], z["nf_C"], z["nf_of"]
+        union = {"joined": 0, "apart": 0}
+        for h in sorted(set(int(x) for x in z["nf_hand"])):
+            fsel = np.nonzero(z["nf_hand"][NOF] == h)[0]
+            used = np.unique(NF[fsel][NF[fsel] >= 0])
+            remap = -np.ones(len(NV), np.int64)
+            remap[used] = np.arange(len(used))
+            m_ = bpy.data.meshes.new(f"fingers_{h}")
+            m_.from_pydata([tuple(gl(p)) for p in NV[used]], [], [tuple(int(remap[i]) for i in f if i >= 0) for f in NF[fsel]])
+            m_.update()
+            uv_ = m_.uv_layers.new(name=uvname)
+            for pi_, pg in enumerate(m_.polygons):
+                fi = int(fsel[pi_])
+                for c_, li in enumerate(pg.loop_indices):
+                    uv_.data[li].uv = (float(NOF[fi]) * 1000.0 + float(NC[fi][c_][0]), float(NC[fi][c_][1]))
+            m_.materials.append(new_mat)
+            for pg in m_.polygons:
+                pg.use_smooth = True
+            o_ = bpy.data.objects.new(m_.name, m_)
+            sc.collection.objects.link(o_)
+            keep_ = ob.data.copy()
+            n_body = len(ob.data.polygons)
+            good = False
+            if opt.get("union", "1") != "0":
+                try:
+                    boolean(ob, o_, "UNION", hole=bool(open_edges))
+                    si = next((i for i, s_ in enumerate(ob.material_slots) if s_.material == new_mat), None)
+                    n_new = sum(1 for pg in ob.data.polygons if pg.material_index == si) if si is not None else 0
+                    n_old = len(ob.data.polygons) - n_new
+                    good = n_new > 0.3 * len(fsel) and n_old > 0.6 * n_body
+                except RuntimeError:
+                    good = False
+            if good:
+                bpy.data.meshes.remove(keep_)
+                bpy.data.objects.remove(o_)
+                union["joined"] += 1
+            else:   # (as it was before the union, the fingers' own closed pieces put in)
+                broken = ob.data
+                ob.data = keep_
+                bpy.data.meshes.remove(broken)
+                bpy.ops.object.select_all(action="DESELECT")
+                o_.select_set(True)
+                ob.select_set(True)
+                bpy.context.view_layer.objects.active = ob
+                bpy.ops.object.join()
+                union["apart"] += 1
+        me = ob.data
+        slot = next((i for i, s_ in enumerate(ob.material_slots) if s_.material == wall_mat), None)
+    new_slot = next((i for i, s_ in enumerate(ob.material_slots) if new_mat is not None and s_.material == new_mat), None)
+    blended, folds_left = 0, 0
+    if new_slot is not None and opt.get("blend", "1") != "0":
+        # where a new finger comes out of the hand (the seam between its faces, the cut's walls and the old skin) the
+        # surface is evened out: the cut's walls (the slopes between and behind the fingers - a grid's surface, thinned
+        # and cut again: crumpled) and the points within half of a finger's radius of the seam relaxed, the nearer the
+        # seam the more - the cut's edge on the old skin and the finger's root run into each other, no step, no torn rim
+        jb = bmesh.new()
+        jb.from_mesh(me)
+        sc_ = max(mw.to_scale())
+        r_f = float(np.mean(z["nf_dV"])) * int(z["nf_nth"]) / (2 * math.pi)
+        bmesh.ops.dissolve_degenerate(jb, dist=0.012 * r_f / sc_, edges=jb.edges)
+        bmesh.ops.triangulate(jb, faces=[f for f in jb.faces if len(f.verts) > 3])
+        kind = lambda f: 2 if f.material_index == new_slot else 1 if f.material_index == slot else 0  # noqa: E731
+        seam = [v for v in jb.verts if len({kind(f) for f in v.link_faces}) > 1]
+        if seam:
+            kd = KDTree(len(seam))
+            for i, v in enumerate(seam):
+                kd.insert(v.co, i)
+            kd.balance()
+            rad = float(opt.get("blend_r", 0.5)) * r_f / sc_
+            reg, wts = [], []
+            for v in jb.verts:
+                _, _, dist = kd.find(v.co)
+                on_wall = all(kind(f) == 1 for f in v.link_faces)
+                if dist < rad or on_wall:
+                    q = 1.0 if on_wall else 1 - dist / rad
+                    reg.append(v)
+                    wts.append(q * q * (3 - 2 * q))
+            for _ in range(int(opt.get("blend_n", 24))):
+                before = [v.co.copy() for v in reg]
+                bmesh.ops.smooth_vert(jb, verts=reg, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+                for v, b0, wi in zip(reg, before, wts):
+                    v.co = b0 + wi * (v.co - b0)
+            blended = len(reg)
+            # (what is still folded there - two faces turning over 70 degrees on their edge: the Boolean's slivers
+            # where a slope, a finger and the old skin meet in one corner - relaxed on, a ring round it too)
+            in_reg = set(reg)
+            cos_f = math.cos(math.radians(float(opt.get("blend_fold", 70))))
+            for _ in range(16):
+                jb.normal_update()
+                bad = {v for e in jb.edges if len(e.link_faces) == 2 and e.verts[0] in in_reg and e.verts[1] in in_reg
+                       and e.link_faces[0].normal.dot(e.link_faces[1].normal) < cos_f for v in e.verts}
+                if not bad:
+                    break
+                bad |= {e.other_vert(v) for v in bad for e in v.link_edges if e.other_vert(v) in in_reg}
+                bmesh.ops.smooth_vert(jb, verts=list(bad), factor=0.6, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+            folds_left = len(bad)
+        jb.to_mesh(me)
+        jb.free()
     if slot is not None and "piece_V" in z.files:   # (the tubes' walls are curved: shaded smooth, not in facets)
         for pg in me.polygons:
             if pg.material_index == slot:
@@ -359,7 +468,8 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
     bm.faces.ensure_lookup_table()
     uvl = bm.loops.layers.uv.active
     walls = [f for f in bm.faces if slot is not None and f.material_index == slot]
-    rest = [f for f in bm.faces if slot is None or f.material_index != slot]
+    newf = [f for f in bm.faces if new_slot is not None and f.material_index == new_slot]
+    rest = [f for f in bm.faces if (slot is None or f.material_index != slot) and (new_slot is None or f.material_index != new_slot)]
     T3 = np.array([[l[uvl].uv[:] for l in f.loops] for f in rest], float)   # (k, 3, 2)
     P3 = np.array([[(mw @ l.vert.co)[:] for l in f.loops] for f in rest], float)
     a3 = 0.5 * np.linalg.norm(np.cross(P3[:, 1] - P3[:, 0], P3[:, 2] - P3[:, 0]), axis=1)
@@ -442,6 +552,71 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
                 du, dv = dv, du
             l[uvl].uv = (((x0 + 1) * cell + du) / W_, ((y0 + 1) * cell + dv) / H_)
         placed += 1
+    # ---- the new fingers' unwrap: by the finger's own grid (along it x round it), in tiles laid where the atlas is
+    # empty - the back of a finger whole and its palm side in two halves if they fit, else cut in two again and again
+    # (at a row or a column of the grid), at last made smaller
+    tiles_out, tiles_lost = [], 0
+    if newf:
+        NU, NROWS, NDV, NFIRST = z["nf_U"], z["nf_rows"], z["nf_dV"], z["nf_first"]
+        nth = int(z["nf_nth"])
+        D_f = D * float(opt.get("fingerdens", float(z["nf_dens"])))
+
+        def place(k, i0, i1, j0, j1, dens, depth=0):
+            wu, wv = (NU[k][i1] - NU[k][i0]) * dens, (j1 - j0) * NDV[k] * dens
+            w_c, h_c = int(math.ceil(wu / cell)) + 2, int(math.ceil(wv / cell)) + 2
+            for turn in (False, True):
+                at = spot(*((w_c, h_c) if turn else (h_c, w_c)))
+                if at:
+                    y0, x0 = at
+                    hh, ww = (w_c, h_c) if turn else (h_c, w_c)
+                    occ[max(0, y0 - 1): y0 + hh + 1, max(0, x0 - 1): x0 + ww + 1] = True
+                    tiles_out.append({"finger": k, "i0": i0, "i1": i1, "j0": j0, "j1": j1, "x": x0, "y": y0, "turn": turn, "dens": dens})
+                    return 0
+            if wu >= wv and i1 - i0 >= 8:
+                m = (i0 + i1) // 2
+                return place(k, i0, m, j0, j1, dens, depth + 1) + place(k, m, i1, j0, j1, dens, depth + 1)
+            if j1 - j0 >= 4:
+                m = (j0 + j1) // 2
+                return place(k, i0, i1, j0, m, dens, depth + 1) + place(k, i0, i1, m, j1, dens, depth + 1)
+            if i1 - i0 >= 8:
+                m = (i0 + i1) // 2
+                return place(k, i0, m, j0, j1, dens, depth + 1) + place(k, m, i1, j0, j1, dens, depth + 1)
+            if dens > 0.45 * D_f:
+                return place(k, i0, i1, j0, j1, dens * 0.8, depth + 1)
+            return 1
+        q4 = nth // 4
+        for k in range(len(NROWS)):
+            i0, i1 = int(NFIRST[k]), int(NROWS[k]) - 1
+            for j0, j1 in ((q4, nth - q4), (0, q4), (nth - q4, nth)):
+                tiles_lost += place(k, i0, i1, j0, j1, D_f)
+        by_f = collections.defaultdict(list)
+        for t_ in tiles_out:
+            by_f[t_["finger"]].append(t_)
+        for f in newf:
+            pr = [(l, l[uvl].uv.x, l[uvl].uv.y) for l in f.loops]
+            k = int((pr[0][1] + 100.0) // 1000.0)
+            i0, i1 = int(NFIRST[k]), int(NROWS[k]) - 1
+            rc = [(min(max(u_ - 1000.0 * k, i0), i1), min(max(v_, 0.0), float(nth))) for _, u_, v_ in pr]
+            cr, cc = sum(x[0] for x in rc) / len(rc), sum(x[1] for x in rc) / len(rc)
+            t_ = next((t for t in by_f[k] if t["i0"] <= cr <= t["i1"] and t["j0"] <= cc <= t["j1"]), None)
+            if t_ is None:   # (a tile that found no room: its faces on one texel of the finger's first tile, if any)
+                t_ = by_f[k][0] if by_f[k] else None
+                if t_ is None:
+                    continue
+                rc = [(t_["i0"], t_["j0"])] * len(rc)
+            u0, v0 = NU[k][t_["i0"]], t_["j0"] * NDV[k]
+            for (l, _, _), (r_, c_) in zip(pr, rc):
+                r_ = min(max(r_, t_["i0"]), t_["i1"])
+                c_ = min(max(c_, t_["j0"]), t_["j1"])
+                lo_ = min(int(r_), int(NROWS[k]) - 2)
+                du = (NU[k][lo_] + (NU[k][lo_ + 1] - NU[k][lo_]) * (r_ - lo_) - u0) * t_["dens"]
+                dv = (c_ * NDV[k] - v0) * t_["dens"]
+                if t_["turn"]:
+                    du, dv = dv, du
+                l[uvl].uv = (((t_["x"] + 1) * cell + du) / W_, ((t_["y"] + 1) * cell + dv) / H_)
+        if opt.get("tiles"):
+            with open(opt["tiles"], "w", encoding="utf-8") as fh:
+                json.dump({"cell": cell, "W": W_, "H": H_, "px_per_unit": D, "tiles": tiles_out, "lost": tiles_lost}, fh)
     # ---- the fingers rounded (model_improve.finger_rounds): past the farthest web the slots part every finger from the
     # next, so each finger is a piece of the surface of its own there. A piece along the hand, about a finger wide (not
     # two fingers stuck together, not a thumb pointing elsewhere) is evened out: along its own axis in slices, each
@@ -736,11 +911,18 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
         f.material_index = keep_mat
     cen = np.array([(lambda c: (c.x, c.z, -c.y))(mw @ f.calc_center_median()) for f in walls], float).reshape(-1, 3)
     np.save(opt.get("walls", out + ".walls.npy"), cen)
+    newf = [f for f in bm.faces if new_slot is not None and f.material_index == new_slot]
+    for f in newf:
+        f.material_index = keep_mat
+    if new_slot is not None and opt.get("newf"):
+        np.save(opt["newf"], np.array([(lambda c: (c.x, c.z, -c.y))(mw @ f.calc_center_median()) for f in newf], float).reshape(-1, 3))
     bm.to_mesh(me)
     bm.free()
-    if slot is not None:
-        ob.active_material_index = slot
-        bpy.ops.object.material_slot_remove()
+    for mat_ in (wall_mat, new_mat):   # (the marking materials out of the file)
+        si = next((i for i, s_ in enumerate(ob.material_slots) if mat_ is not None and s_.material == mat_), None)
+        if si is not None:
+            ob.active_material_index = si
+            bpy.ops.object.material_slot_remove()
     # (the normals from the surface as it is now: the file's own ones were for the mitten)
     try:
         bpy.ops.mesh.customdata_custom_splitnormals_clear()
@@ -749,7 +931,9 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
     for p_ in me.polygons:
         p_.use_smooth = True
     info["fingers"] = {"wall_faces": len(walls), "islands": placed, "of": len(pieces), "shrunk": shrunk, "lost_loops": lost,
-                       "px_per_unit": round(D, 1), "open_edges": open_edges, "junk_walls": junk, "grazing_walls": grazed, "pieces_left_out": bad_pieces, "pieces_turned": turned_pieces, "pieces_open": open_pieces, "cuts_undone": undone, "round": rnd, "knuckles": kn, "seconds": round(time.time() - t, 1)}
+                       "px_per_unit": round(D, 1), "open_edges": open_edges, "junk_walls": junk, "grazing_walls": grazed, "pieces_left_out": bad_pieces, "pieces_turned": turned_pieces, "pieces_open": open_pieces, "cuts_undone": undone, "round": rnd, "knuckles": kn,
+                       "new_fingers": None if union is None else {**union, "faces": len(newf), "tiles": len(tiles_out), "tiles_lost": tiles_lost, "blended": blended, "folds_left": folds_left, "all_faces": len(me.polygons)},
+                       "seconds": round(time.time() - t, 1)}
 
 if "bake" in opt:   # ---- D
     t = time.time()

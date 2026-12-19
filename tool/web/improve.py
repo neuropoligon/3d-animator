@@ -176,7 +176,8 @@ def status(cat: str, stem: str) -> dict:
 def _logger(task, lines):
     names = {"A": "web.imp_log_project", "D": "web.imp_log_relief", "C/D": "web.imp_log_blender", "brush": "web.imp_log_brush",
              "matte": "web.imp_log_matte",
-             "A (for the render)": "web.imp_log_project", "fingers": "web.imp_log_fingers", "fingers fill": "web.imp_log_fingers_fill"}
+             "A (for the render)": "web.imp_log_project", "fingers": "web.imp_log_fingers", "fingers fill": "web.imp_log_fingers_fill",
+             "fingers paint": "web.imp_log_fingers_paint"}
 
     def say(msg):
         from i18n import t as _t

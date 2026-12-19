@@ -1830,6 +1830,10 @@ def run(cat: str, stem: str, cfg: dict, draft_dir: Path, opts: dict, log=None) -
         a_info["face"] = bool(face)
         a_info["ears"] = {v: [f_.get("ears") for f_ in fs if isinstance(f_, dict) and f_.get("ears")] for v, fs in fields.items()}
         a_info["marks"] = sum(len(v) for v in (st.get("marks") or {}).values())
+        try:   # (fingers built anew: their own picture again, in the skin's colour as the pictures left it)
+            a_info["fingers"] = fingers_repaint(d, d / "step_a.glb", say)
+        except Exception as e:  # noqa: BLE001
+            say(f"fingers paint: {e}")
         secs["project"] = round(time.time() - t, 1)
         steps.append("project")
         cur = d / "step_a.glb"
@@ -2352,9 +2356,12 @@ def cut_volume(pieces, voxel):
             if ramp is not None:   # (the web: a saddle - the slot reaches the base only at the fingers' backs, the
                 # web rising fast from there into the hand, furthest out by the palm; along each finger's side a little
                 # further still, so its edge is a U between the two fingers, not a straight cut across)
-                vv, top, thick, wp, wf, sf = ramp
-                t = np.clip((top - G @ vv) / thick, 0, 1)
+                vv, top, thick, wp, wf, sf = ramp[:6]
+                hv = G @ vv
+                t = np.clip((top - hv) / thick, 0, 1)
                 extra = wp * (1 - (1 - t) ** 2) + wf * np.exp(-np.maximum(T, 0) / sf)
+                if len(ramp) > 6:   # (the hand's end sloped back: what stands over the fingers' backs, or under them)
+                    extra = extra - ramp[6] * (np.maximum(hv - top, 0) + np.maximum(top - thick - hv, 0))
             np.maximum(d, (q @ nq + extra - G @ nq).astype(np.float32), out=d)
         c = np.maximum(d, -T)
         sub = U[a0[0]:a1[0], a0[1]:a1[1], a0[2]:a1[2]]
@@ -2504,6 +2511,71 @@ def tube_cutter(hands, height, n=12, gap_min=None) -> dict:
             "kn_k": np.asarray(knK, np.int64), "kn_up": np.asarray(knUp, float).reshape(-1, 3)}
 
 
+def stump_cutter(hands, height, n=12, gap_min=None) -> dict:
+    """the cut for fingers built anew (finger_build.py): not slots between the old fingers but all of them off the
+    hand - everything ahead of the fingers' bases, each finger's own room (its tube made fat: 1.9 times through the
+    hand, 1.3 across and along) and the room between two neighbours. The hand's end is a slope: on its back at the
+    bases, by the palm 0.45 of the first phalanx further out (a person's palm reaches further along the fingers than
+    the back of the hand does); the new fingers come out of that slope, what is left of it between two is the web.
+    Where the hand is thicker than a finger (a mitten's back stands millimetres over the tube) it is sloped back too,
+    down to the finger's back and up to its underside - a finger comes out of a slope, not of a step.
+    -> the same arrays as tube_cutter (one closed piece a hand, the gaps' middle lines for the walls' unwrap)"""
+    dirs = _fib_dirs()
+    Vs, Fs, of, role, gapi, fing, cuts = [], [], [], [], [], [], []
+    off, k = 0, 0
+    for hi, hand in enumerate(hands):
+        chains = [[list(x) for x in tube_chain(tb)] for tb in hand]
+        if len(chains) < 2:
+            continue
+        allp = np.array([p_ for ch in chains for p_, _ in ch])
+        w_, U = np.linalg.eigh(np.cov((allp - allp.mean(0)).T))
+        v = U[:, 0] * (1 if U[1, 0] >= 0 else -1)
+
+        def ramp_of(ch):
+            L1 = float(np.linalg.norm(np.asarray(ch[1][0]) - np.asarray(ch[0][0])))
+            return (v, float(np.asarray(ch[0][0]) @ v) + ch[0][1], 2.0 * ch[0][1], 0.45 * L1, 0.0, 1.0, 1.6)
+
+        def ahead_of(ch):
+            d0 = np.asarray(ch[1][0], float) - np.asarray(ch[0][0], float)
+            return (np.asarray(ch[0][0], float), d0 / max(np.linalg.norm(d0), 1e-12), ramp_of(ch))
+
+        def fat(p0, r0, p1, r1, last):
+            d = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-12)
+            u = v - (v @ d) * d
+            u /= max(np.linalg.norm(u), 1e-12)
+            a = np.cross(d, u)
+            loc = np.stack([dirs @ d, dirs @ u, dirs @ a], 1) * [1.3, 1.9, 1.3]
+            Q = loc[:, :1] * d + loc[:, 1:2] * u + loc[:, 2:] * a
+            P = np.vstack([p0 + r0 * Q, p1 + r1 * Q])
+            return np.vstack([P, p1 + r1 * Q + d * 0.6 * r1]) if last else P
+
+        pieces = []
+        for ch in chains:   # (each finger's own room, ahead of its own base)
+            for j in range(len(ch) - 1):
+                P = fat(np.asarray(ch[j][0], float), ch[j][1], np.asarray(ch[j + 1][0], float), ch[j + 1][1], j == len(ch) - 2)
+                pieces.append((P, [ahead_of(ch)], []))
+        for A, B in zip(chains, chains[1:]):   # (the room between two neighbours, ahead of both bases)
+            P = np.vstack([fat(np.asarray(ch[j][0], float), ch[j][1], np.asarray(ch[j + 1][0], float), ch[j + 1][1], j == len(ch) - 2)
+                           for ch in (A, B) for j in range(len(ch) - 1)])
+            pieces.append((P, [ahead_of(A), ahead_of(B)], []))
+            PA, PB = (np.array([p_ for p_, _ in ch], float) for ch in (A, B))
+            mid = (_resample(PA, n) + _resample(PB, n))[::-1] / 2   # (from the tips in)
+            h = float(np.mean([x[1] for x in A + B]))
+            cuts.append({"top": (mid + v * h).tolist(), "bottom": (mid - v * h).tolist()})
+        # (0.8 mm a voxel on a figure a metre tall: plain slopes, relaxed after the fingers are joined on - finer only
+        # cost time)
+        vm = cut_volume(pieces, max(0.0008 * height, 1e-5))
+        if vm is not None:
+            Vs.append(vm[0]); Fs.append(vm[1] + off); of.extend([k] * len(vm[1])); role.append(0); gapi.append(hi); fing.append(-1)
+            off += len(vm[0])
+            k += 1
+    if not Vs:
+        return {}
+    return {"piece_V": np.concatenate(Vs), "piece_F": np.concatenate(Fs), "piece_of": np.asarray(of, np.int64),
+            "piece_role": np.asarray(role, np.int64), "piece_gap": np.asarray(gapi, np.int64),
+            "piece_finger": np.asarray(fing, np.int64), "cuts": cuts}
+
+
 def mirror_fit(V, pts, height, rounds=40):
     """(R, t) laying the mirror image of one hand onto the other: the model's points round the marks (pts) mirrored
     across x = 0, then fitted rigidly to the model there (ICP, the nearest 70 % of the pairs a round). A generated
@@ -2540,13 +2612,15 @@ def mirror_fit(V, pts, height, rounds=40):
     return (R, t) if err(R, t) < e0 else eye
 
 
-def finger_walls_fill(glb: Path, walls_npy: Path, out: Path, cutter_npz: Path = None, shade: float = 1.0) -> dict:
+def finger_walls_fill(glb: Path, walls_npy: Path, out: Path, cutter_npz: Path = None, shade: float = 1.0, plain: bool = False) -> dict:
     """the cut's new walls painted with the skin round them: per texel the colour of the surface nearest it (its 48
     nearest texels off the walls, weighted by distance - the back's and the palm's edges meeting in the middle), with
     the skin's own pattern laid in - the fine part of a square of the atlas piece next to the wall (its jumps pressed),
     laid on the wall by the wall's own plane (the gap's frame from finger_cutter: one patch over the whole wall,
     mirrored over itself where the wall is longer, so the pieces the wall was unwrapped in do not show); 2 pixels round
-    each wall piece filled the same (mip levels); the metal / roughness picture the nearest's, a normal map flat there"""
+    each wall piece filled the same (mip levels); the metal / roughness picture the nearest's, a normal map flat there.
+    plain (fingers built anew: the walls are the slopes the fingers come out of, lit like the skin beside them): only
+    the colour of the surface round each texel - the old skin's by its edge, the new finger's by its root"""
     from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter, label
     from scipy.spatial import cKDTree
     M = load(glb)
@@ -2584,7 +2658,7 @@ def finger_walls_fill(glb: Path, walls_npy: Path, out: Path, cutter_npz: Path = 
     col = broad.copy()
     wy, wx = np.divmod(Tx["idx"][wt], W)
     pieces = 0
-    if cutter_npz is not None and Path(cutter_npz).exists():
+    if cutter_npz is not None and Path(cutter_npz).exists() and not plain:
         z = np.load(cutter_npz)
         frames, mids = z["frames"], z["mids"]
         # the skin's pattern: the texture's fine part (its blur taken off inside the covered texels, jumps pressed)
@@ -2697,6 +2771,8 @@ def finger_wall_fids(d: Path, M) -> "np.ndarray | None":
     if not (d / "before_uncut.glb").exists() or not wn.exists():
         return None
     C = np.load(wn).reshape(-1, 3)
+    if (d / "fingers_new.npy").exists():   # (fingers built anew: their own picture - no concept paints them either)
+        C = np.vstack([C, np.load(d / "fingers_new.npy").reshape(-1, 3)])
     if not len(C):
         return None
     F, V = M["F"], M["V"]
@@ -2704,6 +2780,102 @@ def finger_wall_fids(d: Path, M) -> "np.ndarray | None":
     out = np.zeros(len(F), bool)
     out[j[dist < 1e-4 * float(np.ptp(V, axis=0).max())]] = True
     return out if out.any() else None
+
+
+def _fids_at(M, C) -> np.ndarray:
+    """the faces whose middles are the points C -> bool per face"""
+    from scipy.spatial import cKDTree
+    F, V = M["F"], M["V"]
+    out = np.zeros(len(F), bool)
+    C = np.asarray(C, float).reshape(-1, 3)
+    if len(C):
+        dist, j = cKDTree(V[F].mean(1)).query(C)
+        out[j[dist < 1e-4 * float(np.ptp(V, axis=0).max())]] = True
+    return out
+
+
+def cut_fingers_dir(d: Path, cfg: dict, log=None, opts: dict = None) -> dict:
+    """the cut itself in a working folder: d/before_uncut.glb by d/state.json's marks -> d/fingers.glb (and the
+    working files beside it). Fingers marked as tubes are built anew (finger_build.py) unless state["fingers"]
+    ["round"] (the screen's tick) or ["rebuild"] is false: then, and for gaps marked as lines, the old way - slots cut
+    between the old fingers"""
+    import finger_build as FB
+    say = log or (lambda *_: None)
+    opts = opts or {}
+    d = Path(d)
+    uncut = d / "before_uncut.glb"
+    st = load_state(d)
+    fg = st.get("fingers") or {}
+    M0 = load(uncut)
+    tubes, nf, rebuild = {}, {}, False
+    if fg.get("tubes"):   # (the fingers as tubes: the gaps between them made from those)
+        hands, height, centre = tubes_of(st, M0)
+        gap_w = float(fg.get("gap", 0.0012)) * height
+        # (the screen's tick «Build the fingers anew» is the state's "round": it was «Round the fingers»)
+        rebuild = bool(fg.get("round", True)) and bool(fg.get("rebuild", True)) and str(opts.get("rebuild", "1")) != "0"
+        if rebuild:
+            hands = [h for h in hands if len(h) >= 2]
+            tubes = stump_cutter(hands, height, gap_min=gap_w)
+            nf = FB.build(FB.fingers_of(hands, height, M0, gap_w, tube_chain)) if tubes else {}
+            nf["nf_meta"] = json.dumps(nf.pop("meta", []))
+        else:
+            tubes = tube_cutter(hands, height, gap_min=gap_w)
+        cuts, gap = tubes.pop("cuts", []), 0.0012 * height
+        if not cuts:
+            raise RuntimeError("no two fingers next to each other: mark at least two tubes on a hand")
+    else:
+        cuts, gap, centre = finger_cuts_of(st, M0)
+        if not cuts:
+            raise RuntimeError("no gap with two points on the back and two on the palm")
+    V, F, frames, mids = finger_cutter(cuts, gap, centre)
+    rounds = finger_rounds(cuts, gap, centre, M0["V"]) if fg.get("round", True) and not rebuild else {}
+    if not rounds:   # (the knuckles are part of evening the fingers out)
+        tubes = {k: x for k, x in tubes.items() if not k.startswith("kn_")}
+    npz = d / "fingers_cutter.npz"
+    np.savez(npz, V=V, F=F, frames=frames, mids=mids, **rounds, **tubes, **nf)
+    for n_ in ("fingers_new.npy", "fingers_tiles.json"):
+        (d / n_).unlink(missing_ok=True)
+    say("fingers")
+    args = [uncut, d / "fingers_raw.glb", f"fingers={npz}", f"walls={d / 'fingers_walls.npy'}"]
+    if rebuild:
+        args += [f"newf={d / 'fingers_new.npy'}", f"tiles={d / 'fingers_tiles.json'}"]
+    args += [f"{k}={x}" for k, x in opts.items() if k in ("union", "fingerdens", "walldens")]
+    res = blender(cfg, args)
+    raw, painted = d / "fingers_raw.glb", None
+    if rebuild and (d / "fingers_tiles.json").exists():   # (the new fingers' picture first: the walls take their colours from it too)
+        say("fingers paint")
+        Mf = load(raw)
+        skip = _fids_at(Mf, np.vstack([np.load(d / "fingers_walls.npy").reshape(-1, 3), np.load(d / "fingers_new.npy").reshape(-1, 3)]))
+        painted = FB.paint(raw, npz, d / "fingers_tiles.json", d / "fingers_painted.glb", load, texels, save_images, skip)
+        raw = d / "fingers_painted.glb"
+    say("fingers fill")
+    fill = finger_walls_fill(raw, d / "fingers_walls.npy", d / "fingers.glb", npz, shade=1.0 if rebuild else 0.82 if tubes else 1.0, plain=rebuild)
+    if painted:
+        fill["paint"] = painted
+        raw.unlink(missing_ok=True)
+    return {"cuts": len(cuts), "rebuilt": rebuild, "blender": res.get("fingers"), "fill": fill}
+
+
+def fingers_repaint(d: Path, glb: Path, log=None) -> "dict | None":
+    """fingers built anew painted again on a model whose skin changed (the pictures projected onto the base: the new
+    fingers and the cut's walls are kept out of that): their colours taken from the hand as it is now. The mesh and
+    its unwrap must be the cut base's own (d/fingers_tiles.json) -> finger_build.paint's report, None: nothing to do"""
+    import finger_build as FB
+    d = Path(d)
+    need = [d / n for n in ("before_uncut.glb", "fingers_cutter.npz", "fingers_tiles.json", "fingers_new.npy", "fingers_walls.npy")]
+    if not all(p_.exists() for p_ in need):
+        return None
+    M = load(glb)
+    walls, newf = np.load(d / "fingers_walls.npy").reshape(-1, 3), np.load(d / "fingers_new.npy").reshape(-1, 3)
+    skip = _fids_at(M, np.vstack([walls, newf]))
+    if skip.sum() < 0.9 * (len(walls) + len(newf)):   # (another mesh: not the cut base's)
+        return None
+    (log or (lambda *_: None))("fingers paint")
+    tmp = Path(glb).with_name(Path(glb).stem + "_fp.glb")
+    res = FB.paint(glb, d / "fingers_cutter.npz", d / "fingers_tiles.json", tmp, load, texels, save_images, skip)
+    finger_walls_fill(tmp, d / "fingers_walls.npy", glb, d / "fingers_cutter.npz", shade=1.0, plain=True)
+    tmp.unlink(missing_ok=True)
+    return res
 
 
 def cut_fingers(cat: str, stem: str, cfg: dict, draft_dir: Path, log=None) -> dict:
@@ -2719,30 +2891,9 @@ def cut_fingers(cat: str, stem: str, cfg: dict, draft_dir: Path, log=None) -> di
     uncut = d / "before_uncut.glb"
     if not uncut.exists():
         shutil.copy2(base, uncut)
-    st = load_state(d)
-    M0 = load(uncut)
-    tubes = {}
-    if (st.get("fingers") or {}).get("tubes"):   # (the fingers as tubes: the gaps between them made from those)
-        hands, height, centre = tubes_of(st, M0)
-        tubes = tube_cutter(hands, height, gap_min=float((st.get("fingers") or {}).get("gap", 0.0012)) * height)
-        cuts, gap = tubes.pop("cuts", []), 0.0012 * height
-        if not cuts:
-            raise RuntimeError("no two fingers next to each other: mark at least two tubes on a hand")
-    else:
-        cuts, gap, centre = finger_cuts_of(st, M0)
-        if not cuts:
-            raise RuntimeError("no gap with two points on the back and two on the palm")
     t = time.time()
-    V, F, frames, mids = finger_cutter(cuts, gap, centre)
-    rounds = finger_rounds(cuts, gap, centre, M0["V"]) if (st.get("fingers") or {}).get("round", True) else {}
-    if not rounds:   # (the knuckles are part of evening the fingers out)
-        tubes = {k: x for k, x in tubes.items() if not k.startswith("kn_")}
-    npz = d / "fingers_cutter.npz"
-    np.savez(npz, V=V, F=F, frames=frames, mids=mids, **rounds, **tubes)
-    say("fingers")
-    res = blender(cfg, [uncut, d / "fingers_raw.glb", f"fingers={npz}", f"walls={d / 'fingers_walls.npy'}"])
-    say("fingers fill")
-    fill = finger_walls_fill(d / "fingers_raw.glb", d / "fingers_walls.npy", d / "fingers.glb", npz, shade=0.82 if tubes else 1.0)
+    r0 = cut_fingers_dir(d, cfg, log=log)
+    cuts, res, fill = [None] * r0["cuts"], {"fingers": r0["blender"]}, r0["fill"]
     shutil.copy2(d / "fingers.glb", base)
     info_p = Path(draft_dir) / f"{stem}.json"
     info = json.loads(info_p.read_text(encoding="utf-8")) if info_p.exists() else {}

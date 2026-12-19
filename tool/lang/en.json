@@ -4009,7 +4009,7 @@
  "web.imp_cu_col_model_s": "model's colour",
  "web.imp_cu_col_done": "The close-up's colour rebuilt - press «Apply» to lay it on the model",
  "web.imp_fg": "Split the fingers",
- "web.imp_fg_note": "Models from the local generators often have a T-posed hand as a mitten: an AI draws fingers the shape does not have, a rig's finger bones drag the webbing. Mark each gap between two fingers - a few points on the back of the hand and a few on the palm, from the fingertips to the web: a narrow slot is cut out between the lines, the new walls are painted with the skin round them. Done before the pictures and the rig: the cut model becomes the base of every step; the original is kept and can be put back.",
+ "web.imp_fg_note": "Models from the local generators often have a T-posed hand as a mitten: flat, its gaps and nails only painted on, and a rig's finger bones drag the webbing. Mark each finger with a tube (tip, base, the joints' balls on the knuckles): the old fingers are taken off the hand whole and each finger is built anew by its tube - round, wider at the knuckles, with pads, a nail and a rounded tip; its texture is painted anew in the hand's own skin colour - the knuckles' wrinkles, the creases on the palm side, the nail - and laid in the unwrap's empty places, with no AI picture. Done before the pictures and the rig: the model with the new fingers becomes the base of every step; the original is kept and can be put back.",
  "web.imp_fg_open": "Mark the cuts",
  "web.imp_fg_none": "No cuts yet",
  "web.imp_fg_state": "Cuts marked: {0} (not cut yet)",
@@ -4023,8 +4023,8 @@
  "web.imp_fg_new": "A new cut",
  "web.imp_fg_del": "Remove this cut",
  "web.imp_fg_sym": "Mirrored",
- "web.imp_fg_round": "Round the fingers",
- "web.imp_fg_round_tip": "After the cut each finger becomes a chain of phalanges: a round cross-section (as wide as the cuts left it, no more than 1.25 times as thick), wider at the knuckles, a rounded tip; smoothly from the web to the tip. The hand is made denser there first. The unwrap and the texture stay their own - the painting moves with the surface. Unticked: only the slots.",
+ "web.imp_fg_round": "Build the fingers anew",
+ "web.imp_fg_round_tip": "The old fingers are taken off the hand whole and each is built anew by its tube: a clean mesh, a round cross-section no wider than half the room to its neighbour, wider at the knuckles, creases and pads on the palm side, a nail, a rounded tip; a thumb's nail is turned sideways. The fingers' texture is painted anew in the hand's skin colour (wrinkles, creases, the nail - in the normal map too); by its root a finger takes the colour of the skin beside it. Unticked - the old way: only slots between the fingers, the old texture stays on top.",
  "web.imp_fg_gap": "Slot",
  "web.imp_fg_gap_tip": "The width of the slot cut between the fingers (in millimetres, if the model is in metres). A narrow one is hardly seen; wider - the fingers stand apart more.",
  "web.imp_fg_mm": "mm",
@@ -4964,7 +4964,7 @@
  "web.imp_ft_del": "Take the chosen finger away",
  "web.imp_ft_old": "The old marking by gaps ({0}) is kept, but the fingers are marked as tubes now - while there is no tube it is cut by that.",
  "web.imp_ft_need": "Two fingers next to each other on a hand, each with its tip and base, at least",
- "web.imp_ft_cut_tip": "The marks are saved and the model is cut anew from the uncut one: between tubes next to each other everything is cut out - from the tips to the line of the bases - the tubes themselves kept, so the fingers come out rounded to their radius. The walls are painted with the skin round them.",
+ "web.imp_ft_cut_tip": "The marks are saved and the model is cut anew from the uncut one: everything ahead of the fingers' bases is taken off and a new finger is built by each tube - with its joints, a nail and its own texture in the hand's skin colour. Without «Build the fingers anew» - only the slots between the tubes.",
  "web.imp_ft_help": "Each finger is a tube: a click on its tip, then at its base (the axis is put inside the finger, the thickness by the finger itself). A tube has two joints' balls - drag them onto the knuckles and the tube bends with the finger; a thumb's has one (a phalanx fewer), its base where it leaves the palm, level with its web to the index. Mark the fingers in order, thumb to little: the cut is between neighbours. Shift+wheel over a ball or an end - thicker or thinner (as the eyes' spheres); a ball is dragged by its middle. Right button turns, middle pans, wheel zooms. Alt+click takes the nearest finger away, Ctrl+Z the last action. The red strip between tubes is what will be cut out; grey - the mirrored ones on the other hand.",
  "web.rt_title": "Texture the finished model (trellis2.c)",
  "web.rt_button": "Make colour variants",
@@ -5240,5 +5240,6 @@
  "web.guide_auto": "Check in Godot after generation",
  "web.guide_adjust": "Review length and clearance in this pose",
  "web.guide_none": "No estimate available",
- "web.guide_approx": "{0} poses sampled"
+ "web.guide_approx": "{0} poses sampled",
+ "web.imp_log_fingers_paint": "Painting the new fingers: skin, wrinkles, nails"
 }
