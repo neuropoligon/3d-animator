@@ -294,7 +294,7 @@ def _boundary_loops(badj, xyz):
 
 
 def fill_holes(src: Path, out: Path | None = None, max_edges: int = 40, max_extent: float = 0.03,
-               flakes: dict | None = None) -> tuple[int, int]:
+               flakes: dict | None = None, where=None, two_sided: bool = False) -> tuple[int, int]:
     """Small holes in the skin closed (Tripo leaves some: you see through them, dark or light squares). Each hole -
     a loop of boundary edges (by position: a seam's split vertices are one point) at most `max_edges` long and
     `max_extent` of the model's size across - is closed by triangles over its own edge's vertices: their UVs (the
@@ -307,7 +307,14 @@ def fill_holes(src: Path, out: Path | None = None, max_edges: int = 40, max_exte
     piece (it has an edge), smaller than the small-piece limit, every point of it within 1 % of the model's size of the
     main surface, half of them within 0.5 %. Tripo leaves dozens on hair (a goblin child: 68 of 20-140 faces, 1-3 mm
     over the hair, a third of them turned inside out): dark and light slivers, the inside seen through them from
-    below. The surface under them is whole; a hole under one is closed by the loops above."""
+    below. The surface under them is whole; a hole under one is closed by the loops above.
+
+    where (a function of mesh index, primitive index, the loop's points -> bool): only the holes it says yes to are
+    closed (the character constructor: the body's own skin, not the mouth's corners, which open with the jaw).
+
+    two_sided: each patch given both ways. For a skin whose holes are SHUT slits (unwelded edges, the two sides lying on
+    each other): such a patch is a sliver with no side of its own, so which way it faces once a morph or a pose opens
+    the slit is chance (archer_wiry_1: one by the ear stayed a black cut). The vertices' normals light both copies."""
     from collections import defaultdict
     flake_pieces, flake_faces = [0], [0]
     js, bin_ = _read(src)
@@ -319,8 +326,8 @@ def fill_holes(src: Path, out: Path | None = None, max_edges: int = 40, max_exte
                 eye_pts.append(_view(js, bin_, prim["attributes"]["POSITION"])[0].astype(np.float64))
     eye_pts = np.concatenate(eye_pts) if eye_pts else np.zeros((0, 3))
     new_views, holes, added = {}, 0, 0
-    for mesh in js.get("meshes", []):
-        for prim in mesh.get("primitives", []):
+    for mesh_i, mesh in enumerate(js.get("meshes", [])):
+        for prim_i, prim in enumerate(mesh.get("primitives", [])):
             at = prim.get("attributes", {})
             if prim.get("mode", 4) != 4 or "POSITION" not in at or "indices" not in prim:
                 continue
@@ -378,6 +385,8 @@ def fill_holes(src: Path, out: Path | None = None, max_edges: int = 40, max_exte
                 P = np.array([pos[rep[g]] for g in loop])
                 if float(np.ptp(P, axis=0).max()) > max_extent * size:
                     continue
+                if where is not None and not where(mesh_i, prim_i, P):
+                    continue
                 if len(eye_pts):
                     c0 = P.mean(axis=0)
                     if np.min(np.linalg.norm(eye_pts - c0, axis=1)) < 3 * float(np.ptp(P, axis=0).max()) + 1e-9:
@@ -398,6 +407,8 @@ def fill_holes(src: Path, out: Path | None = None, max_edges: int = 40, max_exte
                 if float(pn @ fn[[owner[g] for g in loop]].sum(axis=0)) < 0:
                     patch = [(a, c, b) for a, b, c in patch]
                 newtri += patch
+                if two_sided:
+                    newtri += [(a, c, b) for a, b, c in patch]
                 holes += 1
             keep = np.ones(len(tri), bool)
             if flakes is not None:   # (loose scraps lying on the skin: see the docstring)
