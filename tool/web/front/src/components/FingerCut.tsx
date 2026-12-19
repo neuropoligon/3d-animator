@@ -99,11 +99,13 @@ export default function FingerCut({ url, init, cut, busy, improved, onSave, onCu
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.62;   // (as Viewer3D, its room lit as three means it)
+    renderer.toneMappingExposure = 0.95;   // (as Viewer3D, its room a studio as there)
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+    const room = new RoomEnvironment(renderer);
+    room.traverse((o) => { if ((o as THREE.Light).isLight) (o as THREE.Light).intensity *= 0.25; });
+    scene.environment = pmrem.fromScene(room, 0.04).texture;
     const cam = new THREE.PerspectiveCamera(35, 1, 0.01, 500);
     const controls = new OrbitControls(cam, renderer.domElement);
     controls.enableDamping = true;

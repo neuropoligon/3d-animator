@@ -77,13 +77,19 @@ export default function Viewer3D({ url, empty, onMeasured, person: personDefault
     // (at 1.0 the room light with the sun washes a texture out: an olive skin read ~8 L lighter than its picture,
     // so it looked yellow; 0.7 brought the lit face back to the picture's own lightness - measured in Lab. With
     // the room lit as three means it (below) the lit face holds the same L at 0.62, the shadows a little filled)
-    renderer.toneMappingExposure = 0.62;
+    renderer.toneMappingExposure = 0.95;   // (0.62 before the room was a studio: below)
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     // (the room is given the renderer: without it its lamp is 5 where r160's lights mean 900 - the room's walls
     // black, polished steel - Tripo's plates, metal 1, roughness 0.25 - mirrored them as black chrome)
-    scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+    // («студия»: the room's walls at a quarter - its lamp - its light panels as they are; the exposure up so a lit skin
+    // stays where it was. A near-mirror dark metal - a Tripo kit: base colour 0.25, roughness 0.06 - mirrored the
+    // bright walls and showed near white, in Tripo's own dark studio it is dark steel (the user, 2026-12-19).
+    // Measured: the goblin with silver plates L 48.7 -> 48.9, the dark kit 63.5 -> 38.8)
+    const room = new RoomEnvironment(renderer);
+    room.traverse((o) => { if ((o as THREE.Light).isLight) (o as THREE.Light).intensity *= 0.25; });
+    scene.environment = pmrem.fromScene(room, 0.04).texture;
     const cam = new THREE.PerspectiveCamera(35, 1, 0.01, 500);
     const controls = new OrbitControls(cam, renderer.domElement);
     controls.enableDamping = true;
