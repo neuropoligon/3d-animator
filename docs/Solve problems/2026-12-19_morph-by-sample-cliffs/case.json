@@ -1,0 +1,50 @@
+{
+  "id": "2026-12-19_morph-by-sample-cliffs",
+  "title_ru": "Почему у гоблина из-под руки торчал шип, а кожа рвалась на запястье?",
+  "title_en": "Why did a spike stick out under the goblin's arm and the skin tear at the wrist?",
+  "hook_ru": "Три разные беды выглядели как одна: обрыв на стыке, сырое поле смещений и сорок щелей, которые были в модели с самого начала.",
+  "status": "solved",
+  "date": "2026-12-19",
+  "sessions": [{"name": "Морф по образцу: шипы, разрывы, кисти", "id": ""}],
+  "commits": [],
+  "tags": ["morph", "character-constructor", "mesh-repair"],
+  "video": {
+    "potential": 4,
+    "why_ru": "Наглядное «до и после» и неожиданная третья причина: щели были в модели всегда.",
+    "wow_moment_ru": "Чёрная щель у уха, заметная только у трёхметрового гиганта.",
+    "length_seconds": 90,
+    "thumbnail": {"image": "src/before_giant_muscular_front.png", "text_ru": "ОТКУДА ШИП?"}
+  },
+  "numbers": [
+    {"what_ru": "Новые резкие заломы, «Мускулистый»", "before": 188, "after": 0, "unit_ru": "рёбер", "better": "lower", "measured_on": "archer_wiry_1, модель ростом 1 м", "run": "repeat", "note_ru": "угол между гранями вырос больше чем на 50 градусов"},
+    {"what_ru": "Новые резкие заломы, «Стройный»", "before": 96, "after": 0, "unit_ru": "рёбер", "better": "lower", "measured_on": "archer_wiry_1, модель ростом 1 м", "run": "repeat", "note_ru": ""},
+    {"what_ru": "Ладонь стройного относительно основы", "before": 1.0, "after": 0.81, "unit_ru": "доля", "better": "lower", "measured_on": "по образцу man-young", "run": "single", "note_ru": "пальцы 0,79, стопа 0,82"},
+    {"what_ru": "Открытые щели в коже", "before": 32, "after": 0, "unit_ru": "штук", "better": "lower", "measured_on": "archer_wiry_1", "run": "repeat", "note_ru": "без уголков рта, глаз и края повязки"},
+    {"what_ru": "Сборка модели конструктора", "before": 9, "after": 11, "unit_ru": "секунд", "better": "lower", "measured_on": "процессор, без видеокарты", "run": "repeat", "note_ru": "один раз на запуск"}
+  ],
+  "media": [
+    {"file": "img/01_giant_muscular_before_after.jpg", "clean": "src/before_giant_muscular_front.png", "kind": "screenshot", "role": "before", "pair": "giant-muscular-front", "caption_ru": "Гигант и мускулистый образец: слева шипы под предплечьями"},
+    {"file": "img/01_giant_muscular_before_after.jpg", "clean": "src/after_giant_muscular_front.png", "kind": "screenshot", "role": "after", "pair": "giant-muscular-front", "caption_ru": "Шипов нет"},
+    {"file": "img/02_wrist_top_before_after.jpg", "clean": "src/before_giant_muscular_top.png", "kind": "screenshot", "role": "before", "pair": "wrist-top", "caption_ru": "Запястье сверху: уступ и клинья"},
+    {"file": "img/03_wrist_shape_before_after.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Форма запястья без текстуры, было и стало"},
+    {"file": "img/04_slim_before_after.jpg", "clean": "src/before_base_young_front.png", "kind": "screenshot", "role": "before", "pair": "slim-front", "caption_ru": "Стройный: кисти и стопы были от жилистой основы"},
+    {"file": "img/05_slim_hand_foot_shape.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Запястье и щиколотка стройного без текстуры"},
+    {"file": "img/06_slits_neck_before_after.jpg", "clean": null, "kind": "screenshot", "role": "result", "pair": null, "caption_ru": "Щели у уха: были и закрыты"},
+    {"file": "img/07_slits_hand_before_after.jpg", "clean": null, "kind": "screenshot", "role": "result", "pair": null, "caption_ru": "Щели на пальцах и у шеи: сверху было, снизу стало"},
+    {"file": "img/08_legs_loincloth_shape.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Ноги и повязка мускулистого: заломы ушли"},
+    {"file": "img/09_giant_slim_before_after.jpg", "clean": "src/before_giant_young_front.png", "kind": "screenshot", "role": "before", "pair": "giant-slim-front", "caption_ru": "Гигант и стройный образец"}
+  ],
+  "models": [
+    {"role": "before", "path": "work/body_morph/fix_morph/cur.glb", "label_ru": "Как было", "height_m": 1.0, "front_yaw_deg": 0, "quirks_ru": "морфы ref_muscular и ref_young, вес выставить в 1"},
+    {"role": "after", "path": "work/body_morph/fix_morph/new.glb", "label_ru": "Как стало", "height_m": 1.0, "front_yaw_deg": 0, "quirks_ru": "морфы ref_muscular и ref_young, вес выставить в 1"}
+  ],
+  "beats": [
+    {"n": 1, "seconds": 12, "say_ru": "Берём жилистого гоблина, выбираем образец, двигаем ползунок, и он становится мускулистым. На ста процентах из-под руки вылез шип.", "sub_ru": "Шип под предплечьем", "show": ["img/01_giant_muscular_before_after.jpg"]},
+    {"n": 2, "seconds": 20, "say_ru": "Голова, кисти и стопы не меняются, а тело меняется. Запястье образца почти в два раза толще, и вся разница пришлась на один сантиметр.", "sub_ru": "20 мм на 10 мм", "show": ["img/02_wrist_top_before_after.jpg", "img/03_wrist_shape_before_after.jpg"]},
+    {"n": 3, "seconds": 20, "say_ru": "В коже модели с самого начала было сорок маленьких щелей. Стоит растянуть гоблина до трёх метров, и они раскрываются.", "sub_ru": "Щели были всегда", "show": ["img/06_slits_neck_before_after.jpg", "img/07_slits_hand_before_after.jpg"]},
+    {"n": 4, "seconds": 20, "say_ru": "Кисти и стопы теперь берут толщину у образца, а длина костей не меняется. Стык строится заново как самая гладкая поверхность.", "sub_ru": "Ладонь 0,81 · пальцы 0,79 · стопа 0,82", "show": ["img/04_slim_before_after.jpg", "img/05_slim_hand_foot_shape.jpg"]},
+    {"n": 5, "seconds": 10, "say_ru": "Заломов было сто восемьдесят восемь. Стало ноль.", "sub_ru": "188 → 0", "show": ["img/01_giant_muscular_before_after.jpg"]}
+  ],
+  "reproduce_in_app": ["Персонаж → Конструктор персонажей → Гоблин → Пропорции → «Гигант · 300»", "Тело → Телосложение → «Мускулистый · man-muscul» или «Стройный · man-young», сходство 100 %", "Вид «Сверху», приблизить запястье и шею"],
+  "regenerate": ["D:\\conda\\envs\\sf3d\\python.exe work\\body_morph\\fix_morph\\bench_server.py 7882", "node work\\body_morph\\fix_morph\\shots.mjs 7882 work\\body_morph\\fix_morph\\shots after"]
+}
