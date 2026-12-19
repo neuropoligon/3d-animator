@@ -2658,6 +2658,29 @@ def finger_walls_fill(glb: Path, walls_npy: Path, out: Path, cutter_npz: Path = 
     col = broad.copy()
     wy, wx = np.divmod(Tx["idx"][wt], W)
     pieces = 0
+    if plain and cutter_npz is not None and Path(cutter_npz).exists():
+        # (a slope between two knuckles runs from the back of the hand down to the palm: its upper part takes the
+        # back's skin, its lower the palm's - the nearest skin alone gave the web a patch of the palm's darker colour)
+        z = np.load(cutter_npz)
+        frames, mids = z["frames"], z["mids"]
+        if len(frames):
+            n_ = mids.shape[1]
+            _, mi = cKDTree(mids.reshape(-1, 3)).query(wp)
+            vv = frames[mi // n_, 2]
+            hgt = ((wp - mids.reshape(-1, 3)[mi]) * vv).sum(1)
+            _, mj = cKDTree(mids.reshape(-1, 3)).query(sp)
+            sn_up = (Tx["nrm"][sel] * frames[mj // n_, 2]).sum(1)
+            cs = []
+            for half in (sn_up > 0.25, sn_up < -0.25):
+                if half.sum() < 24:
+                    cs.append(broad)
+                    continue
+                d_h, i_h = cKDTree(sp[half]).query(wp, k=24)
+                w_h = np.exp(-2 * (d_h / np.maximum(d_h[:, -1:], 1e-9)) ** 2)
+                cs.append((flat[sidx[half][i_h]] * w_h[..., None]).sum(1) / w_h.sum(1, keepdims=True))
+            band = max(0.25 * float(np.percentile(np.abs(hgt), 90)), 1e-9)
+            tt = np.clip(0.5 + 0.5 * hgt / band, 0, 1)[:, None]
+            col = tt * cs[0] + (1 - tt) * cs[1]
     if cutter_npz is not None and Path(cutter_npz).exists() and not plain:
         z = np.load(cutter_npz)
         frames, mids = z["frames"], z["mids"]
@@ -2839,7 +2862,7 @@ def cut_fingers_dir(d: Path, cfg: dict, log=None, opts: dict = None) -> dict:
     args = [uncut, d / "fingers_raw.glb", f"fingers={npz}", f"walls={d / 'fingers_walls.npy'}"]
     if rebuild:
         args += [f"newf={d / 'fingers_new.npy'}", f"tiles={d / 'fingers_tiles.json'}"]
-    args += [f"{k}={x}" for k, x in opts.items() if k in ("union", "fingerdens", "walldens")]
+    args += [f"{k}={x}" for k, x in opts.items() if k in ("union", "fingerdens", "walldens", "relief", "knuckles_k", "tendons_k", "blend")]
     res = blender(cfg, args)
     raw, painted = d / "fingers_raw.glb", None
     if rebuild and (d / "fingers_tiles.json").exists():   # (the new fingers' picture first: the walls take their colours from it too)

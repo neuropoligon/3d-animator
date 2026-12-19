@@ -5,10 +5,14 @@ flat paddles with the mitten's picture on their backs (the painted gaps, the nai
 the fingers are not kept: everything ahead of the fingers' bases is taken off the hand (model_improve.tube_cutter,
 rebuild) and each finger is made here from its tube - the user's nodes (base, knuckles, tip) and radii:
 
-  the shape    a clean grid round the tube's axis: round, swelling at the knuckles on the back and sides, a crease at
-               each joint and a pad between two on the palm side, the last phalanx flatter on the back (the nail's bed)
-               with a fuller pad, a rounded tip; by its base as high as the hand's back was there, so it comes out of
-               the hand and not out of a step; never wider than half the room to the next finger
+  the shape    a clean grid round the tube's axis: round, slimmer toward the tip (TAPER; a thumb slimmer than its
+               tube), swelling at the knuckles on the back and sides, a crease at each joint and a pad between two on
+               the palm side, the last phalanx flatter on the back (the nail's bed) with a fuller pad, a rounded tip;
+               by its root wider and its back rising toward the hand's own - it runs into the hand and into its
+               neighbour's root (the groove between two is the web); further out never wider than half the room to
+               the next finger. The fingers' LENGTHS are the tubes' own
+  the hand     behind each finger's base a knuckle and a tendon toward the wrist: lines on the hand's back (rl_*) that
+               blender_improve.py raises on the hand's own skin before the cut
   the unwrap   by the grid itself (along the finger x round it), in tiles blender_improve.py lays where the atlas is
                empty (the old fingers' room is free again) - the back of a finger in one tile if it fits
   the picture  painted here per texel from the finger's own measures (paint): the hand's skin colour (the back's and
@@ -26,6 +30,14 @@ N_TH = 28          # (points round a finger)
 DENS = 1.3         # (the fingers' texel density, of the model's own)
 PAD = 3            # (texels painted past a tile's edge)
 THUMB_ROLL = 50.0  # (degrees)
+KNUCKLE = 0.22     # (how far a knuckle stands over the back of the hand, of the finger's radius by its base)
+TENDON = 0.16      # (and a tendon's ridge behind it)
+TAPER = (1.0, 1.0, 0.96, 0.87)     # (a finger's radii as marked, made slimmer toward its tip: base, joints, tip)
+MOTTLE = 1.0       # (how much of the hand's own mottle a finger's root carries on)
+FEATHER = 3.2      # (how far from a finger's root the hand's skin is calmed toward its tone, in the root's radii)
+FEATHER_K = 0.85   # (and by how much right at the root)
+TAPER_THUMB = (0.95, 0.86, 0.93)   # (a thumb: slimmer at its joint - marked as a tube it is a sausage -, its last
+#                                     phalanx broad again: a thumb's tip is wider than its joint, its nail the hand's largest)
 
 
 def sstep(a, b, x):
@@ -44,15 +56,15 @@ def _unit(v):
 
 class Finger:
     """one finger from its tube. P (k,3) the nodes from the base to the tip's middle, R (k,) their radii, up the back of
-    the hand; flush: how much higher than its radius the finger's back is at its base (the hand's back there);
-    room: per node the half room to the neighbour on the -a and on the +a side (inf: none)"""
+    the hand; room: per node the half room to the neighbour on the -a and on the +a side (inf: none); h0: how far
+    above the axis the hand's back was at the base (the root's back rises toward it); side: how far the hand's own
+    side is on the -a / +a side by the base (inf: a neighbour is there)"""
 
-    def __init__(self, P, R, up, thumb=False, flush=0.0, room=None, nail=1.0):
+    def __init__(self, P, R, up, thumb=False, room=None, nail=1.0, h0=None, side=None):
         self.P = np.asarray(P, float).reshape(-1, 3)
         self.R = np.asarray(R, float).ravel()
         self.up0 = _unit(up)
         self.thumb = bool(thumb)
-        self.flush = float(flush)
         self.nail = float(nail)
         seg = np.linalg.norm(np.diff(self.P, axis=0), axis=1)
         self.cum = np.r_[0.0, np.cumsum(seg)]
@@ -66,14 +78,19 @@ class Finger:
         k = len(self.P)
         self.room = np.full((k, 2), np.inf) if room is None else np.asarray(room, float).reshape(k, 2)
         self.rm = float(np.mean(self.R))
+        self.h0 = None if h0 is None else float(h0)
+        self.side = np.array([np.inf, np.inf]) if side is None else np.asarray(side, float).reshape(2)
 
     def to_json(self):
-        return {"P": self.P.tolist(), "R": self.R.tolist(), "up": self.up0.tolist(), "thumb": self.thumb, "flush": self.flush,
-                "room": np.where(np.isfinite(self.room), self.room, 1e9).tolist(), "nail": self.nail}
+        fin = lambda x: np.where(np.isfinite(x), x, 1e9).tolist()  # noqa: E731
+        return {"P": self.P.tolist(), "R": self.R.tolist(), "up": self.up0.tolist(), "thumb": self.thumb,
+                "room": fin(self.room), "nail": self.nail, "h0": self.h0, "side": fin(self.side)}
 
     @staticmethod
     def from_json(d):
-        return Finger(d["P"], d["R"], d["up"], d.get("thumb"), d.get("flush", 0.0), np.asarray(d["room"], float), d.get("nail", 1.0))
+        big = lambda x: np.where(np.asarray(x, float) > 1e8, np.inf, np.asarray(x, float))  # noqa: E731
+        return Finger(d["P"], d["R"], d["up"], d.get("thumb"), big(d["room"]), d.get("nail", 1.0), d.get("h0"),
+                      big(d["side"]) if d.get("side") is not None else None)
 
     # ---- the axis: the nodes' polyline, its corners rounded, straight on past both ends
     def _poly(self, s):
@@ -100,9 +117,10 @@ class Finger:
         return np.interp(s, self.cum, self.R)
 
     # ---- the shape: how far the surface is from the axis at s along it, th round it (0: the back, pi: the palm side)
-    def rho(self, s, th):
-        s, th = np.broadcast_arrays(np.asarray(s, float), np.asarray(th, float))
+    def _front(self, s, th):
+        """the finger itself, s >= 0"""
         r = self.radius(s)
+        r0 = float(self.R[0])
         c, sn = np.cos(th), np.sin(th)
         wd, wp, wl = np.clip(c, 0, 1) ** 1.5, np.clip(-c, 0, 1) ** 1.5, sn * sn
         D = np.zeros(s.shape)
@@ -111,27 +129,45 @@ class Finger:
         for n_, cj in enumerate(self.joints):   # (the knuckles; on the palm side a crease)
             rj = float(np.interp(cj, self.cum, self.R))
             g = gauss((s - cj) / (0.62 * rj))
-            D += (0.085, 0.065)[min(n_, 1)] * g
-            Lt += 0.035 * g
+            D += (0.10, 0.07)[min(n_, 1)] * g
+            Lt += 0.05 * g
             Pm -= 0.06 * gauss((s - cj) / (0.2 * rj))
         nodes = np.r_[self.cum[:-1], self.S1]
-        for i in range(len(nodes) - 1):   # (the pads between two creases)
+        for i in range(len(nodes) - 1):
             mid, ln = (nodes[i] + nodes[i + 1]) / 2, nodes[i + 1] - nodes[i]
-            Pm += (0.07 if i == len(nodes) - 2 else 0.05) * gauss((s - mid) / (0.3 * ln))
+            Pm += (0.07 if i == len(nodes) - 2 else 0.05) * gauss((s - mid) / (0.3 * ln))   # (the pads between two creases)
+            if i < len(nodes) - 2:   # (a phalanx is a little slimmer between its joints - a thumb's more so)
+                waist = (0.07 if self.thumb else 0.035) * gauss((s - mid) / (0.28 * ln))
+                Lt -= waist
+                D -= 0.6 * waist
         last = float(self.cum[-2])
         D -= 0.10 * sstep(last + 0.25 * self.Ld, last + 0.6 * self.Ld, s)      # (the nail's bed: flatter)
-        Lt -= 0.07 * sstep(last + 0.35 * self.Ld, self.Lc + 0.3 * self.cap, s)  # (the tip narrower than the joint)
-        # (by its base the finger is as high as the hand's back - a broad top there, not a ridge)
-        fl = self.flush * (1 - sstep(0.0, 0.5 * self.L1, s))
-        f = 1 + wd * D + wl * Lt + wp * Pm + np.clip(c, 0, 1) ** 0.6 * fl
-        # (no wider than the room to the next finger)
+        # (the tip narrower than the joint - a thumb's hardly: its last phalanx is a broad pad)
+        Lt -= (0.015 if self.thumb else 0.07) * sstep(last + 0.35 * self.Ld, self.Lc + 0.3 * self.cap, s)
+        root = 1 - sstep(0.0, 0.4 * self.L1, s)
+        Lt += 0.10 * root                                # (wider by its root: it runs into the hand, into its neighbour)
+        # (by its base the finger's back rises toward the hand's own back - a broad top there, not a ridge)
+        fl = 0.0
+        if self.h0 is not None:
+            fl = 0.6 * (self.h0 / r0 - 1) * (1 - sstep(0.0, 0.5 * self.L1, s))
+        f = 1 + wd * D + wl * Lt + wp * Pm + np.clip(c, 0, 1) ** 0.7 * fl
+        # no wider than the room to the next finger - but by the root a quarter more: two roots meet and run into each
+        # other, the groove between them is the web; on the hand's outer side no wider than the hand was there
         room = np.where(sn > 0, np.interp(s, self.cum, self.room[:, 1]), np.interp(s, self.cum, self.room[:, 0]))
-        k = np.minimum(1.0, room / np.maximum(r * (1 + Lt), 1e-12))
+        room = room * (1 + 0.25 * (1 - sstep(0.05 * self.L1, 0.4 * self.L1, s)))
+        sd = np.where(sn > 0, self.side[1], self.side[0])
+        with np.errstate(invalid="ignore"):
+            lim = np.where(np.isfinite(sd), sd * 1.05 + (1.4 * r - sd * 1.05) * sstep(0.0, 0.45 * self.L1, s), np.inf)
+        k = np.minimum(1.0, np.minimum(room, lim) / np.maximum(r * (1 + Lt), 1e-12))
         f *= 1 - wl * (1 - k)
         out = r * f
         tip = np.clip((s - self.Lc) / self.cap, 0, 1)
-        out = out * np.sqrt(np.maximum(1 - tip * tip, 0))
-        back = np.clip(s / self.S0, 0, 1)
+        return out * np.sqrt(np.maximum(1 - tip * tip, 0))
+
+    def rho(self, s, th):
+        s, th = np.broadcast_arrays(np.asarray(s, float), np.asarray(th, float))
+        out = np.array(self._front(np.maximum(s, 0.0), th), float)
+        back = np.clip(s / self.S0, 0, 1)      # (behind the base: inside the hand, closed there)
         return out * np.sqrt(1 - 0.8 * back * back)
 
     def surf(self, s, th):
@@ -139,7 +175,7 @@ class Finger:
         A, d, u, a = self.axis(s)
         return A + self.rho(s, th)[..., None] * (np.cos(th)[..., None] * u + np.sin(th)[..., None] * a)
 
-    # ---- the grid: rows of points round the axis from inside the palm to the tip, a pole at each end
+    # ---- the grid: rows of points round the axis from inside the hand to the tip, a pole at each end
     def rows(self):
         ds = 2 * np.pi * self.rm / N_TH * 0.85
         back = np.linspace(self.S0, 0, 5)[1:-1]
@@ -217,16 +253,22 @@ def hand_up(chains):
 
 
 def fingers_of(hands, height, M0, gap, chain_of) -> list:
-    """-> [[Finger per finger] per hand]: each finger's radii kept under the room to its neighbours (gap between two),
-    its back by its base lifted to the hand's own back (a ray up from the base against the model before the cut)"""
+    """-> [[Finger per finger] per hand]: each finger's radii kept under the room to its neighbours (gap between two)
+    and made slimmer toward the tip (TAPER), the hand measured for its root - the back of the hand over the line from
+    the base toward the wrist (rays up from it against the model before the cut), the hand's own side by the base"""
     V, F = M0["V"], M0["F"]
     out = []
     for hand in hands:
         chains = [chain_of(tb) for tb in hand]
         up = hand_up(chains)
         allp = np.array([p_ for ch in chains for p_, _ in ch])
-        near = np.linalg.norm(V[F].mean(1) - allp.mean(0), axis=1) < 1.6 * float(np.linalg.norm(allp - allp.mean(0), axis=1).max())
+        near = np.linalg.norm(V[F].mean(1) - allp.mean(0), axis=1) < 2.8 * float(np.linalg.norm(allp - allp.mean(0), axis=1).max())
         tri = V[F[near]]
+        # (the wrist's side: behind the fingers' bases by 1.3 of a finger's length - the tendons run toward it)
+        fing = [ch for tb, ch in zip(hand, chains) if not tb.get("thumb")] or chains
+        Bm = np.mean([ch[0][0] for ch in fing], 0)
+        dm = _unit(np.mean([_unit(np.asarray(ch[-1][0]) - np.asarray(ch[0][0])) for ch in fing], 0))
+        wrist = Bm - dm * 1.3 * float(np.mean([np.linalg.norm(np.asarray(ch[-1][0]) - np.asarray(ch[0][0])) for ch in fing]))
         fs = []
         for k, (tb, ch) in enumerate(zip(hand, chains)):
             P = np.array([p_ for p_, _ in ch], float)
@@ -234,14 +276,9 @@ def fingers_of(hands, height, M0, gap, chain_of) -> list:
             d = _unit(P[-1] - P[0])
             u = _unit(up - (up @ d) * d)
             a = np.cross(d, u)
-            fup = up
-            if tb.get("thumb") and len(chains) > 1:
-                # (a thumb's nail does not face up with the others': it is turned about its own axis away from them,
-                # half way to facing sideways)
-                other = np.array([p_ for kk, ch2 in enumerate(chains) if kk != k for p_, _ in ch2], float).mean(0)
-                away = -np.sign((other - P.mean(0)) @ a) or 1.0
-                fup = np.cos(np.radians(THUMB_ROLL)) * u + np.sin(np.radians(THUMB_ROLL)) * away * a
+            thumb = bool(tb.get("thumb")) and len(chains) > 1
             room = np.full((len(P), 2), np.inf)
+            open_side = [True, True]   # (no finger beside it there: the hand's own side - a thumb is no wall)
             for nb in (k - 1, k + 1):
                 if not 0 <= nb < len(chains):
                     continue
@@ -249,9 +286,49 @@ def fingers_of(hands, height, M0, gap, chain_of) -> list:
                 side = 1 if (Pn.mean(0) - P.mean(0)) @ a > 0 else 0
                 for i in range(len(P)):
                     room[i, side] = max((_seg_dist(P[i], Pn) - gap) / 2, 0.25 * R[i])
+                open_side[side] = bool(hand[nb].get("thumb"))
             # (a round finger: no thicker than a little over what its sides have room for)
             R = np.minimum(R, 1.12 * room.min(1))
-            fs.append(Finger(P, R, fup, tb.get("thumb"), 0.0, room if fup is up else np.full_like(room, np.inf)))
+            tp = TAPER_THUMB if thumb else TAPER
+            R = R * np.interp(np.linspace(0, 1, len(R)), np.linspace(0, 1, len(tp)), tp)
+            if thumb:
+                # (a thumb's nail does not face up with the others': it is turned about its own axis away from them,
+                # half way to facing sideways)
+                other = np.array([p_ for kk, ch2 in enumerate(chains) if kk != k for p_, _ in ch2], float).mean(0)
+                away = -np.sign((other - P.mean(0)) @ a) or 1.0
+                fup = np.cos(np.radians(THUMB_ROLL)) * u + np.sin(np.radians(THUMB_ROLL)) * away * a
+                fs.append(Finger(P, R, fup, True, np.full_like(room, np.inf)))
+                continue
+            # the hand measured behind the base, along the line a tendon takes - the knuckle 1.1 radii behind
+            # the base, from it half the way to the wrist: the back of the hand over it (rays up), the hand's own
+            # side by the base
+            r0 = float(R[0])
+            d0 = _unit(P[1] - P[0])
+            sk = -1.1 * r0
+            K = P[0] + sk * d0
+            T = K + 0.52 * (wrist - K)
+            S = np.linspace(sk - float(np.linalg.norm(T - K)), 0.0, 18)
+            A = np.where((S >= sk)[:, None], P[0] + S[:, None] * d0, K + (sk - S)[:, None] * _unit(T - K))
+            H = np.full(len(S), np.nan)
+            for i in range(len(S)):
+                hit = _rays(A[i], u, tri)
+                if len(hit) and 0.5 * r0 < hit[0] < 3.0 * r0:
+                    H[i] = hit[0]
+            ok = np.isfinite(H)
+            if ok.sum() < 3:   # (no back of the hand found over it: a plain root)
+                fs.append(Finger(P, R, up, False, room))
+                continue
+            H = np.interp(S, S[ok], H[ok])
+            side = np.array([np.inf, np.inf])
+            for j, sgn in ((0, -1.0), (1, 1.0)):
+                if not open_side[j]:
+                    continue   # (a neighbour on that side)
+                hs = [x[0] for x in (_rays(q, sgn * a, tri) for q in (P[0], K)) if len(x)]
+                if hs and min(hs) < 1.8 * r0:
+                    side[j] = min(hs)
+            f = Finger(P, R, up, False, room, h0=float(np.clip(H[-1], 0.9 * r0, 1.7 * r0)), side=side)
+            f.relief = {"S": S, "Q": A + u * H[:, None], "sk": sk, "r": r0, "up": u}
+            fs.append(f)
         out.append(fs)
     return out
 
@@ -259,7 +336,7 @@ def fingers_of(hands, height, M0, gap, chain_of) -> list:
 def build(hands_f) -> dict:
     """the fingers' meshes for blender_improve.py (nf_*: one mesh, per face its finger) and what paint needs"""
     Vs, Fs, Cs, cells, of, Urows, dVs, nrow = [], [], [], [], [], [], [], []
-    off, fid, meta = 0, 0, []
+    off, fid, meta, rl = 0, 0, [], []
     for hi, fs in enumerate(hands_f):
         for f in fs:
             m = mesh(f)
@@ -270,6 +347,8 @@ def build(hands_f) -> dict:
             # (the unwrap from a little behind the base on: what is inside the palm has no room of its own)
             first = int(np.searchsorted(m["S"], -0.3 * f.R[0]))
             meta.append({"finger": f.to_json(), "hand": hi, "S": m["S"].tolist(), "Urow": m["Urow"].tolist(), "dV": m["dV"], "first": first})
+            if getattr(f, "relief", None):
+                rl.append(f.relief)
             off += len(m["V"])
             fid += 1
     if not Vs:
@@ -279,8 +358,15 @@ def build(hands_f) -> dict:
         U[i, :len(u)] = u
     return {"nf_V": np.concatenate(Vs), "nf_F": np.concatenate(Fs), "nf_C": np.concatenate(Cs), "nf_cell": np.concatenate(cells),
             "nf_of": np.asarray(of, np.int64), "nf_U": U, "nf_rows": np.asarray(nrow, np.int64), "nf_dV": np.asarray(dVs, float),
-            "nf_first": np.asarray([m["first"] for m in meta], np.int64), "nf_hand": np.asarray([m["hand"] for m in meta], np.int64),
-            "nf_nth": np.int64(N_TH), "nf_dens": np.float64(DENS), "meta": meta}
+            "nf_first": np.asarray([m["first"] for m in meta], np.int64),
+"nf_hand": np.asarray([m["hand"] for m in meta], np.int64),
+            "nf_nth": np.int64(N_TH), "nf_dens": np.float64(DENS), "meta": meta,
+            # (the knuckles and tendons - blender_improve.py raises them on the hand's own skin: per finger the line on
+            # the hand's back from toward the wrist to the base, s along it, the knuckle's place, a radius, up)
+            "rl_Q": np.array([x["Q"] for x in rl], float).reshape(-1, 18, 3), "rl_S": np.array([x["S"] for x in rl], float).reshape(-1, 18),
+            "rl_sk": np.array([x["sk"] for x in rl], float), "rl_r": np.array([x["r"] for x in rl], float),
+            "rl_up": np.array([x["up"] for x in rl], float).reshape(-1, 3),
+            "rl_amp": np.array([KNUCKLE, TENDON], float)}
 
 
 # ---------------------------------------------------------------- the picture
@@ -320,22 +406,21 @@ def features(f: Finger, s, th, seed=0):
         rj = float(np.interp(cj, f.cum, f.R))
         ds = s - cj
         wn = w / rj
-        # the knuckle's wrinkles on the back: a few fine lines across, the middle one the longest (together an oval
-        # patch), each bowed away from the joint's middle at its ends and a little uneven - fewer and shorter on the
-        # last joint
+        # the knuckle's wrinkles on the back: a small oval patch of short fine creases across the finger - the middle
+        # ones straight, the outer ones bent round the patch like brackets, no two alike; fewer on the last joint
         big = n_ == 0
-        offs = (-0.40, -0.21, -0.03, 0.16, 0.35) if big else (-0.2, 0.0, 0.2)
-        span = 0.5 if big else 0.34
+        offs = (-0.27, -0.12, 0.02, 0.15, 0.28) if big else (-0.15, 0.0, 0.15)
+        span = 0.36 if big else 0.24
         lk = np.zeros(s.shape)
         for k_, o in enumerate(offs):
-            half = (0.95 if big else 0.8) * np.sqrt(max(1 - (o / span) ** 2, 0.05))
-            at_ = o * (1 + 0.45 * wn * wn) + 0.035 * wob(wn, k_ + 7 * n_)
-            half = half * (0.85 + 0.3 * float(_lattice(seed + 9, 8, 8)[n_ % 8, k_ % 8]))        # (no two alike)
-            shift = 0.25 * half * (float(_lattice(seed + 10, 8, 8)[n_ % 8, k_ % 8]) - 0.5)
-            strength = (1.0 - 0.45 * abs(o) / span) * sstep(half, 0.5 * half, np.abs(wn - shift))
-            lk = np.maximum(lk, strength * gauss((ds / rj - at_) / 0.026))
+            rnd = float(_lattice(seed + 9, 8, 8)[n_ % 8, k_ % 8])
+            half = (0.62 if big else 0.5) * np.sqrt(max(1 - (o / span) ** 2, 0.12)) * (0.8 + 0.4 * rnd)
+            shift = 0.2 * half * (float(_lattice(seed + 10, 8, 8)[n_ % 8, k_ % 8]) - 0.5)
+            at_ = o * (1 - 0.55 * ((wn - shift) / max(half, 1e-6)) ** 2) + 0.022 * wob(wn, k_ + 7 * n_)
+            strength = (0.95 - 0.35 * abs(o) / span) * sstep(half, 0.45 * half, np.abs(wn - shift))
+            lk = np.maximum(lk, strength * gauss((ds / rj - at_) / 0.022))
         line = np.maximum(line, dors * lk)
-        tone -= 0.035 * dors * gauss(ds / (0.5 * rj)) * gauss(wn / 0.9)
+        tone -= 0.03 * dors * gauss(ds / (0.45 * rj)) * gauss(wn / 0.8)
         # (the palm side: a crease across at the joint, a fainter one beside it)
         pc = gauss((ds / rj + 0.03 * wob(wn, 31 + n_) - 0.02 * wn * wn) / 0.035) + 0.45 * gauss((ds / rj - 0.17 + 0.04 * wob(wn, 41 + n_)) / 0.03)
         line = np.maximum(line, palm * np.clip(pc, 0, 1) * 0.75)
@@ -345,12 +430,12 @@ def features(f: Finger, s, th, seed=0):
     # the nail: a plate on the back of the last phalanx from 0.45 of it to a little short of the tip - its sides all
     # but parallel, its root and its free edge rounded
     last = float(f.cum[-2])
-    n0, n1 = last + 0.45 * f.Ld, f.Lc + 0.58 * f.cap
+    n0, n1 = last + (0.36 if f.thumb else 0.42) * f.Ld, f.Lc + 0.68 * f.cap
     sm, hs = (n0 + n1) / 2, (n1 - n0) / 2
     rt = float(f.R[-1])
-    hw = 0.66 * rt
+    hw = (0.82 if f.thumb else 0.74) * rt        # (a thumb's nail: wider and longer)
     ww = th * np.maximum(f.radius(np.minimum(s, f.Lc)), 1e-9)
-    qn = (np.abs((s - sm) / hs) ** 2.7 + np.abs(ww / hw) ** 2.7) ** (1 / 2.7)
+    qn = (np.abs((s - sm) / hs) ** 3.0 + np.abs(ww / hw) ** 3.0) ** (1 / 3.0)
     onback = sstep(0.0, 0.25, c)
     px = 0.04                                    # (how soft the plate's edge is, in its own half size)
     nail = sstep(1 + px, 1 - px, qn) * onback * f.nail
@@ -361,10 +446,10 @@ def features(f: Finger, s, th, seed=0):
     grain2 = (noise2(s / (0.5 * rm), (th + np.pi) / (2 * np.pi) * 12, seed + 3, 12) - 0.5) * 2
     # (broad shading: the sides by the web darker, the pads a touch lighter)
     side = np.sin(th) ** 2
-    tone -= 0.10 * side * (1 - sstep(0.0, 0.7 * f.L1, s)) + 0.04 * (1 - sstep(-0.2 * rm, 0.35 * f.L1, s))
+    tone -= 0.08 * side * (1 - sstep(0.0, 0.7 * f.L1, s)) * sstep(-1.5 * rm, 0.0, s)
     tone += 0.03 * palm * sum(gauss((s - (a_ + b_) / 2) / (0.3 * (b_ - a_))) for a_, b_ in zip(np.r_[f.cum[:-1]], np.r_[f.cum[1:-1], f.S1]))
     ridge = nail * (noise2(s / (2.0 * rm), ww / (0.07 * rt) + 50, seed + 4) - 0.5)    # (the nail's fine ridges along it)
-    h = (-0.016 * line - 0.03 * fold + 0.022 * nail + 0.008 * edge + 0.004 * ridge
+    h = (-0.012 * line - 0.03 * fold + 0.022 * nail + 0.008 * edge + 0.004 * ridge
          + (1 - nail) * (0.0025 * grain + 0.004 * grain2))
     return {"nail": nail, "fold": fold, "edge": edge, "lun": lun, "line": line, "tone": tone, "grain": grain, "grain2": grain2,
             "h": h * rm, "r": r}
@@ -464,6 +549,16 @@ def paint(glb: Path, npz: Path, tiles_json: Path, out: Path, load, texels, save_
         nm = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).astype(np.float32).copy()
         if nm.shape[:2] != (H, W):
             nm = None
+    # how the hand's own skin varies round its tone by the fingers' bases: the direction its colour swings along and
+    # how far (a generator's skin is mottled - a clean finger beside it reads as another material)
+    pc, sig = np.zeros(3, np.float32), 0.0
+    if old.sum() > 200:
+        oc = old_col.astype(np.float32)
+        oc = oc - np.median(oc, 0)
+        _, sv_, vt_ = np.linalg.svd(oc[:: max(1, len(oc) // 20000)], full_matrices=False)
+        pc = vt_[0] * (1 if vt_[0].sum() >= 0 else -1)
+        pr = oc @ pc
+        sig = float(np.clip((np.percentile(pr, 84) - np.percentile(pr, 16)) / 2, 0, 20))
     nth = int(z["nf_nth"])
     done = 0
     for t in tiles["tiles"]:
@@ -496,12 +591,17 @@ def paint(glb: Path, npz: Path, tiles_json: Path, out: Path, load, texels, save_
         c = np.cos(th)[..., None]
         base = cp + (cb - cp) * sstep(-0.45, 0.45, c)
         col = base * (1 + ft["tone"][..., None])
+        # (the hand's mottle runs on along the first phalanx and fades out toward its joint: no line where the old
+        # picture stops)
+        mot = (0.65 * (noise2(s / (1.0 * f.rm) + 3.3, (th + np.pi) / (2 * np.pi) * 5, 11 * k + 21, 5) - 0.5) * 2
+               + 0.35 * (noise2(s / (0.4 * f.rm) + 9.1, (th + np.pi) / (2 * np.pi) * 12, 11 * k + 22, 12) - 0.5) * 2)
+        col = col + pc * (MOTTLE * sig * mot * (1 - sstep(0.15 * f.L1, 1.15 * f.L1, s)))[..., None]
         col = col + amp * (0.9 * ft["grain"] + 0.7 * ft["grain2"])[..., None] * (1 - ft["nail"][..., None])
-        col = col * (1 - 0.17 * ft["line"][..., None])
+        col = col * (1 - 0.13 * ft["line"][..., None])
         # the nail: the skin's own colour, paler and less saturated; lighter toward its free edge, a faint half moon
         lumc = (base @ np.array([0.3, 0.59, 0.11]))[..., None]
-        plate = (0.78 * base + 0.22 * lumc) * 1.05 + 7
-        plate = plate * (1 + 0.09 * ft["edge"][..., None] + 0.03 * ft["lun"][..., None])
+        plate = (0.8 * base + 0.2 * lumc) * np.array([1.07, 1.05, 1.2]) + 5      # (paler and pinker than the skin)
+        plate = plate * (1 + 0.08 * ft["edge"][..., None] + 0.03 * ft["lun"][..., None])
         col = col * (1 - ft["nail"][..., None]) + plate * ft["nail"][..., None]
         col = col * (1 - 0.16 * ft["fold"][..., None])
         # by its root the finger takes the colour of the hand's skin it comes out of (that skin's own light and dark
@@ -513,9 +613,13 @@ def paint(glb: Path, npz: Path, tiles_json: Path, out: Path, load, texels, save_
             dd_, ii_ = old_tree.query(Pr, k=24)
             wk = np.exp(-2 * (dd_ / np.maximum(dd_[:, -1:], 1e-9)) ** 2)
             loc = (old_col[ii_] * wk[..., None]).sum(1) / wk.sum(1, keepdims=True)
-            wr = np.exp(-(dd_[:, 0] / (0.7 * f.R[0])) ** 2) * (1 - sstep(0.25 * f.L1, 0.6 * f.L1, s[root]))
+            # (the hand's skin as it is by the root, but no lighter or darker than the finger's own tone by an eighth:
+            # a generator's texture has light baked into it - a white patch by a knuckle ran on along the whole root)
+            ref = col[root] / np.maximum(1 - 0.13 * ft["line"][root][:, None], 1e-6)
+            loc = np.clip(loc, ref * 0.88, ref * 1.12)
+            wr = np.exp(-(dd_[:, 0] / (0.45 * f.R[0])) ** 2) * (1 - sstep(0.15 * f.L1, 0.45 * f.L1, s[root]))
             wroot[root] = wr
-            col[root] = col[root] * (1 - wr[:, None]) + loc * (1 - 0.17 * ft["line"][root][:, None]) * wr[:, None]
+            col[root] = col[root] * (1 - wr[:, None]) + loc * (1 - 0.13 * ft["line"][root][:, None]) * wr[:, None]
             if old_mr is not None:
                 loc_mr = (old_mr[ii_] * wk[..., None]).sum(1) / wk.sum(1, keepdims=True)
         Yi = H - 1 - Yb
@@ -535,10 +639,54 @@ def paint(glb: Path, npz: Path, tiles_json: Path, out: Path, load, texels, save_
             n3 /= np.linalg.norm(n3, axis=-1, keepdims=True)
             nm[Yi, X] = (n3 * 0.5 + 0.5) * 255
         done += 1
+    # the other side of the seam: the hand's own skin within FEATHER radii of a finger's root is calmed toward its
+    # tone, the nearer the more - its mottle, its relief in the normal map and its roughness fade toward the clean
+    # finger as the finger's fade toward the hand
+    feather = 0
+    if old_tree is not None:
+        from scipy.ndimage import binary_dilation, distance_transform_edt
+        oi = np.nonzero(old)[0]
+        op, on_ = Tx["pos"][oi], Tx["nrm"][oi]
+        best, tone_t = np.full(len(oi), np.inf), np.zeros((len(oi), 3), np.float32)
+        for k, f in enumerate(fingers):
+            Sg = np.linspace(-0.4 * f.R[0], 0.5 * f.L1, 10)
+            Pg = f.surf(Sg[:, None], f.thetas()[None, :]).reshape(-1, 3)
+            dk = cKDTree(Pg).query(op)[0]
+            _, _, u_, _ = (x[0] for x in f.axis(np.array([0.0])))
+            side = sstep(-0.3, 0.3, on_ @ u_)[:, None]
+            tk = tones[k]["palm"] + (tones[k]["back"] - tones[k]["palm"]) * side
+            dk = dk / (FEATHER * float(f.R[0]))       # (in this finger's own reach)
+            m = dk < best
+            best[m], tone_t[m] = dk[m], tk[m]
+        wf = FEATHER_K * (1 - sstep(0.1, 1.0, best))
+        on = wf > 0.003
+        if on.any():
+            ti = Tx["idx"][oi[on]]
+            ty, tx = np.divmod(ti, W)
+            w3 = wf[on, None]
+            img[ty, tx] = img[ty, tx] + w3 * (tone_t[on] - img[ty, tx])
+            if mr is not None and mr_med is not None:
+                mr[ty, tx, 1] = mr[ty, tx, 1] + wf[on] * (mr_med[1] - mr[ty, tx, 1])
+            if nm is not None:
+                nm[ty, tx] = nm[ty, tx] + 0.8 * w3 * (np.array([128, 128, 255], np.float32) - nm[ty, tx])
+            # (round the changed texels: the same colours two pixels out where nothing lies - mip levels)
+            mask = np.zeros(H * W, bool)
+            mask[ti] = True
+            mask = mask.reshape(H, W)
+            cover = np.zeros(H * W, bool)
+            cover[Tx["idx"]] = True
+            ring = binary_dilation(mask, iterations=2) & ~cover.reshape(H, W)
+            if ring.any():
+                _, (iy, ix) = distance_transform_edt(~mask, return_indices=True)
+                for im_ in (img, mr, nm):
+                    if im_ is not None:
+                        im_[ring] = im_[iy[ring], ix[ring]]
+            feather = int(on.sum())
     images = {M["base_img"]: Image.fromarray(img.clip(0, 255).astype(np.uint8))}
     if mr is not None and M.get("mr_img") is not None and M["mr_img"] != M["base_img"]:
         images[M["mr_img"]] = Image.fromarray(mr.clip(0, 255).astype(np.uint8))
     if nm is not None:
         images[ni] = Image.fromarray(nm.clip(0, 255).astype(np.uint8))
     save_images(glb, out, images)
-    return {"tiles": done, "grain": round(amp, 2), "tones": [[int(x) for x in t["back"]] for t in tones]}
+    return {"tiles": done, "grain": round(amp, 2), "mottle": round(sig, 2), "feathered_texels": feather,
+            "tones": [[int(x) for x in t["back"]] for t in tones]}

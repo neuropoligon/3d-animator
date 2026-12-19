@@ -265,6 +265,96 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
     bm = bmesh.new()   # (one surface where the glTF split its vertices along the UV seams: the cut closes)
     bm.from_mesh(me)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6 * sz / max(mw.to_scale()))
+    # ---- the knuckles and the tendons (finger_build.py's rl_*), before any cut - on the hand as it came: behind each
+    # finger's base the hand's own skin is raised, a bump where the knuckle is and from it a narrow ridge toward the
+    # wrist, fading out. The skin there is made denser first (a generator's hand has faces a few millimetres across);
+    # its unwrap and picture are its own - only the points move, along the hand's «up». The cut then goes through it
+    relief = None
+    if "rl_Q" in z.files and len(z["rl_Q"]) and opt.get("relief", "1") != "0":
+        RQ, RS, RSK, RR, RUP = z["rl_Q"], z["rl_S"], z["rl_sk"], z["rl_r"], z["rl_up"]
+        k_amp, t_amp = (float(x) for x in z["rl_amp"])
+        k_amp, t_amp = k_amp * float(opt.get("knuckles_k", 1.0)), t_amp * float(opt.get("tendons_k", 1.0))
+        Mr = np.array(mw)
+        Mri = np.linalg.inv(Mr)
+
+        def field(G):
+            """-> how far each point (glTF) is raised, along which direction"""
+            amp, upv = np.zeros(len(G)), np.zeros((len(G), 3))
+            for k in range(len(RQ)):
+                Q, S_, r0, sk = RQ[k], RS[k], float(RR[k]), float(RSK[k])
+                box = (G > Q.min(0) - 1.5 * r0).all(1) & (G < Q.max(0) + 1.5 * r0).all(1)
+                ids = np.nonzero(box)[0]
+                if not len(ids):
+                    continue
+                P_ = G[ids]
+                dmin, sv = np.full(len(ids), np.inf), np.zeros(len(ids))
+                for j in range(len(Q) - 1):
+                    ab = Q[j + 1] - Q[j]
+                    tt = np.clip((P_ - Q[j]) @ ab / max(float(ab @ ab), 1e-12), 0, 1)
+                    dd = np.linalg.norm(P_ - (Q[j] + tt[:, None] * ab), axis=1)
+                    m = dd < dmin
+                    dmin[m], sv[m] = dd[m], S_[j] + tt[m] * (S_[j + 1] - S_[j])
+                lt = sk - float(S_[0])
+                q0 = np.clip((sv - S_[0] - 0.05 * lt) / (0.4 * lt), 0, 1)
+                tend = q0 * q0 * (3 - 2 * q0)
+                a_ = r0 * (t_amp * tend * np.exp(-(dmin / (0.24 * r0)) ** 2)
+                           + k_amp * np.exp(-((sv - sk) / (0.8 * r0)) ** 2) * np.exp(-(dmin / (0.7 * r0)) ** 2))
+                a_[a_ < 0.005 * r0] = 0.0      # (a ridge's far skirt is nothing: the skin there is left as it is)
+                m = a_ > amp[ids]
+                amp[ids[m]] = a_[m]
+                upv[ids[m]] = RUP[k]
+            return amp, upv
+
+        def gl_of():
+            L_ = np.array([v.co[:] for v in bm.verts], float).reshape(-1, 3)
+            W_ = L_ @ Mr[:3, :3].T + Mr[:3, 3]
+            return np.stack([W_[:, 0], W_[:, 2], -W_[:, 1]], 1)
+        fine = 0.12 * float(np.mean(RR)) / max(mw.to_scale())
+        cuts_made = 0
+        for _ in range(5):   # (the longest edges in the raised places halved, again and again)
+            bm.verts.ensure_lookup_table()
+            bm.verts.index_update()
+            G_ = gl_of()
+            ev = np.array([[e.verts[0].index, e.verts[1].index] for e in bm.edges], np.int64).reshape(-1, 2)
+            el = np.linalg.norm(G_[ev[:, 0]] - G_[ev[:, 1]], axis=1)
+            cand = np.nonzero(el > fine * max(mw.to_scale()))[0]
+            # (an edge is in a raised place by its ends or by any point along it: a tendon's ridge is narrower than a
+            # generator's face - a long edge crossing it has both ends outside, and left whole it stood out as a shard)
+            hot_e = np.zeros(len(cand), bool)
+            for t_ in (0.0, 0.25, 0.5, 0.75, 1.0):
+                hot_e |= field(G_[ev[cand, 0]] * (1 - t_) + G_[ev[cand, 1]] * t_)[0] > 0.02 * float(np.mean(RR))
+            bm.edges.ensure_lookup_table()
+            long_ = [bm.edges[int(i)] for i in cand[hot_e]]
+            if not long_:
+                break
+            # (use_single_edge: a triangle with one edge halved becomes two triangles - left as it was it is a four-
+            # cornered face with three corners in a line, and triangulating that gave faces of no area: 56 open edges,
+            # and the Booleans after it tore the surface)
+            bmesh.ops.subdivide_edges(bm, edges=long_, cuts=1, use_single_edge=True, use_grid_fill=True)
+            bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+            cuts_made += len(long_)
+        bm.verts.ensure_lookup_table()
+        bm.verts.index_update()
+        bm.normal_update()
+        G = gl_of()
+        amp, upv = field(G)
+        moved, raised_v = 0, []
+        for v in bm.verts:
+            a_ = amp[v.index]
+            if a_ <= 0:
+                continue
+            nw = (mw.to_3x3() @ v.normal).normalized()
+            facing = float(np.array([nw.x, nw.z, -nw.y]) @ upv[v.index])
+            if facing < 0.25:   # (the back of the hand only: not its side, not the palm)
+                continue
+            g = G[v.index] + upv[v.index] * a_ * min(1.0, (facing - 0.25) / 0.35)
+            v.co = Vector(np.array([g[0], -g[2], g[1]]) @ Mri[:3, :3].T + Mri[:3, 3])
+            moved += 1
+            raised_v.append(v)
+        if raised_v:   # (evened out a little: the ridges stay, the facets of the old faces under them go)
+            bmesh.ops.smooth_vert(bm, verts=raised_v, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+            bmesh.ops.smooth_vert(bm, verts=raised_v, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        relief = {"raised": moved, "edges_cut": cuts_made}
     open_edges = sum(1 for e in bm.edges if not e.is_manifold)
     bm.to_mesh(me)
     from mathutils.bvhtree import BVHTree
@@ -350,8 +440,16 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
         uvname = me.uv_layers.active.name if me.uv_layers.active else "UVMap"
         NV, NF, NC, NOF = z["nf_V"], z["nf_F"], z["nf_C"], z["nf_of"]
         union = {"joined": 0, "apart": 0}
-        for h in sorted(set(int(x) for x in z["nf_hand"])):
-            fsel = np.nonzero(z["nf_hand"][NOF] == h)[0]
+        tb_ = bmesh.new()   # (how open the surface is after the cut: a union must not open it further)
+        tb_.from_mesh(me)
+        bmesh.ops.remove_doubles(tb_, verts=tb_.verts, dist=1e-6 * sz / max(mw.to_scale()))
+        open_cut = sum(1 for e in tb_.edges if e.is_boundary)
+        tb_.free()
+        union["open_cut"] = open_cut
+        # (a finger at a time: by their roots two neighbours run into each other - one finger a closed piece, the
+        # five together would cross themselves)
+        for h in range(len(z["nf_hand"])):
+            fsel = np.nonzero(NOF == h)[0]
             used = np.unique(NF[fsel][NF[fsel] >= 0])
             remap = -np.ones(len(NV), np.int64)
             remap[used] = np.arange(len(used))
@@ -378,6 +476,14 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
                     n_new = sum(1 for pg in ob.data.polygons if pg.material_index == si) if si is not None else 0
                     n_old = len(ob.data.polygons) - n_new
                     good = n_new > 0.3 * len(fsel) and n_old > 0.6 * n_body
+                    if good:   # (a union that tore the surface open - an edge with one face where there was none)
+                        tb_ = bmesh.new()
+                        tb_.from_mesh(ob.data)
+                        bmesh.ops.remove_doubles(tb_, verts=tb_.verts, dist=1e-6 * sz / max(mw.to_scale()))
+                        n_open = sum(1 for e in tb_.edges if e.is_boundary)
+                        good = n_open <= open_cut
+                        union.setdefault("open", []).append(n_open)
+                        tb_.free()
                 except RuntimeError:
                     good = False
             if good:
@@ -412,17 +518,25 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
         kind = lambda f: 2 if f.material_index == new_slot else 1 if f.material_index == slot else 0  # noqa: E731
         seam = [v for v in jb.verts if len({kind(f) for f in v.link_faces}) > 1]
         if seam:
-            kd = KDTree(len(seam))
-            for i, v in enumerate(seam):
-                kd.insert(v.co, i)
-            kd.balance()
+            # (by a wall the seam is relaxed half a radius wide; where a finger's root only rises out of the old skin -
+            # no wall there - a narrow band)
+            walled = [v for v in seam if any(kind(f) == 1 for f in v.link_faces)]
+            kds = []
+            for vs in (walled, seam):
+                kd = KDTree(max(len(vs), 1))
+                for i, v in enumerate(vs):
+                    kd.insert(v.co, i)
+                kd.balance()
+                kds.append(kd if vs else None)
             rad = float(opt.get("blend_r", 0.5)) * r_f / sc_
+            rad_s = float(opt.get("blend_rs", 0.14)) * r_f / sc_
             reg, wts = [], []
             for v in jb.verts:
-                _, _, dist = kd.find(v.co)
                 on_wall = all(kind(f) == 1 for f in v.link_faces)
-                if dist < rad or on_wall:
-                    q = 1.0 if on_wall else 1 - dist / rad
+                dw = kds[0].find(v.co)[2] if kds[0] else 1e9
+                ds_ = kds[1].find(v.co)[2]
+                if on_wall or dw < rad or ds_ < rad_s:
+                    q = 1.0 if on_wall else max(1 - dw / rad, 0.6 * (1 - ds_ / rad_s), 0.0)
                     reg.append(v)
                     wts.append(q * q * (3 - 2 * q))
             for _ in range(int(opt.get("blend_n", 24))):
@@ -932,7 +1046,7 @@ if "fingers" in opt:   # ---- G: the fingers cut apart
         p_.use_smooth = True
     info["fingers"] = {"wall_faces": len(walls), "islands": placed, "of": len(pieces), "shrunk": shrunk, "lost_loops": lost,
                        "px_per_unit": round(D, 1), "open_edges": open_edges, "junk_walls": junk, "grazing_walls": grazed, "pieces_left_out": bad_pieces, "pieces_turned": turned_pieces, "pieces_open": open_pieces, "cuts_undone": undone, "round": rnd, "knuckles": kn,
-                       "new_fingers": None if union is None else {**union, "faces": len(newf), "tiles": len(tiles_out), "tiles_lost": tiles_lost, "blended": blended, "folds_left": folds_left, "all_faces": len(me.polygons)},
+                       "new_fingers": None if union is None else {**union, "faces": len(newf), "tiles": len(tiles_out), "tiles_lost": tiles_lost, "blended": blended, "folds_left": folds_left, "relief": relief, "all_faces": len(me.polygons)},
                        "seconds": round(time.time() - t, 1)}
 
 if "bake" in opt:   # ---- D

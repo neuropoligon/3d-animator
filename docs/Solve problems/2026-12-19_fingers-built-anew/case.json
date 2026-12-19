@@ -5,44 +5,240 @@
   "hook_ru": "Лучший способ разрезать варежку на пальцы — выбросить старые пальцы и построить новые.",
   "status": "solved",
   "date": "2026-12-19",
-  "sessions": [{"name": "Разделить пальцы: пальцы заново", "id": null}],
-  "commits": [],
-  "tags": ["fingers", "hands", "improve", "procedural-texture", "boolean"],
+  "sessions": [
+    {
+      "name": "Разделить пальцы: пальцы заново",
+      "id": null
+    }
+  ],
+  "commits": [
+    "869c092"
+  ],
+  "tags": [
+    "fingers",
+    "hands",
+    "improve",
+    "procedural-texture",
+    "boolean"
+  ],
   "video": {
     "potential": 4,
     "why_ru": "Наглядное «до и после» на одной разметке и простая идея: не чинить, а построить заново.",
     "wow_moment_ru": "Вместо лопаток с прорезями — пальцы с ногтями, а модель легче на четверть.",
     "length_seconds": 90,
-    "thumbnail": {"image": "src/v6_top_free.png", "text_ru": "ВАРЕЖКА → ПАЛЬЦЫ"}
+    "thumbnail": {
+      "image": "src/v6_top_free.png",
+      "text_ru": "ВАРЕЖКА → ПАЛЬЦЫ"
+    }
   },
   "numbers": [
-    {"what_ru": "Граней в модели после шага", "before": 114542, "after": 84501, "unit_ru": "граней", "better": "lower",
-     "measured_on": "копия hero_goblin_undercloth", "run": "single", "note_ru": "из них стенки разрезов: 47 765 → 6 593"},
-    {"what_ru": "Время шага", "before": 159, "after": 103, "unit_ru": "секунд", "better": "lower",
-     "measured_on": "ноутбук, процессор", "run": "single", "note_ru": "старый режим щелей против пересборки пальцев"},
-    {"what_ru": "Резких складок у оснований пальцев", "before": 17, "after": 5, "unit_ru": "штук", "better": "lower",
-     "measured_on": "копия hero_goblin_undercloth", "run": "single", "note_ru": "«было» — исходная модель до разреза; перегиб больше 80 градусов"}
+    {
+      "what_ru": "Граней в модели после шага",
+      "before": 114542,
+      "after": 106351,
+      "unit_ru": "граней",
+      "better": "lower",
+      "measured_on": "копия hero_goblin_undercloth",
+      "run": "single",
+      "note_ru": "84 501 до костяшек и жил; стенки разрезов: 47 765 → 5 469"
+    },
+    {
+      "what_ru": "Время шага",
+      "before": 159,
+      "after": 113,
+      "unit_ru": "секунд",
+      "better": "lower",
+      "measured_on": "ноутбук, процессор",
+      "run": "single",
+      "note_ru": "старый режим щелей против пересборки пальцев; 105–120 с в разных прогонах"
+    },
+    {
+      "what_ru": "Резких складок у оснований пальцев",
+      "before": 17,
+      "after": 21,
+      "unit_ru": "штук",
+      "better": "lower",
+      "measured_on": "копия hero_goblin_undercloth",
+      "run": "single",
+      "note_ru": "«было» — исходная модель до разреза; перегиб больше 80 градусов; 5 до второго прохода"
+    }
   ],
   "media": [
-    {"file": "img/01_before_after_top.jpg", "clean": "src/old_top_free.png", "kind": "render", "role": "before", "pair": "hand-top", "caption_ru": "Слева щели в варежке, справа пальцы, построенные заново"},
-    {"file": "img/02_before_after_oblique.jpg", "clean": "src/v6_obl_free.png", "kind": "render", "role": "after", "pair": "hand-oblique", "caption_ru": "Тот же ракурс, что на скриншоте пользователя"},
-    {"file": "img/03_before_after_shape.jpg", "clean": null, "kind": "render", "role": "cause", "pair": "hand-shape", "caption_ru": "Форма без текстуры: плоская пластина с прорезями против круглых пальцев"},
-    {"file": "img/04_before_after_palm.jpg", "clean": "src/v6_bottom_free.png", "kind": "render", "role": "after", "pair": "hand-palm", "caption_ru": "Ладонь: складки на сгибах и подушечки"},
-    {"file": "img/05_first_try_vs_final.jpg", "clean": null, "kind": "render", "role": "attempt", "pair": null, "caption_ru": "Первая попытка: морщины кольцами, белые квадратные ногти"},
-    {"file": "img/06_left_hand.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Вторая кисть"},
-    {"file": "img/07_fist.jpg", "clean": null, "kind": "render", "role": "check", "pair": null, "caption_ru": "Кулак после сборки скелета на новых пальцах"}
+    {
+      "file": "img/01_before_after_top.jpg",
+      "clean": "src/old_top_free.png",
+      "kind": "render",
+      "role": "before",
+      "pair": "hand-top",
+      "caption_ru": "Слева щели в варежке, справа пальцы, построенные заново"
+    },
+    {
+      "file": "img/02_before_after_oblique.jpg",
+      "clean": "src/v6_obl_free.png",
+      "kind": "render",
+      "role": "after",
+      "pair": "hand-oblique",
+      "caption_ru": "Тот же ракурс, что на скриншоте пользователя"
+    },
+    {
+      "file": "img/03_before_after_shape.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "cause",
+      "pair": "hand-shape",
+      "caption_ru": "Форма без текстуры: плоская пластина с прорезями против круглых пальцев"
+    },
+    {
+      "file": "img/04_before_after_palm.jpg",
+      "clean": "src/v6_bottom_free.png",
+      "kind": "render",
+      "role": "after",
+      "pair": "hand-palm",
+      "caption_ru": "Ладонь: складки на сгибах и подушечки"
+    },
+    {
+      "file": "img/05_first_try_vs_final.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "attempt",
+      "pair": null,
+      "caption_ru": "Первая попытка: морщины кольцами, белые квадратные ногти"
+    },
+    {
+      "file": "img/06_left_hand.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "result",
+      "pair": null,
+      "caption_ru": "Вторая кисть"
+    },
+    {
+      "file": "img/07_fist.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "check",
+      "pair": null,
+      "caption_ru": "Кулак после сборки скелета на новых пальцах"
+    },
+    {
+      "file": "img/08_reference_before_after.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "result",
+      "pair": null,
+      "caption_ru": "Образец пользователя, первый результат и второй проход"
+    },
+    {
+      "file": "img/09_both_hands.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "result",
+      "pair": null,
+      "caption_ru": "Обе кисти после второго прохода"
+    },
+    {
+      "file": "img/10_fist_knuckles.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "check",
+      "pair": null,
+      "caption_ru": "Кулак на модели с костяшками и жилами"
+    },
+    {
+      "file": "img/11_shape_knuckles_tendons.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "result",
+      "pair": null,
+      "caption_ru": "Форма без текстуры: костяшки и жилы"
+    },
+    {
+      "file": "img/12_transition_top.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "result",
+      "pair": "transition",
+      "caption_ru": "Правая кисть: без перехода и с плавным переходом текстур"
+    },
+    {
+      "file": "img/13_transition_left.jpg",
+      "clean": null,
+      "kind": "render",
+      "role": "result",
+      "pair": "transition",
+      "caption_ru": "Левая кисть: без перехода и с переходом"
+    }
   ],
   "models": [
-    {"role": "before", "path": "work/finger_finish/bench/old_fingers.glb", "label_ru": "Щели в варежке", "height_m": 0.95, "front_yaw_deg": 0, "quirks_ru": "модель в единицах, высота 0,95"},
-    {"role": "after", "path": "work/finger_finish/bench/fingers.glb", "label_ru": "Пальцы заново", "height_m": 0.95, "front_yaw_deg": 0, "quirks_ru": ""}
+    {
+      "role": "before",
+      "path": "work/finger_finish/bench/old_fingers.glb",
+      "label_ru": "Щели в варежке",
+      "height_m": 0.95,
+      "front_yaw_deg": 0,
+      "quirks_ru": "модель в единицах, высота 0,95"
+    },
+    {
+      "role": "after",
+      "path": "work/finger_finish/bench/fingers.glb",
+      "label_ru": "Пальцы заново",
+      "height_m": 0.95,
+      "front_yaw_deg": 0,
+      "quirks_ru": ""
+    }
   ],
   "beats": [
-    {"n": 1, "seconds": 10, "say_ru": "У этого гоблина вместо пальцев варежка: щели между пальцами только нарисованы.", "sub_ru": "Кисть-варежка", "show": ["img/03_before_after_shape.jpg"]},
-    {"n": 2, "seconds": 15, "say_ru": "Раньше мы прорезали щели. Получались плоские лопатки со старым рисунком сверху.", "sub_ru": "9 мм толщины при 17 мм ширины", "show": ["src/old_top_free.png"]},
-    {"n": 3, "seconds": 20, "say_ru": "Теперь старые пальцы срезаются целиком, а по разметке строятся новые: с костяшками, подушечками и ногтем.", "sub_ru": "Срезать и построить заново", "show": ["img/01_before_after_top.jpg"]},
-    {"n": 4, "seconds": 15, "say_ru": "Текстуру программа рисует сама цветом кожи кисти. Первая попытка вышла смешной.", "sub_ru": "Морщины кольцами, ногти-экраны", "show": ["img/05_first_try_vs_final.jpg"]},
-    {"n": 5, "seconds": 15, "say_ru": "Модель полегчала на четверть, а кулак сжимается по фалангам.", "sub_ru": "114 542 → 84 501 грань", "show": ["img/07_fist.jpg"]}
+    {
+      "n": 1,
+      "seconds": 10,
+      "say_ru": "У этого гоблина вместо пальцев варежка: щели между пальцами только нарисованы.",
+      "sub_ru": "Кисть-варежка",
+      "show": [
+        "img/03_before_after_shape.jpg"
+      ]
+    },
+    {
+      "n": 2,
+      "seconds": 15,
+      "say_ru": "Раньше мы прорезали щели. Получались плоские лопатки со старым рисунком сверху.",
+      "sub_ru": "9 мм толщины при 17 мм ширины",
+      "show": [
+        "src/old_top_free.png"
+      ]
+    },
+    {
+      "n": 3,
+      "seconds": 20,
+      "say_ru": "Теперь старые пальцы срезаются целиком, а по разметке строятся новые: с костяшками, подушечками и ногтем.",
+      "sub_ru": "Срезать и построить заново",
+      "show": [
+        "img/01_before_after_top.jpg"
+      ]
+    },
+    {
+      "n": 4,
+      "seconds": 15,
+      "say_ru": "Текстуру программа рисует сама цветом кожи кисти. Первая попытка вышла смешной.",
+      "sub_ru": "Морщины кольцами, ногти-экраны",
+      "show": [
+        "img/05_first_try_vs_final.jpg"
+      ]
+    },
+    {
+      "n": 5,
+      "seconds": 15,
+      "say_ru": "Модель полегчала на четверть, а кулак сжимается по фалангам.",
+      "sub_ru": "114 542 → 84 501 грань",
+      "show": [
+        "img/07_fist.jpg"
+      ]
+    }
   ],
-  "reproduce_in_app": ["Модели → Улучшение → «Разделить пальцы» → «Разметить разрезы» → галочка «Собрать пальцы заново» → «Разрезать»"],
-  "regenerate": ["D:\\conda\\envs\\sf3d\\python.exe work/finger_finish/run.py cut work/finger_finish/bench", "D:\\conda\\envs\\sf3d\\python.exe work/finger_finish/run.py shots work/finger_finish/bench/fingers.glb work/finger_finish/out/v6"]
+  "reproduce_in_app": [
+    "Модели → Улучшение → «Разделить пальцы» → «Разметить разрезы» → галочка «Собрать пальцы заново» → «Разрезать»"
+  ],
+  "regenerate": [
+    "D:\\conda\\envs\\sf3d\\python.exe work/finger_finish/run.py cut work/finger_finish/bench",
+    "D:\\conda\\envs\\sf3d\\python.exe work/finger_finish/run.py shots work/finger_finish/bench/fingers.glb work/finger_finish/out/v6"
+  ]
 }
