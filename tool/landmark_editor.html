@@ -6998,7 +6998,13 @@ async function wearShowOthers() {   // every other saved piece that is already p
   for (const g of [...wearOthers.children]) wearOthers.remove(g);
   for (const f of wearFits) {
     if (!f.glb || (wear && f.item === wear.item)) continue;
-    try { const g = await wearSkinned(f.glb); g.userData.item = f.item; wearOthers.add(g); } catch (e) { /* the result was deleted: skip it */ }
+    try {
+      const g = await wearSkinned(f.glb); g.userData.item = f.item;
+      // (shown as it comes only if it is to be shown: added visible, the whole set went on the hero while the pieces
+      // loaded one by one and came off at the end - the user, 2026-12-19)
+      g.visible = $('wOthers').checked || !!(wear && wear.under && wear.under.has(f.item));
+      wearOthers.add(g);
+    } catch (e) { /* the result was deleted: skip it */ }
   }
   wearUnderList();
   othersShown();
