@@ -7044,12 +7044,19 @@ async function wearSkinned(path) {   // a fitted piece (skeleton + skinned meshe
   });
   return g.scene;
 }
+// (the pieces load one by one, and the list is asked for again meanwhile - a piece opened, its saved state read, the
+// mode switched on: each pass emptied the group once and then went on adding, so every piece came twice or more,
+// mixed, in «Поверх этих вещей» and on the hero. Only the newest pass adds now - the user, 2026-12-19)
+let wearOthersPass = 0;
 async function wearShowOthers() {   // every other saved piece that is already put on
+  const pass = ++wearOthersPass;
   for (const g of [...wearOthers.children]) wearOthers.remove(g);
   for (const f of wearFits) {
     if (!f.glb || (wear && f.item === wear.item)) continue;
     try {
-      const g = await wearSkinned(f.glb); g.userData.item = f.item;
+      const g = await wearSkinned(f.glb);
+      if (pass !== wearOthersPass) return;   // (asked again while this one loaded: the newer pass fills the group)
+      g.userData.item = f.item;
       // (shown as it comes only if it is to be shown: added visible, the whole set went on the hero while the pieces
       // loaded one by one and came off at the end - the user, 2026-12-19)
       g.visible = $('wOthers').checked || !!(wear && wear.under && wear.under.has(f.item));
