@@ -1,0 +1,61 @@
+{
+  "id": "2026-12-19_clean-body-from-tripo",
+  "title_ru": "Можно ли переодеть модель из Tripo в правильную сетку?",
+  "title_en": "Can a Tripo model be re-dressed in a proper mesh?",
+  "hook_ru": "Нейросеть лепит персонажа из ста тысяч случайных треугольников. Мы натянули на него одну аккуратную сетку, как чулок на ногу.",
+  "status": "partial",
+  "date": "2026-12-19",
+  "sessions": [{"name": "Чистая сетка тела после Tripo", "id": ""}],
+  "commits": [],
+  "tags": ["tripo", "topology", "retopology", "registration", "makehuman", "pilot"],
+  "video": {
+    "potential": 4,
+    "why_ru": "Наглядная шторка «хаос / порядок», смешные неудачи с носом и стопами, честный итог.",
+    "wow_moment_ru": "Кисть крупно: у Tripo пальцы срослись и прорезаны чёрными щелями, у чистого тела отдельные пальцы с ровными кольцами.",
+    "length_seconds": 100,
+    "thumbnail": {"image": "src/after_clay_front.png", "text_ru": "ПЕРЕОДЕЛИ СЕТКУ"}
+  },
+  "numbers": [
+    {"what_ru": "Треугольники кожи", "before": 115738, "after": 26756, "unit_ru": "штук", "better": "lower", "measured_on": "hero_goblin_undercloth, рост 0,947 м", "run": "single", "note_ru": ""},
+    {"what_ru": "Несшитые рёбра", "before": 332, "after": 0, "unit_ru": "штук", "better": "lower", "measured_on": "hero_goblin_undercloth", "run": "single", "note_ru": "сшивка вершин с точностью 0,001 мм, все части кожи"},
+    {"what_ru": "Треугольники-иголки", "before": 11275, "after": 5, "unit_ru": "штук", "better": "lower", "measured_on": "hero_goblin_undercloth", "run": "single", "note_ru": "площадь меньше 0,05 мм²"},
+    {"what_ru": "Зеркальный промах, худший", "before": 12.4, "after": 0.5, "unit_ru": "мм", "better": "lower", "measured_on": "ручка симметрии 1", "run": "single", "note_ru": "при ручке 0 остаётся 11,6 мм: форма как у Tripo"},
+    {"what_ru": "Острые складки в позе «сидит»", "before": 354, "after": 79, "unit_ru": "см", "better": "lower", "measured_on": "клип SitIdle, веса со старого тела", "run": "single", "note_ru": "угол между гранями был меньше 60°, стал больше 110°"},
+    {"what_ru": "Заломы морфа по образцу без ремонтов", "before": 673, "after": 208, "unit_ru": "рёбер", "better": "lower", "measured_on": "образец man_muscul", "run": "single", "note_ru": "вычитание двух обёрток дало 1104: не работает"},
+    {"what_ru": "Дырки от маски под кирасой", "before": 3.4, "after": 0.9, "unit_ru": "%", "better": "lower", "measured_on": "23 клипа, в среднем", "run": "single", "note_ru": "кожа сквозь кирасу 15,5 % → 13,9 %"},
+    {"what_ru": "Файл тела", "before": 24.0, "after": 6.9, "unit_ru": "МБ", "better": "lower", "measured_on": "GLB с тремя картами 2048", "run": "single", "note_ru": ""},
+    {"what_ru": "Посадка шаблона", "before": null, "after": 65, "unit_ru": "секунд", "better": "lower", "measured_on": "процессор, без видеокарты", "run": "repeat", "note_ru": "первый запуск ещё около 9 минут на поиск канавок"}
+  ],
+  "media": [
+    {"file": "img/01_before_after.jpg", "clean": "src/before_clay_front.png", "kind": "render", "role": "before", "pair": "goblin-front-clay", "caption_ru": "Гоблин из Tripo: форма, сетка, текстура"},
+    {"file": "img/01_before_after.jpg", "clean": "src/after_clay_front.png", "kind": "render", "role": "after", "pair": "goblin-front-clay", "caption_ru": "То же тело на чистой сетке"},
+    {"file": "img/01_before_after.jpg", "clean": "src/before_tex_q34.png", "kind": "render", "role": "before", "pair": "goblin-q34-tex", "caption_ru": "С текстурой, три четверти"},
+    {"file": "img/01_before_after.jpg", "clean": "src/after_tex_q34.png", "kind": "render", "role": "after", "pair": "goblin-q34-tex", "caption_ru": "Чистое тело с перепечёнными картами"},
+    {"file": "img/02_mesh_close.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Сетка крупно: голова, кисть, подмышка, стопа"},
+    {"file": "img/03_template_posed_wrapped.jpg", "clean": null, "kind": "render", "role": "process", "pair": null, "caption_ru": "Гоблин, шаблон в его позе, шаблон на его коже"},
+    {"file": "img/04_nose_before_after.jpg", "clean": null, "kind": "render", "role": "process", "pair": null, "caption_ru": "Кончик носа привязан неверно и верно"},
+    {"file": "img/05_collar_eyes_before_after.jpg", "clean": null, "kind": "render", "role": "process", "pair": null, "caption_ru": "Глаза и ворот до и после правок запекания"},
+    {"file": "img/06_symmetry.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Ручка симметрии 0, 0,5 и 1"},
+    {"file": "img/07_clips_elbow_knee.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Локоть, колено и плечо в клипах"},
+    {"file": "img/08_morph_raw.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Морф по образцу без ремонтов"},
+    {"file": "img/09_maps.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Карты цвета, нормалей и шероховатости в развёртке шаблона"},
+    {"file": "img/10_godot_fitting_room.jpg", "clean": null, "kind": "screenshot", "role": "result", "pair": null, "caption_ru": "Примерочная Godot: старое и новое тело, с кирасой и без"}
+  ],
+  "models": [
+    {"role": "before", "path": "work/clean_body/src/hero_goblin_undercloth_landmarks_rigged.glb", "label_ru": "Гоблин из Tripo", "height_m": 0.947, "front_yaw_deg": 0, "quirks_ru": "копия из export, 32 мимических морфа"},
+    {"role": "after", "path": "work/clean_body/out/hero_goblin_undercloth_clean.glb", "label_ru": "Чистое тело", "height_m": 0.947, "front_yaw_deg": 0, "quirks_ru": "мимики нет; глаза и зубы от старой модели; клипы в work/clean_body/char/hero_goblin_undercloth/hero_goblin_undercloth_fbx.glb"}
+  ],
+  "beats": [
+    {"n": 1, "seconds": 15, "say_ru": "Нейросеть слепила нам гоблина. Если снять с него краску, под ней сто пятнадцать тысяч треугольников без всякого порядка. Между пальцами щели.", "sub_ru": "115 738 треугольников · 332 щели", "show": ["img/01_before_after.jpg", "img/02_mesh_close.jpg"]},
+    {"n": 2, "seconds": 18, "say_ru": "Мы решили не чинить это, а переодеть гоблина. Взяли аккуратную сетку человека, поставили его в позу гоблина и натянули, как чулок на ногу.", "sub_ru": "Одна сетка на всех", "show": ["img/03_template_posed_wrapped.jpg"]},
+    {"n": 3, "seconds": 18, "say_ru": "Гоблин сопротивлялся. Нос у него крючком и свисает до губ, поэтому первая попытка превратила нос в клин. Пришлось объяснить программе, где у гоблина кончик носа.", "sub_ru": "Где у гоблина кончик носа?", "show": ["img/04_nose_before_after.jpg", "img/05_collar_eyes_before_after.jpg"]},
+    {"n": 4, "seconds": 20, "say_ru": "Треугольников стало в четыре раза меньше. Щелей ноль. Рельеф мышц переехал в картинку. Старые анимации играют как играли, броня надевается.", "sub_ru": "26 756 · 0 щелей · клипы те же", "show": ["img/07_clips_elbow_knee.jpg", "img/10_godot_fitting_room.jpg"]},
+    {"n": 5, "seconds": 12, "say_ru": "Есть ручка симметрии: от «как слепила нейросеть» до идеального зеркала.", "sub_ru": "Симметрия 0 → 1", "show": ["img/06_symmetry.jpg"]},
+    {"n": 6, "seconds": 15, "say_ru": "Но лицо пока без мимики, а маски под бронёй придётся делать заново. Для новых героев да, а готовых переодевать будем не всех и не сразу.", "sub_ru": "Тело — да. Лицо — впереди", "show": ["img/08_morph_raw.jpg"]}
+  ],
+  "reproduce_in_app": ["В приложении шага пока нет: пилот запускается из командной строки, команды в конце README"],
+  "regenerate": [
+    "D:\\conda\\envs\\sf3d\\python.exe tool\\blender_queue.py -- -b -P \"docs/Solve problems/_tools/render_models.py\" -- \"docs/Solve problems/2026-12-19_clean-body-from-tripo/src\" --views front,q34 --looks clay,tex before=work/clean_body/src/hero_goblin_undercloth_landmarks_rigged.glb after=work/clean_body/out/hero_goblin_undercloth_clean.glb",
+    "D:\\conda\\envs\\sf3d\\python.exe tool\\blender_queue.py -- -b -P work\\clean_body\\scripts\\render.py -- shots/final scripts/views.json --looks clay,tex --size 900x1200 tripo=src/hero_goblin_undercloth_landmarks_rigged.glb clean=out/hero_goblin_undercloth_clean.glb"
+  ]
+}
