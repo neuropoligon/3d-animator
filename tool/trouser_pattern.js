@@ -76,7 +76,21 @@ function trouserPattern(acc, seat, p) {
   // //#GPT: Ease the two halves into the measured thigh sections below the fork.
   return (leg, key) => {
     prepShell(leg);
-    leg.outer = (t,a) => leg.r(t,a)+leg.thick;
+    // //#GPT: Ease the ankle opening over the moving instep. A short
+    // breeches cuff stays on its original profile.
+    const ankle = smooth(.86,.99,leg.tb);
+    const room = t => ankle*leg.R*.145*smooth(leg.tb-.125,leg.tb-.025,t);
+    leg.outer = (t,a) => leg.r(t,a)+room(t)+leg.thick;
+    leg.bindBand = first => {
+      for (let id=first; id<acc.v.length/3; id++) {
+        const v = new V3().fromArray(acc.v,3*id);
+        const [indices, values] = weights(v,v);
+        for (let k=0;k<4;k++) {
+          acc.bi[4*id+k] = indices[k];
+          acc.bw[4*id+k] = values[k];
+        }
+      }
+    };
     const sign = key === 'L' ? 1 : -1, limb = leg.limb;
     const start = garbFront(limb);
     const index = k => (sign > 0 ? count-k : k) % count;
@@ -94,7 +108,7 @@ function trouserPattern(acc, seat, p) {
       const ridge = .5+.5*Math.cos(7*a + .7*Math.sin(5*distance+(p.seed ?? 0)));
       const fullness = gather*leg.R*(p.folds ?? 0)*(.06+.19*(p.loose ?? 0))*ridge;
       const ease = leg.R*(.055+.065*p.loose)*smooth(.12,.48,distance)*(1-smooth(.40,.58,t));
-      const r = leg.r(t,a) + ease + fullness + s*leg.thick;
+      const r = leg.r(t,a) + room(t) + ease + fullness + s*leg.thick;
       const v = pt(leg,t,a,r);
       const d = sign*v.clone().sub(centre).dot(across);
       const clearance = (.015*R+(1-s)*leg.thick);
@@ -105,6 +119,11 @@ function trouserPattern(acc, seat, p) {
       (i,k) => leg.uv(ts[i],start+TAU*k/count),() => -1,null,{a:false});
     if (panels.length === 3) {
       relaxTrouserFork(acc, panels);
+      // //#GPT: Keep vertex indices so the bake sees the final, edited cut.
+      acc.trouserRims = panels.map(({start, rows, cols}) => {
+        const last = start + (rows-1)*cols;
+        return Array.from({length:cols-1},(_,j) => last+j);
+      });
       for (const {start: offset, rows: height, cols: width} of panels) {
         if (loose) for (let k=offset; k<offset+2*height*width; ++k) {
           easeInside(new V3().fromArray(acc.v,3*k)).toArray(acc.v,3*k);

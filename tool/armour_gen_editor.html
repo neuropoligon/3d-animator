@@ -1526,9 +1526,12 @@ function muscles(limb, P, mid, k) {
 // cleft between the cheeks bridged), opts.down: never in again going down (it hangs from the seat). Each outer point
 // (pairs: outer id -> inner id) moved out by as much, its inner one with it; only out
 const DRAPE_DT = .01;
+//#GPT: Exclude hanging sleeves from the skirt's convex envelope, including its inner shell.
 function drapeOut(acc, pairs, tTop, tBot, opts = {}) {
   const { limb: tl } = limbOf('cuirass', 'C'), NA = 72, far = .6 * HEIGHT;
-  const NR = Math.max(3, Math.round((tTop - tBot) / DRAPE_DT) + 1), ts = lin(tTop, tBot, NR), g = accGeo([acc]);
+  const NR = Math.max(3, Math.round((tTop - tBot) / DRAPE_DT) + 1), ts = lin(tTop, tBot, NR);
+  const ids = opts.pairedOnly && new Set([...pairs.keys(), ...pairs.values()]);
+  const g = accGeo([ids ? { v: acc.v, f: acc.f.filter(face => face.every(id => ids.has(id))) } : acc]);
   let R = ts.map((t) => Array.from({ length: NA }, (_, j) => { const d = tl.out(j / NA * TAU), h = castOn(g, tl.axis(t).addScaledVector(d, far), d.clone().negate(), far); return h ? far - h.distance : NaN; }));
   // (a slit, an opening: a ray through it met the far side or nothing - the row's neighbours stand for it)
   R = R.map((row) => {
@@ -2224,6 +2227,25 @@ function garment(p, G) {
 // the skin's own weights: it moves as the skin does), going on down from its bottom edge as its skirt to the knees
 // with slits before and behind to ride, sleeves to the wrists (or the elbows). Its rings round the body and
 // round each arm (their UVs: the length round and along)
+//#GPT: In a low A-pose, skip hands and sleeves before fitting mail around both legs.
+function mailLowerRay(axis, far) {
+  const arms = boneNames.map(name => ['upper_arm', 'forearm', 'hand'].includes(bodyPart(name)));
+  const onArm = ({face}) => {
+    let weight = 0;
+    for (const id of [face.a, face.b, face.c]) for (let k = id * 4; k < id * 4 + 4; k++)
+      if (arms[vBone[k]]) weight += vW[k];
+    return weight > 1.5;
+  };
+  return (t, a) => {
+    const d = axis.out(a), o = axis.axis(t).addScaledVector(d, far);
+    d.negate();
+    let hit = castOn(bodyGeo, o, d, far);
+    if (hit && onArm(hit)) hit = castAll(o, d, far).find(h => !onArm(h));
+    return hit ? far - hit.distance : 0;
+  };
+}
+
+//#GPT: Use the same lower-body contour for waist selection and hem construction.
 function hauberk(p) {
   const sl = Math.max(0, Math.min(1, (p.hb_sleeve ?? 100) / 100)), hem = (p.hb_hem ?? 90) / 100, slit = (p.hb_slits ?? 45) / 100, ease = (p.hb_ease ?? 5) / 100;
   const D = THREE.MathUtils.degToRad, { limb: tl } = limbOf('cuirass', 'C'), U = (p.cell || 5) / 1000 * HEIGHT * 8;
@@ -2270,7 +2292,8 @@ function hauberk(p) {
     { let inc = 0; for (let j = 0; j < cols.length; j++) { const a0 = angOfP(vx(cols[j].o)), a1 = angOfP(vx(cols[(j + 1) % cols.length].o)); inc += Math.sign(((a1 - a0 + 3 * Math.PI) % TAU) - Math.PI); } if (inc < 0) cols.reverse(); }
     const NT = 72, NR = 30, far = .6 * HEIGHT, ts = Array.from({ length: NR + 1 }, (_, i) => tcut + (t0 - tcut) * i / NR);
     // the body (and what is worn on it) round each height, from outside in, its convex hull, never in going down
-    let hull = ts.map((t) => Array.from({ length: NT }, (_, j) => { const d = tl.out(j / NT * TAU), h = castOn(bodyGeo, tl.axis(t).addScaledVector(d, far), d.clone().negate(), far); return h ? far - h.distance : 0; }));
+    const ray = mailLowerRay(tl, far);
+    let hull = ts.map(t => Array.from({ length: NT }, (_, j) => ray(t, j / NT * TAU)));
     hull = hull.map(convexRow);
     for (let i = 1; i <= NR; i++) for (let j = 0; j < NT; j++) hull[i][j] = Math.max(hull[i][j], hull[i - 1][j]);
     const hullAt = (t, a) => { const x = Math.max(0, Math.min(NR - .001, (tcut - t) / (tcut - t0) * NR)), i = Math.floor(x), f = x - i, y = ((a / TAU) % 1 + 1) % 1 * NT, j = Math.floor(y) % NT, g = y - Math.floor(y), j1 = (j + 1) % NT;
@@ -2303,13 +2326,15 @@ function hauberk(p) {
     }
     // the mail over the seat as it hangs (drapeOut: from the waist, each row convex round - not into the cleft - and
     // never in again going down; it lay on each cheek: «his backside came out from under the mail skirt»)
-    const ray = (t, a) => { const d = tl.out(a), h = castOn(bodyGeo, tl.axis(t).addScaledVector(d, .6 * HEIGHT), d.clone().negate(), .6 * HEIGHT); return h ? .6 * HEIGHT - h.distance : 0; };
     let waistT = tcut + .15, wm = Infinity;
     for (let t = tcut + .04; t <= tcut + .4; t += .02) { let m = 0; for (let j = 0; j < 16; j++) m += ray(t, j / 16 * TAU); if (m < wm) { wm = m; waistT = t; } }
     const pairs = new Map();
-    for (const [, k] of rim.sh.ids) pairs.set(rim.sh.out[k], rim.sh.inn[k]);
+    for (const [i, k] of rim.sh.ids) {
+      const part = partOf(i, H);
+      if (part === 'torso' || part === 'thigh') pairs.set(rim.sh.out[k], rim.sh.inn[k]);
+    }
     for (const row of grid) for (const [o2, n2] of row) pairs.set(o2, n2);
-    drapeOut(acc, pairs, waistT, tcut - .1, { rows: true, down: true });
+    drapeOut(acc, pairs, waistT, tcut - .1, { rows: true, down: true, pairedOnly: true });
   }
   return out;
 }
@@ -8289,9 +8314,12 @@ function buildPiece(kind, sides, p) {
           return loose + folds * (1 - cuff(t)) + (P.rIn(t, a) - loose) * cuff(t) + puff;
         } };
       if (sewLeg) sewLeg(leg, side); else surface(acc, leg, p);
+      //#GPT: Keep straps and cuffs on the trouser panel's bone field.
+      const bandStart = acc.v.length / 3;
       const wraps = Math.round(p.straps) - 1;   // the rest of the straps: wrappings round the shin
       if (wraps > 0) straps(acc, leg, p, lin(.58, p.t1 - .06, wraps + 2).slice(1, -1), side, look(limb, side));
       if (p.cuffs) straps(acc, leg, { ...p, buckle: false, strap_width: Math.min(p.strap_width, .3) * .8 }, [p.t1 - .025], side, 0);
+      if (leg.bindBand) leg.bindBand(bandStart);
       if (p.tr_ties) {   // an open hem tied at the outer side: a cord's bow, its ends hanging
         const ao = limb.angOf(new V3(side !== 'R' ? 1 : -1, 0, 0).addScaledVector(limb.u, -(side !== 'R' ? 1 : -1) * limb.u.x).normalize());
         bowOn(acc, leg, p.t1 - .04, ao, .3 * R, true);
@@ -11269,6 +11297,8 @@ function payload() {   // every part in one mesh: positions (glTF axes), faces (
     // locks pass by)
     skin_mask: ['hair', 'beard'].includes(S.piece) ? [...new Set(parts.flatMap((x) => (x.mask ? [...x.mask] : [])))].map((k) => k.split(',').map(Number)) : null,
     // a sleeve's: the arm inside its end left (clothPiece CUFF_FREE)
+    //#GPT: Only the continuous pattern has three closed boundaries.
+    trouser_rims: parts.length === 1 ? parts[0].acc.trouserRims : undefined,
     mask_free: parts.flatMap((x) => x.maskFree || []).map((k) => k.split(',').map(Number)),
     // the materials whose unwrap is the editor's own (a plate cut by its pattern: the pattern, to paint its texture on)
     uv_keep: [...new Set(parts.flatMap((x) => x.uvKeep || []))],

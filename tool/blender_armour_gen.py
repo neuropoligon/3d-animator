@@ -1026,6 +1026,17 @@ if job.get("mask"):   # what of the body the piece hides (the game takes it away
             zs = [(o.matrix_world @ v.co).z for o in body for v in o.data.vertices]   # 360-3650 hole vertices in the clips; pressed
             H_ = max(zs) - min(zs)               # in by the bone line, nothing hidden - 0 holes, a half to a third of the skin out)
             keys = {tuple(m) for m in press_under(body, [obj], float(mj["press_in"]) / 1750 * H_, 30 / 1750 * H_, by_bone=True)}
+            if kind == "hauberk":
+                from trouser_mask import covered_waist
+                waist = covered_waist(body, obj, arm, names, H_)
+                keys.update(waist)
+                print("SF3D_CLOSED_WAIST", len(waist), flush=True)
+    # //#GPT: Hide the enclosed leg region even where a rest-pose ray misses a fold.
+    if kind == "trousers" and mj.get("trouser_rims"):
+        from trouser_mask import interior_keys
+        interior = interior_keys(body, names, co, mj["trouser_rims"])
+        print("SF3D_TROUSER_INTERIOR", len(interior - keys), flush=True)
+        keys.update(interior)
     if hem_top is not None:   # (a hem on springs swings off the thighs: the skin under it stays - hidden it showed as holes)
         mz = (body[0].matrix_world.inverted() @ Vector((0, 0, hem_top))).z * 1000   # (the keys: mesh-local, glTF axes, mm)
         keys = {k for k in keys if k[1] >= mz}

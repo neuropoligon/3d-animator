@@ -45,3 +45,25 @@ test('rear mantle arc broadens the blade area and preserves front, sides and sea
   assert.match(html,/sN \+ cape \+ mantleDrop\(th, point\)/);
   assert.match(html,/len \+ mantleDrop\(ths\[j\], pt\)/);
 });
+
+//#GPT: A lowered arm can occlude a thigh or sit outside both legs.
+test('mail waist and skirt rays ignore fingers and forearms but keep thighs', async()=>{
+  const {Vector3}=await import('../web/front/node_modules/three/build/three.module.js');
+  const html=require('node:fs').readFileSync(require('node:path').join(__dirname,'../armour_gen_editor.html'),'utf8');
+  const start=html.indexOf('function mailLowerRay(');
+  const factory=Function('boneNames','bodyPart','vBone','vW','bodyGeo','castOn','castAll',
+    html.slice(start,html.indexOf('\n}',start)+2)+';return mailLowerRay');
+  const parts=['hand','forearm','thigh','torso'];
+  const hit=(id,distance)=>({face:{a:id*3,b:id*3+1,c:id*3+2},distance});
+  let hits=[hit(0,2),hit(1,3),hit(2,7),hit(3,8)];
+  const ray=factory(parts,x=>x,parts.flatMap((_,i)=>Array(12).fill(i)),
+    Array.from({length:12},()=>[1,0,0,0]).flat(),{},()=>hits[0],()=>hits)(
+      {axis:()=>new Vector3(),out:()=>new Vector3(1,0,0)},10);
+  assert.equal(ray(0,0),3);
+  hits=hits.slice(0,2);
+  assert.equal(ray(0,0),0);
+  hits=[hit(3,6)];
+  assert.equal(ray(0,0),4);
+  hits=[];
+  assert.equal(ray(0,0),0);
+});
