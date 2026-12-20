@@ -4,6 +4,12 @@ fix_normals: the vertex normals that point against the skin's own faces turned b
 52 faces of 45 393): lit from the wrong side they show as dark or light squares on the skin, whatever the texture.
 Each vertex's normal is checked against the faces round its position (their windings, area-weighted, across the
 UV seams' split vertices); where it points away from them (dot < 0) it takes theirs. Everything else is left exact.
+
+fix_unweighted: the points of a skinned model that follow no bone given the bones of the nearest point that does. An
+auto-rig leaves a few (Tripo's rig: one fingertip of 13 225 points); they carry no weight at all, or sit whole on the
+placeholder joint a Blender export makes for them («neutral_bone»). The limb goes with its bones, the point stays
+where it was at rest: a needle out of the hand in every pose. The skeleton, the other points and the pictures stay
+byte for byte.
 """
 import json
 import struct
@@ -447,3 +453,105 @@ def fill_holes(src: Path, out: Path | None = None, max_edges: int = 40, max_exte
         # (an index view shared with something else would be cut wrong: each primitive's own, as exporters make them)
         _write(out or src, js, _relayout(js, bin_, new_views))
     return holes, added
+
+
+# ---------------------------------------------------------------- points that follow no bone
+NO_BONE = ("neutral_bone",)   # the joint a Blender glTF export adds for the vertices that had no weight
+
+
+def _unweighted(js, bin_):
+    """Per skinned primitive: (the JOINTS_0 / WEIGHTS_0 byte positions, the lost vertices, for each the vertex whose
+    bones it takes). Lost: no weight on any real joint. Its bones come from the nearest weighted vertex along the
+    mesh's edges (breadth first), else, on an island of lost points only, from the nearest one in space."""
+    skin_of = {nd["mesh"]: nd["skin"] for nd in js.get("nodes", []) if "mesh" in nd and "skin" in nd}
+    found = []
+    for mi, mesh in enumerate(js.get("meshes", [])):
+        if mi not in skin_of:
+            continue
+        joints = js["skins"][skin_of[mi]]["joints"]
+        real = np.array([js["nodes"][j].get("name") not in NO_BONE for j in joints])
+        for pr in mesh["primitives"]:
+            at = pr.get("attributes", {})
+            if not {"POSITION", "JOINTS_0", "WEIGHTS_0"} <= set(at):
+                continue
+            pos, _ = _view(js, bin_, at["POSITION"])
+            jn, jidx = _view(js, bin_, at["JOINTS_0"])
+            wt, widx = _view(js, bin_, at["WEIGHTS_0"])
+            w = wt.astype(np.float64) * real[np.minimum(jn, len(real) - 1)]
+            for k in range(1, 8):   # (more than four bones a vertex: JOINTS_1 ...)
+                if f"JOINTS_{k}" in at and f"WEIGHTS_{k}" in at:
+                    j2, _ = _view(js, bin_, at[f"JOINTS_{k}"])
+                    w2, _ = _view(js, bin_, at[f"WEIGHTS_{k}"])
+                    w = np.concatenate([w, w2.astype(np.float64) * real[np.minimum(j2, len(real) - 1)]], axis=1)
+            lost = w.sum(1) <= 1e-6 * max(1.0, float(wt.max(initial=1)))
+            if not lost.any() or lost.all():   # (all lost: not a skin to mend from)
+                continue
+            # the same place = the same point (a UV seam splits it): edges run between places
+            _, place = np.unique(np.round(pos.astype(np.float64), 6), axis=0, return_inverse=True)
+            place = place.ravel()
+            if "indices" in pr:
+                tri, _ = _view(js, bin_, pr["indices"])
+                tri = tri.reshape(-1, 3).astype(np.int64)
+            else:
+                tri = np.arange(len(pos) - len(pos) % 3).reshape(-1, 3)
+            e = place[np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])]
+            nbr = {}
+            for a, b in e:
+                if a != b:
+                    nbr.setdefault(int(a), set()).add(int(b))
+                    nbr.setdefault(int(b), set()).add(int(a))
+            donor = {}   # place -> a weighted vertex
+            for v in np.where(~lost)[0]:
+                donor.setdefault(int(place[v]), int(v))
+            good = np.where(~lost)[0]
+            take = {}
+            for v in np.where(lost)[0]:
+                p0 = int(place[v])
+                seen, ring, got = {p0}, [p0], None
+                while ring and got is None:
+                    hits = [q for q in ring if q in donor]
+                    if hits:   # the nearest in space of the first ring that has any
+                        got = donor[min(hits, key=lambda q: float(((pos[donor[q]] - pos[v]) ** 2).sum()))]
+                        break
+                    nxt = []
+                    for q in ring:
+                        for r in nbr.get(q, ()):
+                            if r not in seen:
+                                seen.add(r)
+                                nxt.append(r)
+                    ring = nxt
+                if got is None:
+                    got = int(good[((pos[good].astype(np.float64) - pos[v]) ** 2).sum(1).argmin()])
+                take[int(v)] = got
+            found.append((jidx, widx, jn.dtype.itemsize, wt.dtype.itemsize, take,
+                          [(_view(js, bin_, at[f"JOINTS_{k}"])[1], _view(js, bin_, at[f"WEIGHTS_{k}"])[1])
+                           for k in range(1, 8) if f"JOINTS_{k}" in at and f"WEIGHTS_{k}" in at]))
+    return found
+
+
+def count_unweighted(src: Path) -> int:
+    """How many points of the skinned model follow no bone (0 for a model without a skin)."""
+    js, bin_ = _read(src)
+    if not js.get("skins"):
+        return 0
+    return sum(len(f[4]) for f in _unweighted(js, bin_))
+
+
+def fix_unweighted(src: Path, out: Path | None = None) -> int:
+    """The points that follow no bone given the joints and weights of the nearest point that does (along the mesh,
+    else in space). Writes `out` (default: in place) only when anything changed. Returns how many points changed."""
+    js, bin_ = _read(src)
+    if not js.get("skins"):
+        return 0
+    found = _unweighted(js, bin_)
+    fixed = sum(len(f[4]) for f in found)
+    if not fixed:
+        return 0
+    arr = np.frombuffer(bytes(bin_), dtype=np.uint8).copy()
+    for jidx, widx, jsz, wsz, take, more in found:
+        to, frm = np.array(list(take)), np.array(list(take.values()))
+        for idx, sz in [(jidx, jsz), (widx, wsz)] + [(i, s) for pair in more for i, s in zip(pair, (jsz, wsz))]:
+            cell = idx[..., None] + np.arange(sz)
+            arr[cell[to]] = arr[cell[frm]]
+    _write(out or src, js, bytearray(arr.tobytes()))
+    return fixed

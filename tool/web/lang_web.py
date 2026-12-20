@@ -627,6 +627,8 @@ TEXTS = {
     "web.open": ("открыть", "open"),
     "web.files": ("Файлы в папке: {}", "Files in the folder: {}"),
     "web.char_added": ("Добавлен персонаж {}", "Character {} added"),
+    "web.unweighted_fixed": ("У модели «{}» точек без костей: {}. Им отданы веса соседних точек, иначе в движении из них тянулись бы иглы. Файл как он пришёл лежит в папке {}.",
+                             "The model «{}» had points that followed no bone: {}. They took the weights of the points next to them, else they would pull into needles in motion. The file as it came is kept in {}."),
     "web.char_none": ("Персонаж не найден", "No such character"),
     "web.ov_h_odd_big": ("Высота {} м — похоже, модель в сантиметрах (или в миллиметрах): её размеры прочитаны как метры.",
                          "Height {} m - the model looks made in centimetres (or millimetres): its sizes were read as metres."),

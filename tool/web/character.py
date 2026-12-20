@@ -85,6 +85,36 @@ def unit_factor(h: float | None) -> float | None:
     return None
 
 
+def mend_weights(value: str, src: Path) -> dict:
+    """The model just taken in with a skeleton of its own: its points that follow no bone (an auto-rig leaves a few:
+    a needle out of the hand in every pose) get the bones of the point next to them (glb_fix.fix_unweighted). Only
+    the file taken in is touched; as it came it is kept once in <name>_backup/. -> {} or {"unweighted", "backup"};
+    never fails the adding."""
+    import re
+    import shutil
+    try:
+        import glb_fix
+        f = UI._char_files(value)
+        stem = re.sub(r"_(landmarks_)?rigged$", "", Path(src).stem)
+        took = f["dir"] / f"{f['name']}{Path(src).stem[len(stem):]}.glb"
+        if not took.is_file():
+            took = f["dir"] / f"{f['name']}.glb"
+        if not took.is_file() or not LM.has_skin(took):
+            return {}
+        tmp = took.with_name(took.stem + ".mending.tmp")
+        n = glb_fix.fix_unweighted(took, tmp)
+        if not n or not tmp.exists():
+            return {}
+        bak = f["dir"] / f"{f['name']}_backup"
+        bak.mkdir(exist_ok=True)
+        if not (bak / took.name).exists():
+            shutil.copy2(took, bak / took.name)
+        tmp.replace(took)
+        return {"unweighted": n, "backup": bak.name}
+    except Exception:  # noqa: BLE001 - an odd file is taken in as it is
+        return {}
+
+
 def add(path: str) -> dict:
     src = Path(path)
     if UI.WF.is_piece_file(src):
@@ -92,6 +122,7 @@ def add(path: str) -> dict:
     value = UI._add_model(str(src))
     out = {"ok": bool(value), "id": value, "log": value or ""}
     if value:   # (a model in centimetres is not rescaled unasked: the page says so, Overview's «Height» does it)
+        out.update(mend_weights(value, src))
         f = UI._char_files(value)
         h = height_of(f["dir"]) if f else None
         out.update(height=h, unit_factor=unit_factor(h))

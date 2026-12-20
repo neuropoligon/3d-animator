@@ -57,8 +57,9 @@ def add(path: str) -> dict:
     f = UI._char_files(value)
     CR.mark(f["dir"], f["name"])
     import character as CHW   # (a model in centimetres is not rescaled unasked: the page says so)
+    mended = CHW.mend_weights(value, Path(path))   # (its own skeleton's points that follow no bone)
     h = CHW.height_of(f["dir"])
-    return {"ok": True, "id": value, "height": h, "unit_factor": CHW.unit_factor(h)}
+    return {"ok": True, "id": value, "height": h, "unit_factor": CHW.unit_factor(h), **mended}
 
 
 # ------------------------------------------------------------------ jobs: generators of (log, model, pictures)

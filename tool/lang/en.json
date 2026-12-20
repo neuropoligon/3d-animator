@@ -5430,5 +5430,6 @@
  "af.weapons_note": "For the view only: the clip holds no weapon. On the ghost it is where it was before the fixes.",
  "af.weapons_failed": "{}: could not be shown — {}",
  "af.weapons_other_rig": "the weapon was made for another skeleton",
- "af.weapons_no_hand": "the skeleton has no hand with fingers"
+ "af.weapons_no_hand": "the skeleton has no hand with fingers",
+ "web.unweighted_fixed": "The model «{}» had points that followed no bone: {}. They took the weights of the points next to them, else they would pull into needles in motion. The file as it came is kept in {}."
 }

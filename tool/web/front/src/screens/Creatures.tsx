@@ -55,9 +55,10 @@ export function CrOverviewScreen({ go }: { go: (r: Route) => void }) {
   const { id, o, reload } = useCreature();
   const add = async (up: Picked | null) => {   // (a model chosen in our picker: its path, nothing uploaded)
     if (!up) return;
-    const r = await post<{ ok: boolean; id?: string; log?: string; height?: number | null; unit_factor?: number | null }>('/api/cr/add', { path: up.path });
+    const r = await post<{ ok: boolean; id?: string; log?: string; height?: number | null; unit_factor?: number | null; unweighted?: number; backup?: string }>('/api/cr/add', { path: up.path });
     if (!r.ok || !r.id) { notifications.show({ color: 'rust', message: r.log || '' }); return; }
     objs.refresh(); objs.choose(r.id);
+    if (r.unweighted) notifications.show({ color: 'yellow', autoClose: false, message: t('web.unweighted_fixed', r.id.split('/')[1], r.unweighted, r.backup || '') });
     // (a model in centimetres is not rescaled unasked: said here, done by «Model height» below)
     if (r.unit_factor && r.height) notifications.show({ color: 'yellow', autoClose: false, message: t('web.ov_h_odd_added', r.id.split('/')[1], oddHeight(t, r.height, r.unit_factor)) });
   };
