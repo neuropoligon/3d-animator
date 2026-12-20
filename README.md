@@ -84,7 +84,10 @@ Double-click `3d-animator.vbs` (or `3d-animator.bat` to see the console). The in
 
 ## Licences
 
-This repository holds only the glue code. Each model keeps its own licence: check them before any commercial use.
+This repository's own code is licensed under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)): you
+may use, change and share it; a changed version you distribute, or run for others over a network, must stay open
+under the same licence. Vendored code keeps its own licence (`tool/vendor/*`: MIT, GPL-3.0). The models are
+downloaded separately and each keeps its own licence: check them before any commercial use.
 
 - Stable Fast 3D: Stability AI Community License (free under USD 1M annual revenue).
 - Hunyuan3D-2: Tencent Hunyuan 3D 2.0 Community License, **not licensed in the EU, the UK and South Korea**.
