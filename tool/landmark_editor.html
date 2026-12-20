@@ -228,7 +228,7 @@
         <option value="skeleton">{{ed.the_whole_piece_by_its_own_skeleton}}</option>
         <option value="ready">{{ed.ready_piece}}</option>
         <option value="belt">{{ed.on_the_belt}}</option></select></label>
-      <label class="chk" id="wReplaceRow" hidden title="{{ed.replace_foot_hint}}"><input type="checkbox" id="wReplace"> {{ed.replace_foot}}</label>
+      <label class="chk" id="wReplaceRow" hidden title="{{ed.replace_foot_hint}}"><input type="checkbox" id="wReplace"> <span id="wReplaceTxt">{{ed.replace_foot}}</span></label>
       <label class="chk" id="wHeadHideRow" hidden title="{{ed.head_hide_hint}}"><input type="checkbox" id="wHeadHide"> {{ed.head_hide}}</label>
       <label class="notready">{{ed.side_2}} <select id="wSide"><option value="L">{{ed.left_on_the_right_of_the_screen}}</option><option value="R">{{ed.right_on_the_left_of_the_screen}}</option></select></label>
       <label class="chk notready"><input type="checkbox" id="wMirror" checked> {{ed.mirror_onto_the_other_side}}</label>
@@ -6411,8 +6411,19 @@ const BOOT_FOOT_T = .08;   // (below this share of the shin up from the ankle: a
 // «Заменить стопу» (a boot, a shoe): the foot under it (the body's skin moving mostly with the foot's and the toes'
 // bones) is taken away whole while it is on: a big foot (the goblin's toes) stood out of a boot's flat toe; the game
 // shows the boot in its place. The boot's foot goes on as placed (as always), its shaft fitted to the shin
-const replaceOn = () => !!(wear && $('wReplace').checked && ['boot', 'foot'].includes($('wPart').value));
-const replaceUi = () => { $('wReplaceRow').hidden = !['boot', 'foot'].includes($('wPart').value); $('wHeadHideRow').hidden = $('wPart').value !== 'head'; };
+// «Заменить стопу» on a boot, «Заменить кисть» on a glove (the user, 2026-12-19: «для перчаток механизм как с обувью»):
+// the glove goes on as placed - not fitted by the skin - the hand under it is taken away whole, and the glove follows the
+// hand's and the fingers' bones (blender_wear_fit REPLACE_OWN: weights by the nearest bones, not the hidden skin)
+const REPLACE_PARTS = ['boot', 'foot', 'hand'];
+const replaceOn = () => !!(wear && $('wReplace').checked && REPLACE_PARTS.includes($('wPart').value));
+const replaceHand = () => replaceOn() && $('wPart').value === 'hand';
+const replaceUi = () => {
+  const hand = $('wPart').value === 'hand';
+  $('wReplaceRow').hidden = !REPLACE_PARTS.includes($('wPart').value);
+  $('wReplaceTxt').textContent = hand ? '{{js:ed.replace_hand}}' : '{{js:ed.replace_foot}}';
+  $('wReplaceRow').title = hand ? '{{js:ed.replace_hand_hint}}' : '{{js:ed.replace_foot_hint}}';
+  $('wHeadHideRow').hidden = $('wPart').value !== 'head';
+};
 // «Закрытый шлем: уши и голова не мешают» (a helmet): the head's skin out of the face - the ears, the top and the back -
 // neither fits the helmet nor shows under it (blender_wear_fit HEAD_HIDE: left out of the skin it is fitted against, into
 // the body mask); the face in front stays, told by the eyes and the chin
@@ -7320,6 +7331,7 @@ function wearRequestLimb(L, mid, boneOf) {
            rings: ringList().map((g) => ({ c: g.c.toArray(), n: g.n.toArray(), r: g.r, s: g.s, b: g.b })),
            under: [...(wear.under || [])],
            replace: replaceOn(),   // («Заменить стопу»: put on as placed, the foot under it taken away whole)
+           replace_own: replaceHand(),   // («Заменить кисть»: the hand's own bone's skin too, the weights by the bones)
            head_hide: headHideOn() ? headFace() : null,   // («Закрытый шлем»: the ears and the head under it out of the way)
            bend: (() => { const b = bootBendParams(); return b ? { a: b.a.toArray(), up: b.up.toArray(), u: b.u.toArray() } : null; })(),
            placements: wearAligned().map((p) => ({ side: mid ? 'C' : p.side, matrix: Array.from(p.M.elements), bone: boneOf(p.side),
@@ -7341,7 +7353,8 @@ async function wearApply() {
     if (under > 20 && !confirm('{{js:ed.cap_under_q}}'.replace('{0}', under))) return;
   }
   // «Надеть как есть»: Blender keeps the shape as shown here - no fit by the skin, no push out of it (blender_wear_fit AS_IS)
-  const request = Object.assign(await wearRequest(), { as_is: $('wAsIs').checked });
+  // (a glove replacing the hand: as placed too - the hand it would be fitted to is taken away)
+  const request = Object.assign(await wearRequest(), { as_is: $('wAsIs').checked || replaceHand() });
   const js = await wearSend('wear', request, '{{js:ed.blender_is_putting_the_piece_on}}');
   if (js && js.ok) {
     wearGuide?.saved(request.item,request.under);

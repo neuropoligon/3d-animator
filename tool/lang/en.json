@@ -1382,6 +1382,8 @@
  "ed.points": "Points",
  "ed.replace_foot": "Replace the foot (the foot under the boot gone whole)",
  "ed.replace_foot_hint": "The character's foot under the boot (all that moves with the foot's and the toes' bones) is taken away whole in the game and the fitting room while the boot is on: toes and a heel standing out are gone. The boot's foot goes on exactly as placed here; its shaft is fitted to the shin, and the shin in its upper half stays seen down the opening",
+ "ed.replace_hand": "Replace the hand (the hand under the glove gone whole)",
+ "ed.replace_hand_hint": "The character's hand under the glove - the palm and every finger - is taken away whole in the game and the fitting room while the glove is on. The glove goes on exactly as placed here, not fitted by the skin, and follows the hand's and the fingers' bones (its weights come from the nearest bones, not from the hidden skin). Put the glove's fingers on the bones first: «Glove marks» and «Fit to the bones».",
  "ed.head_hide": "Closed helmet: the ears and the head out of the way",
  "ed.head_hide_hint": "The ears, the top and the back of the head under the helmet do not shape its fit (it does not bulge over the ears) and are taken away in the game and the fitting room while it is on: nothing stands out through it. The face - the eyes, the brows, the nose and all the jaw - is never hidden, not even under a visor or a mask: it is seen through the eye holes and the gaps, and the helmet is fitted against it. The face is found by the eyes' and the chin's marks and the jaw's bone.",
  "ed.wear_renamed": "Another piece «{0}» is saved for this character: this one is saved as «{1}», that one stays.",

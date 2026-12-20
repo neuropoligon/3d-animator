@@ -642,6 +642,8 @@ def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
            "auto_gap": req.get("auto_gap") is True, "conform": float(req.get("conform", 0.5)), "rigidity": float(req.get("rigidity", 0.8)), "wall": req.get("wall"),
            "rings": req.get("rings", []), "under": _under(rigged, item, req.get("under") or []),
            "replace": bool(req.get("replace")),   # («Заменить стопу»: as placed, the foot under it taken away whole)
+           # («Заменить кисть»: the limb's own bone's skin too - the hand with its fingers - and weights by the bones)
+           "replace_own": bool(req.get("replace_own")),
            "bend": req.get("bend"),   # (a boot bent at the ankle onto the shin: the editor's bootBend)
            "as_is": bool(req.get("as_is")),   # («Надеть как есть»: the shape as shown, no fit by the skin, no push out)
            # («Закрытый шлем»: the ears and the head under it out of the face neither fit it nor show - its bone, eyes, chin)

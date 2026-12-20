@@ -53,6 +53,12 @@ KEEP = bool(job.get("keep_weights"))
 # boot's flat toe). The boot's foot is as placed anyway (FOOT_T); its shaft is still fitted to the shin - left as
 # placed, the shaft's dark inner rim showed through the goblin's thicker shin
 REPLACE = bool(job.get("replace"))
+# «Заменить кисть» (a glove, job "replace_own"): as «Заменить стопу», and the limb's own bone's skin goes too (the hand
+# with its fingers, not only what is below the hand); the glove is put on as placed (the editor sends as_is) and takes its
+# weights from the nearest bones - the hand's, the fingers', the forearm's at the cuff - not from the skin it hides: that
+# skin is not the glove's shape, the bones are where «Совместить с костями» put its fingers (the user, 2026-12-19:
+# «заменяем перчатки кисть не пытаясь подгонкой заниматься, тут вопрос костей и весов»)
+REPLACE_OWN = REPLACE and bool(job.get("replace_own"))
 
 
 def fail(msg):
@@ -822,6 +828,47 @@ def skin_weights(o, me, main, radius, allowed=None, up=True):
     return sorted(groups)
 
 
+def bone_weights(o, me, b, power=4.0, keep=3):
+    """A glove replacing the hand (REPLACE_OWN): each vertex weighted to the nearest bones of the hand - its own, every
+    finger's, the forearm's (the cuff) - by their segments at rest, head to tail: 1 / distance^power over the nearest
+    three, so a finger follows its own bones and the weight passes smoothly over a knuckle to the next one. Returns the
+    bone names used."""
+    names = [b.name] + [c.name for c in b.children_recursive] + ([b.parent.name] if b.parent else [])
+    W = arm.matrix_world
+    segs = []
+    for n in names:
+        bb = arm.data.bones[n]
+        h, t = W @ bb.head_local, W @ bb.tail_local
+        if (t - h).length > 1e-7:
+            segs.append((n, h, t))
+    # (a vertex blends only along its nearest bone's own chain - the joint, its neighbours along the finger, the hand: the
+    # first try blended in the next finger's bones too, and a fist tore the glove into shards between the knuckles)
+    chain = {}
+    for n, _h, _t in segs:
+        bb = arm.data.bones[n]
+        chain[n] = {n, b.name} | ({bb.parent.name} if bb.parent else set()) | {c.name for c in bb.children}
+    groups = {}
+    for v in me.vertices:
+        p = o.matrix_world @ v.co
+        ds = []
+        for n, h, t in segs:
+            ab = t - h
+            k = max(0.0, min(1.0, (p - h).dot(ab) / ab.length_squared))
+            ds.append(((p - (h + ab * k)).length, n))
+        ds.sort()
+        ok = chain[ds[0][1]]
+        near = [x for x in ds if x[1] in ok][:keep]
+        ws = [(n, 1.0 / max(d, 1e-6) ** power) for d, n in near]
+        tot = sum(w for _, w in ws)
+        for n, w in ws:
+            if w / tot < 1e-3:
+                continue
+            g = groups.get(n) or o.vertex_groups.new(name=n)
+            groups[n] = g
+            g.add([v.index], w / tot, "REPLACE")
+    return sorted(groups)
+
+
 # «Надеть как есть» (the editor's checkbox, job "as_is"): the shape exactly as the editor shows it - no fit by the skin,
 # no push out of it or over the pieces underneath; only the weights (the user, 2026-12-09: «подмышкой всегда часть
 # доспеха будет в коже, селяви, геометрия не подходит … запекание должно быть как на скрине»)
@@ -938,6 +985,9 @@ for pl in job["placements"]:
             for n, w in ws.items():
                 o.vertex_groups.new(name=n).add(range(len(me.vertices)), w / tot, "REPLACE")
             rep["bones"] = sorted(ws)
+    elif REPLACE_OWN and arm.data.bones.get(pl.get("bone") or ""):
+        rep["bones"] = bone_weights(o, me, arm.data.bones[pl["bone"]])
+        rep["weights_by"] = "bones"
     else:
         rep["bones"] = skin_weights(o, me, pl.get("bone"), radius, pl.get("bones"), pl.get("follow") != "down")
     mod = o.modifiers.new("Armature", "ARMATURE"); mod.object = arm
@@ -975,7 +1025,7 @@ if job.get("mask"):   # what of the body the pieces hide (the game takes it away
         for pl in job["placements"]:
             b = arm.data.bones.get(pl.get("bone") or "")
             if b is not None:
-                below |= {c.name for c in b.children_recursive}
+                below |= {c.name for c in b.children_recursive} | ({b.name} if REPLACE_OWN else set())
         if below:
             got = where(body, below, lambda p: True)
             keys |= {tuple(x) for x in got}
