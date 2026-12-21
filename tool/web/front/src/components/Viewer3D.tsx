@@ -16,10 +16,9 @@ import { fantasyField } from './fantasyProportions';
 import type { Proportions } from './humanProportions';
 import { useMotionPreview, type MotionPreview } from './useMotionPreview';
 import {useFitPreview,type Preview} from '../autoFit/useFitPreview';
+import {MeshCheck} from './MeshCheckPanel';
 import LoadingVeil from './LoadingVeil';
-
 const COLLISION = /-(conv)?colonly$/;
-
 // the gauge's label: a sprite over the capsule, its text drawn on a canvas
 function drawTag(sprite: THREE.Sprite, text: string) {
   const cv = document.createElement('canvas');
@@ -37,7 +36,6 @@ function drawTag(sprite: THREE.Sprite, text: string) {
 }
 type View = 'front' | 'side' | 'back' | 'top';
 export interface Measured { targets?: string[]; faces: number; size: [number, number, number] }
-
 /** a part of the model's texture lit up: labels - a picture of the texture's size whose red channel is each texel's
  *  group number (0: none), group - the one shown, color - its tint */
 export interface Tint { labels: string; group: number; color?: string }
@@ -46,6 +44,7 @@ export interface Tint { labels: string; group: number; color?: string }
 export interface Extra { url: string; visible: boolean }
 interface Props { fitPreview?:Preview; url: string | null; empty?: string; onMeasured?: (m: Measured | null) => void; person?: boolean; tint?: Tint | null; extras?: Extra[]; morphs?: Record<string, number>; closeup?: boolean; gaze?: number; portrait?: PortraitState; motion?: MotionPreview | null; proportions?: Proportions }
 
+//#GPT: show an automatic read-only scan with the loaded geometry.
 //#GPT: play fitted morphs and their embedded clips on the same loaded scene.
 export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: personDefault = false, tint = null, extras, morphs, closeup, gaze, portrait, motion, proportions }: Props) {
   const t = useT();
@@ -64,7 +63,6 @@ export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: p
   const [light, setLight] = useState(true);
   const [liveSize,setLiveSize] = useState<number[]>();
   const [info, setInfo] = useState<Measured | null>(null);
-
   // the scene, once
   useEffect(() => {
     const el = host.current!;
@@ -230,7 +228,6 @@ export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: p
     return () => { alive = false; if (closeup !== undefined) releasePortrait(c.root); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
-
   useFitPreview(ctx,info,fitPreview);
   usePortrait(ctx,info,portrait,morphs,gaze,proportions);
   useMotionPreview(ctx,info,motion,proportions,box=>{
@@ -306,7 +303,6 @@ export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: p
   };
   useEffect(() => { if (ctx.current) drawTag(ctx.current.tag, t('web.v_person_tag')); }, [t]);
   useEffect(applyLook, [grid, wire, col, person, light]);
-
   useViewerTint(ctx,tint,info);
   useEffect(() => { frame(view); }, [view, person, closeup]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -318,7 +314,6 @@ export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: p
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-
   const fmt = (x: number) => x.toFixed(x < 1 ? 2 : 1);
   const views: [View, string][] = [['front', t('ag.view_front')], ['side', t('ag.view_side')], ['back', t('ag.view_back')], ['top', t('web.view_top')]];
   const toggles: [boolean, () => void, string, typeof IconGridDots][] = [
@@ -340,6 +335,7 @@ export default function Viewer3D({ fitPreview, url, empty, onMeasured, person: p
           <span>{info.faces.toLocaleString()}<em>{t('web.v_faces_unit')}</em></span>
           <span>{(fitPreview ? info.size.map((x,i)=>THREE.MathUtils.lerp(x,fitPreview.fit.size[i],fitPreview.value))
           :liveSize??info.size).map(fmt).join(' × ')}<em>{t('web.m')}</em></span>
+          <MeshCheck scene={ctx.current?.fitScene?.scene}/>
         </div>
       )}
       {!url && empty && <Text className="viewer-empty">{empty}</Text>}

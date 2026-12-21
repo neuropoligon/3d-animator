@@ -1,4 +1,4 @@
-import {Group,LoadingManager,Mesh,SkinnedMesh,type Material,type Object3D} from 'three';
+import {Group,LoadingManager,Mesh,MeshPhongMaterial,SkinnedMesh,type Material,type Object3D} from 'three';
 import {FBXLoader} from 'three/examples/jsm/loaders/FBXLoader.js';
 import {GLTFExporter} from 'three/examples/jsm/exporters/GLTFExporter.js';
 
@@ -21,6 +21,24 @@ function imagePaths(bytes:ArrayBuffer) {
     copy[end-suffix[0].length]=46;
   }
   return copy?.buffer??bytes;
+}
+
+//#GPT: Mixamo repacks Tripo's base colour and normal as legacy Phong.
+// GLTFExporter otherwise writes 0.5 metalness and 0.5 roughness for Phong.
+// Match only the textured Tripo default, leaving authored materials alone.
+function tripoSurface(material:Material,definition:Record<string,any>) {
+  if(!(material instanceof MeshPhongMaterial) || !material.map || material.specularMap || material.envMap) return;
+  if(!/^(?:material_)?tripo_node_[a-f0-9-]+(?:_material(?:\.\d+)?(?:mat)?)?$/i.test(material.name)) return;
+  const pbr=definition.pbrMetallicRoughness;
+  if(!pbr?.baseColorTexture || pbr.metallicRoughnessTexture ||
+    pbr.metallicFactor!==.5 || pbr.roughnessFactor!==.5) return;
+  if(![20,25].includes(material.shininess)) return;
+  pbr.metallicFactor=0;
+  pbr.roughnessFactor=.9;
+  // Mixamo's default grey diffuse tint multiplies the already coloured map.
+  const tint=material.color.clone().convertLinearToSRGB();
+  if(tint.toArray().every(channel=>Math.abs(channel-.8)<.0001))
+    pbr.baseColorFactor=[1,1,1,material.opacity];
 }
 
 //#GPT: accept a local Mixamo FBX With Skin without uploading the user's files.
@@ -65,7 +83,8 @@ export async function fbx(bytes:ArrayBuffer) {
     metres.scale.setScalar(Number(root.userData.unitScaleFactor??1)*.01);
     metres.add(root);
     metres.updateMatrixWorld(true);
-    const out=await new GLTFExporter().parseAsync(metres,{
+    const exporter=new GLTFExporter().register(()=>({writeMaterial:tripoSurface}));
+    const out=await exporter.parseAsync(metres,{
       binary:true,trs:true,onlyVisible:false,animations:root.animations
     });
     if(!(out instanceof ArrayBuffer)) throw Error('format');

@@ -36,13 +36,14 @@ export class Glb {
     };
     for(const i of doc.scenes[doc.scene??0].nodes) visit(i,new Matrix4());
   }
+  //#GPT: allow float UV pairs for fitted skin surfaces.
   read(id:number,width:number,indices?:false):Float32Array;
   read(id:number,width:number,indices:true):Uint32Array;
   read(id:number,width:number,indices=false) {
     const a=this.doc.accessors[id], b=this.doc.bufferViews[a.bufferView];
     const step=indices ? ({5121:1,5123:2,5125:4} as Record<number,number>)[a.componentType] : 4;
     if(!step || !b || b.extensions?.EXT_meshopt_compression || a.sparse || (!indices&&a.componentType!==5126)
-      || a.count<=0 || a.count*width>24000000 || a.type!==({1:'SCALAR',3:'VEC3',4:'VEC4',16:'MAT4'} as Record<number,string>)[width]) invalid();
+      || a.count<=0 || a.count*width>24000000 || a.type!==({1:'SCALAR',2:'VEC2',3:'VEC3',4:'VEC4',16:'MAT4'} as Record<number,string>)[width]) invalid();
     const stride=b.byteStride??step*width;
     const view=new DataView(this.binary.buffer,this.binary.byteOffset+(b.byteOffset??0),b.byteLength);
     const result=indices?new Uint32Array(a.count):new Float32Array(a.count*width);
@@ -53,6 +54,31 @@ export class Glb {
       result[i*width+j]=v;
     }
     return result;
+  }
+  //#GPT: clone position deltas without expanding sparse face keys. The input
+  // buffer may be shared by several exports, so never scale it in place.
+  scaleDeltas(id:number,factor:number) {
+    const src=this.doc.accessors[id];
+    if(src?.type!=='VEC3'||src.componentType!==5126||!(factor>0))invalid();
+    const out={...src};
+    const scaled=(entry:any,count:number)=>{
+      const view=this.doc.bufferViews[entry.bufferView];
+      const offset=entry.byteOffset??0,stride=view?.byteStride??12;
+      if(!view||view.buffer!==0||!Number.isInteger(count)||count<=0||count>600000||
+        offset<0||stride<12||offset+stride*(count-1)+12>view.byteLength)invalid();
+      const raw=new DataView(this.binary.buffer,this.binary.byteOffset+(view.byteOffset??0),view.byteLength);
+      const values=new Float32Array(count*3);
+      for(let i=0;i<count;i++)for(let j=0;j<3;j++)
+        values[i*3+j]=raw.getFloat32(offset+stride*i+4*j,true)*factor;
+      if(values.some(x=>!Number.isFinite(x)))invalid();
+      const bufferView=this.doc.bufferViews.push({buffer:0,byteOffset:this.size,byteLength:values.byteLength})-1;
+      this.added.push(new Uint8Array(values.buffer));this.size+=values.byteLength;
+      return {bufferView,byteOffset:0};
+    };
+    if(src.bufferView!==undefined)Object.assign(out,scaled(src,src.count));
+    if(src.sparse)out.sparse={...src.sparse,values:scaled(src.sparse.values,src.sparse.count)};
+    for(const k of ['min','max'])if(src[k])out[k]=src[k].map((x:number)=>x*factor);
+    return this.doc.accessors.push(out)-1;
   }
   //#GPT: JOINTS and WEIGHTS may be interleaved or quantized. Only the
   // nonzero influences and joint indices are needed for validation.
@@ -102,17 +128,26 @@ export class Glb {
     if(!parts.length) invalid();
     return parts;
   }
-  append(values:Float32Array,width=3,bounds=false) {
+  //#GPT: append replacement triangle indices without modifying the input buffer.
+  //#GPT: preserve UV pairs as VEC2 in both export modes.
+  append(values:Float32Array|Uint32Array|Uint16Array,width=3,bounds=false) {
     const data=new Uint8Array(values.buffer,values.byteOffset,values.byteLength);
     const bufferView=this.doc.bufferViews.push({buffer:0,byteOffset:this.size,byteLength:data.length})-1;
     this.added.push(data);
     this.size+=data.length;
-    const a:any={bufferView,componentType:5126,count:values.length/width,type:width===16?'MAT4':width===1?'SCALAR':width===4?'VEC4':'VEC3'};
+    const a:any={bufferView,componentType:values instanceof Uint32Array?5125:values instanceof Uint16Array?5123:5126,count:values.length/width,type:width===16?'MAT4':width===1?'SCALAR':width===4?'VEC4':width===2?'VEC2':'VEC3'};
     if(bounds) {
       a.min=Array(width).fill(Infinity);a.max=Array(width).fill(-Infinity);
       values.forEach((v,i)=>{const j=i%width;a.min[j]=Math.min(v,a.min[j]);a.max[j]=Math.max(v,a.max[j]);});
     }
     return this.doc.accessors.push(a)-1;
+  }
+  //#GPT: append aligned buffers for a prepared prop, preserving its UV and image views.
+  appendBinary(other:Glb) {
+    const start=this.size;
+    this.added.push(other.binary);
+    this.size+=other.binary.length;
+    return start;
   }
   pack() {
     this.doc.buffers[0].byteLength=this.size;

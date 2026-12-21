@@ -4,7 +4,7 @@ import type {Glb} from './glb';
 const roles=['arm','elbow','hand','hip','knee','foot'] as const;
 type Role=typeof roles[number];
 type Chain=Record<Role,number>;
-export type Frame=Record<Role,Vector3>&{head:Vector3};
+export type Frame=Record<Role,Vector3>&{head:Vector3;sides:Chain[]};
 
 //#GPT: match joint roles, not bone indices. Ignore twist/roll helpers between
 // the articulations. Allow Mixamo namespaces, Blender .L/.R, UE and HM08.
@@ -70,7 +70,7 @@ export function checkRig(glb:Glb) {
   }
   const position=(id:number)=>new Vector3().setFromMatrixPosition(glb.world[id]);
   return (local:(v:Vector3)=>Vector3)=>{
-    const frame={head:local(position(head))} as Frame;
+    const frame={head:local(position(head)),sides} as Frame;
     for(const k of roles) {
       const a=local(position(sides[0][k])),b=local(position(sides[1][k]));
       if(a.x*b.x>=0 || Math.abs(a.y-b.y)>.13) throw Error('pose');

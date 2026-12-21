@@ -1,5 +1,6 @@
 import {Matrix4,Quaternion,Vector3} from 'three';
 import {Glb} from './glb';
+import {pelvisSkin} from './pelvisSkin';
 
 const key=(name?:string)=>name?.replace(/^mixamorig\d*:?/i,'');
 const world=(g:Glb,i:number)=>i<0?new Matrix4():g.world[i];
@@ -11,7 +12,8 @@ const origin=(g:Glb,i:number)=>new Vector3().setFromMatrixPosition(world(g,i));
 // different joint axes and absent finger chains. Keep authored motion intact.
 export async function mixamoMotion(bytes:ArrayBuffer,url:string) {
   const dst=new Glb(bytes),doc=dst.doc;
-  if(doc.animations?.some((a:any)=>a.name!=='mixamo.com' ||
+  const previews=doc.extras?.sf3dHands ? doc.animations.filter((a:any)=>['Fist','Grip'].includes(a.name)) : [];
+  if(doc.animations?.filter((a:any)=>!previews.includes(a)).some((a:any)=>a.name!=='mixamo.com' ||
     a.samplers.some((s:any)=>doc.accessors[s.input].count>2 || doc.accessors[s.input].max?.[0]>.05))) return bytes;
   const nodes=new Map<string,number>();
   for(const id of doc.skins?.[0]?.joints??[]) {
@@ -55,9 +57,10 @@ export async function mixamoMotion(bytes:ArrayBuffer,url:string) {
       channels.push({target:{node:j,path},sampler:samplers.length});
       samplers.push({input:times.get(s.input),output:dst.append(values,width)});
     }
-    if(channels.length) clips.push({name:clip.name,channels,samplers});
+    if(channels.length) clips.push({name:clip.name,channels,samplers,extras:{sf3dDemo:true}});
   }
   if(!clips.length) return bytes;
-  doc.animations=clips;
+  for(const part of dst.parts()) pelvisSkin(dst,part);
+  doc.animations=[...clips,...previews];
   return dst.pack();
 }

@@ -1,12 +1,16 @@
 import {useEffect,useRef,useState} from 'react';
-import {Button, FileButton, Group, SegmentedControl, Select, Slider, Stack, Text, Title} from '@mantine/core';
+import {Button, Checkbox, FileButton, Group, SegmentedControl, Select, Slider, Stack, Text, Title} from '@mantine/core';
 import {useT} from '../i18n';
 import Viewer3D from '../components/Viewer3D';
 import {download} from '../screens/useOrcBody';
+import {weapons,type Weapon} from './weaponGrip';
+import {useWeapon} from './useWeapon';
+import {completeHands} from './handRig';
 import {mixamoMotion} from './mixamoMotion';
 import {checkRig} from './rig';
 import {Glb} from './glb';
-import {bake,type Fit} from './convert';
+import {FaceInspector} from './FaceInspector';
+import {bake,morphFile,type Fit} from './convert';
 
 type Asset={name:string;bytes:ArrayBuffer};
 type Base='goblin'|'human'|'orc';
@@ -23,7 +27,10 @@ function useUrl(data?:ArrayBuffer) {
   return url && url.data===data?url.link:null;
 }
 
-//#GPT: the worker receives private copies. Cancel on either input change so
+//#GPT: face transfer runs in the same worker as the body fit. Changing
+// modes invalidates the old export without reloading either source.
+//#GPT: export the neutral morph with grounded preview clips.
+// The worker receives private copies. Cancel on either input change so
 // a slow fit can never replace a newer character or mutate the source GLB.
 export default function AutoFit({label,current,close,reference,motionUrl}:Props) {
   const t=useT();
@@ -34,6 +41,7 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
   const [fit,setFit]=useState<Fit>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
+  const [transfer,setTransfer]=useState(false);
   const [amount,setAmount]=useState(100);
   const [clip,setClip]=useState('-1');
   const [paused,setPaused]=useState(false);
@@ -41,14 +49,24 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
   const worker=useRef<Worker|null>(null);
   const ticket=useRef(0);
   const initial=useRef(current);
-  const preview=view==='fit' && fit ? {fit,value:amount*.01,clip:Number(clip),paused,seek:time,time:setTime}:undefined;
-  const url=useUrl(view==='target'?target?.bytes:preview?.fit.model??source?.bytes);
+  const [weapon,setWeapon]=useState<Weapon>();
+  const ik=clip==='SpearWalk'||clip==='SpearThrust'||clip==='BowDraw';
+  const motion=fit?.clips[Number(clip)];
+  const canEquip=fit?.grip && !!motion && ['Grip','Walk','Run','Punch','Squat'].includes(motion);
+  const selected=ik?(clip==='BowDraw'?'bow':'spear'):canEquip?weapon:undefined;
+  const {held,failed}=useWeapon(source?.bytes,fit,amount*.01,selected,ik);
+  const equipped=held?.equipped;
+  const preview=view==='fit' && fit ? {fit,held:ik?undefined:held,value:amount*.01,
+    equipped:!!equipped,clip:ik?equipped?.actions.indexOf(clip)??-1:Number(clip),paused,seek:time,time:setTime}:undefined;
+  const url=useUrl(view==='target'?target?.bytes:preview?(equipped?.model??preview.fit.model):source?.bytes);
   function reset() {
     worker.current?.terminate();
     worker.current=null;
-    setFit(undefined);setError('');setBusy(false);setClip('-1');setTime(0);setPaused(false);
+    setWeapon(undefined);setFit(undefined);setError('');setBusy(false);setClip('-1');setTime(0);setPaused(false);
   }
+  //#GPT: failed face analysis leaves the body-only path available.
   function issue(code:string) {
+    if(code==='features')return t('web.fmap_error');
     const [,side,kind]=/^([ab])_(.*)$/.exec(code)??['','',code];
     const reason=['pose','large','skin','rig','chain'].includes(kind)?kind:'format';
     return (side?t('web.mfit_'+side)+' · ':'')+t('web.mfit_'+reason);
@@ -65,6 +83,7 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
       if(file?.name.toLowerCase().endsWith('.fbx')) bytes=await (await import('./fbx')).fbx(bytes);
       if(ticket.current!==id) return;
       checkRig(new Glb(bytes));
+      if(isBase && file) bytes=completeHands(bytes);
       if(isBase && file?.name.toLowerCase().endsWith('.fbx')) {
         try {bytes=await mixamoMotion(bytes,motionUrl);}
         catch(e) {console.warn('SF3D: demo motion unavailable',e);}
@@ -80,6 +99,7 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
     void load(true);
     return ()=>{ticket.current++;worker.current?.terminate();};
   },[]);
+  //#GPT: pass the selected mode explicitly so previous fits keep their defaults.
   function run() {
     if(!source || !target) return;
     reset();
@@ -91,16 +111,17 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
       worker.current=null;task.terminate();setBusy(false);
       if(result) {
         setFit(result);setView('fit');setAmount(100);
-        console.info('SF3D fit',result.vertices,result.shifts.length,result.first,result.folds);
+        console.info('SF3D fit',result.vertices,result.shifts.length,result.first,result.folds,{fingers:result.fingers,creases:result.creases,patches:result.patches,ratios:result.ratios});
       } else setError(issue(message));
     }
     task.onmessage=({data})=>done(data.fit,data.error);
     task.onerror=()=>done();
-    task.postMessage({source:source.bytes,target:target.bytes});
+    task.postMessage({source:source.bytes,target:target.bytes,transfer});
   }
   function save() {
     if(!source||!fit) return;
-    try {download(bake(source.bytes,fit,amount*.01),'fitted_'+amount+'.glb');}
+    if(equipped) return download(equipped.model,'fitted_'+amount+'_'+selected+'_ik.glb');
+    try {download(bake(source.bytes,fit,amount*.01,held?.asset.handle),'fitted_'+amount+(selected?'_'+selected:'')+'.glb');}
     catch(e) {console.warn(e);setError(issue('format'));}
   }
   return <div className="work" style={{gridTemplateColumns:'minmax(0, 1fr) clamp(285px, 28vw, 370px)'}}>
@@ -131,6 +152,10 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
         {value:'fit',label:t('web.mfit_result'),disabled:!fit},
         {value:'target',label:t('web.mfit_b'),disabled:!target}
       ]}/>
+      <FaceInspector source={source} target={target} view={view}/>
+      <Checkbox checked={transfer} disabled={busy} label={t('web.mfit_face')}
+        onChange={e=>{setTransfer(e.currentTarget.checked);reset();setView('source');}}/>
+      {fit?.face && <Text size="xs" c="dimmed">{t('web.mfit_face_stats',fit.face.landmarks,fit.face.samples)}</Text>}
       {!fit && <Button onClick={run} loading={busy} disabled={!source||!target}>{t('web.mfit_run')}</Button>}
       {busy && worker.current && <Button variant="default" onClick={()=>{reset();setView('source');}}>{t('web.mfit_stop')}</Button>}
       {error && <Text role="alert" c="red" size="sm">{error}</Text>}
@@ -141,18 +166,28 @@ export default function AutoFit({label,current,close,reference,motionUrl}:Props)
         </Group>
         <Slider value={amount} thumbLabel={t('web.mfit_blend')} onChange={v=>{setView('fit');setAmount(v);}}/>
         {!!fit.clips.length && <Select label={t('web.mfit_clip')} allowDeselect={false} value={clip}
-          onChange={id=>{setView('fit');setTime(0);setPaused(false);setClip(id??'-1');}}
-          data={[{value:'-1',label:t('web.mfit_rest')},...fit.clips.map((c,i)=>({value:String(i),label:c}))]}/>}
+          onChange={id=>{setView('fit');setTime(0);setPaused(false);setClip(id??'-1');
+            if(fit.grip && fit.clips[Number(id)]==='Grip' && !weapon) setWeapon('sword');}}
+          data={[{value:'-1',label:t('web.mfit_rest')},...fit.clips.map((c,i)=>({value:String(i),label:c==='Grip'?t('web.mfit_grip'):c==='Fist'?t('web.mfit_fist'):c})),
+            ...(fit.grip?['SpearThrust',...(fit.clips.includes('Walk')?['SpearWalk']:[]),'BowDraw']
+              .map(value=>({value,label:t('web.mfit_'+value)})):[])]}/>}
+        {canEquip && <Select label={t('web.mfit_weapon')} allowDeselect={false} value={weapon??'none'}
+          onChange={v=>{setView('fit');setWeapon(weapons.find(w=>w===v));}}
+          data={['none',...weapons].map(w=>({value:w,label:t('web.mfit_weapon_'+w)}))}/>}
+        {selected && <Text size="xs" c={failed?'red':'dimmed'}>
+          {failed?t('web.mfit_prop_error'):equipped?t('web.mfit_ik_export'):held?t('web.mfit_diameter',
+            Math.round(2000*held.asset.handle.radius),t('web.mfit_'+held.asset.handle.side)):t('web.mfit_seating')}
+        </Text>}
         {clip!=='-1' && view==='fit' && <Group wrap="nowrap">
           <Button size="compact-sm" variant="default" onClick={()=>setPaused(!paused)}>{t(paused?'web.orc_resume':'web.orc_pause')}</Button>
           <Slider style={{flex:1}} min={0} max={1} step={.001} value={time} thumbLabel={t('web.mfit_clip')}
             onChange={x=>{setTime(x);setPaused(true);}} label={null}/>
         </Group>}
-        <Text size="xs">{t('web.mfit_stats',fit.vertices,fit.shifts.length,fit.folds)}</Text>
+        <Text size="xs">{t('web.mfit_stats',fit.vertices,fit.bones,fit.folds)}</Text>
         <Text size="xs" c="dimmed">{t('web.mfit_span',fit.a[1].toFixed(2),fit.b[1].toFixed(2))}</Text>
         {fit.folds>0 && <Text size="xs" c="orange">{t('web.mfit_folds')}</Text>}
-        <Button onClick={save}>{t('web.mfit_bake',amount)}</Button>
-        <Button variant="default" onClick={()=>download(fit.model,'body_morph.glb')}>{t('web.mfit_save')}</Button>
+        <Button onClick={save} disabled={!!selected&&!held}>{t('web.mfit_bake',amount)}</Button>
+        <Button variant="default" onClick={()=>download(morphFile(fit),'body_morph.glb')}>{t('web.mfit_save')}</Button>
         <Text size="xs" c="dimmed">{t('web.mfit_export',fit.key)}</Text>
       </>}
     </Stack>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SF3D · Перенос формы лица</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--dim:#a4b7ca;--ink:#f3f6fa;--bg:#0b141f;--panel:#111b28;--gold:#ffba72;--blue:#233447}
+body{margin:0 auto;padding:24px 3%;max-width:1760px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,.row,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(20px,2.1vw,30px)}h2{font-size:21px}h3{font-size:16px;margin:18px 0 6px}
+p,small,th{color:var(--dim)}small{font-size:13px}b,a{color:var(--gold)}
+header{border-bottom:1px solid var(--blue);padding-bottom:18px;margin-bottom:18px}
+main{display:grid;grid-template-columns: minmax(346px,380px) minmax(0,1fr);gap:22px}
+aside,section{min-width:0}aside{background:var(--panel);padding:16px;border-radius:12px;align-self:start}
+button,a{font:inherit;font-weight:600;cursor:pointer;background:var(--blue);border:none;padding:7px 12px;border-radius:6px;color:#deebf8;text-decoration:none}
+button:hover,a:hover{background:#39526e}button:focus-visible,a:focus-visible{outline:2px solid #fff}
+button[aria-pressed=true]{color:#10202e;background:var(--gold)}
+nav,footer{justify-content:flex-start;gap:5px}
+nav button,footer a,header a{font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:right;font-weight:400;padding:5px 0;border-bottom:1px solid #213244}
+th:first-child,td:first-child{text-align:left}
+#pairs{table-layout:fixed;margin:9px 0 5px}
+#pairs :is(th,td){text-align:center;border:none;font-size:12px;padding:2px}
+#pairs td button{font-size:14px;width:100%;padding:10px 0}
+#pairs th:first-child{text-align:left}
+#pairs td{color:#60748b}
+#stats{margin-top:12px}#stats td:nth-child(3),.better{color:#78e1be}.worse{color:#ffb284}
+#detail{padding-top:16px}#detail p{font-size:14px}
+#visual{margin:12px 0;display:block;width:100%;border-radius:8px}
+#visual:hover{cursor:zoom-in}
+#controls{margin-top:14px}
+.views{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;background:#233346;border-radius:6px;padding:5px}
+input{flex:1;accent-color:var(--gold);min-width:90px}output{color:var(--gold);width:43px}
+details{margin-top:18px;border-top:1px solid var(--blue);padding-top:12px}summary{cursor:pointer;color:#c5d6e7}details p{font-size:13px;margin:8px 0}
+#intro{max-width:95ch;margin:12px 0 16px}
+@media(max-width:900px){main{grid-template-columns:1fr}#visual{margin:10px 0}aside{padding:10px}#detail{padding-top:10px}body{padding:15px 2%}}
+</style>
+<header><h1><b>SF3D</b>　Перенос формы лица</h1><nav><a href="observations.csv" download>Все замеры CSV</a><a href="summary.json" download>Данные JSON</a></nav></header>
+<p id="intro"></p>
+<main><aside>
+<h2>Выберите переход</h2>
+<p>Строка — основа, столбец — образец.</p>
+<table id="pairs"></table>
+<small>В ячейках показано среднее отклонение 80 ориентиров после переноса, в миллиметрах. Меньше — лучше.</small>
+<div id="detail">
+<h2 id="name"></h2><p id="error"></p>
+<table id="stats"><thead><tr><th>Глубина, мм</th><th>Было</th><th>Стало</th></tr></thead><tbody></tbody></table>
+<h3>Ориентиры по зонам, мм</h3>
+<table id="zones"></table>
+<h3>Проверка сетки</h3>
+<p id="check"></p>
+</div>
+<details><summary>Как читать результаты</summary>
+<p>Каждую пару измерили на 100% морфа в масштабе роста образца. В самих файлах GLB сохраняется рост основы. Ориентиры участвуют в подгонке, поэтому отдельно сравнивается рельеф.</p>
+<p>Глубина — среднее абсолютное расхождение видимых поверхностей по лучам камеры в общей части проекции головы. Вблизи челюсти в кадр может попасть шея. В CSV также есть IoU, доля пересечения силуэтов в их объединении.</p>
+<p>Для линейного морфа ориентация треугольников проверена на всём диапазоне. Пересечения проверены в верхней части модели, включая шею и часть плеч, на пяти стадиях. Учитываются проходы ребра через внутреннюю часть другого треугольника. Касания, совпадающие плоскости и анимированные позы не проверялись.</p>
+<p>Это четыре родственные модели Mixamo. Границы век, ноздрей и губ определены приблизительно. Мимика и перенос текстур в проверку не входят.</p>
+</details>
+</aside>
+<section>
+<div class="row"><h2 id="heading"></h2><nav><button id="still" aria-pressed="true">Сравнение</button><button id="animate" aria-pressed="false">Переход</button></nav></div>
+<div id="controls" hidden>
+<div class="row"><button id="play">Пуск</button><input id="amount" type="range" min="0" max="20" value="10" aria-label="Стадия"><output id="value">50%</output></div>
+<div class="views"><span>Спереди</span><span>Профиль</span><span>Три четверти</span></div></div>
+<img id="visual" alt="Рельеф головы в трёх ракурсах">
+<footer><a id="open" target="_blank">Полный размер</a><a id="end" download>Результат GLB</a><a id="morph" download>Морф GLB</a><a id="report" download>Замеры пары</a></footer>
+<p style="margin-top:10px">В сравнении камеры зафиксированы. В режиме перехода масштаб следует за размером головы. У результата GLB скелет подогнан под конечную форму, у морфа — исходный скелет.</p>
+</section></main>
+<script>
+const data=/*DATA*/[],names=['Герой','Сильный','Гигант','Худой']
+const $=s=>document.querySelector(s),fmt=(x,n=1)=>x.toFixed(n).replace('.',',')
+const avg=(xs,f)=>xs.reduce((a,x)=>a+f(x),0)/xs.length
+const cases=Object.fromEntries(data.map(x=>[x.id,x]))
+const views=data.flatMap(r=>r.views)
+$('#intro').textContent='12 переходов, 36 ракурсов. Среднее отклонение ориентиров уменьшилось с '+fmt(avg(data,r=>r.mean[0]))+' до '+fmt(avg(data,r=>r.mean[1]))+' мм. Расхождение по глубине уменьшилось в '+views.filter(v=>v.after.depthMM<v.before.depthMM).length+' из 36 сравнений.'
+let active,timer,dir=1,playing=false
+$('#pairs').innerHTML='<tr><th>↓　→</th>'+names.map(n=>'<th>'+n+'</th>').join('')+'</tr>'+names.map((a,i)=>'<tr><th>'+a+'</th>'+names.map((b,j)=>{
+ const item=cases[i+'_'+j]
+ return '<td>'+(item?'<button data-id="'+item.id+'" aria-label="'+a+' → '+b+'">'+fmt(item.mean[1])+'</button>':'—')+'</td>'
+}).join('')+'</tr>').join('')
+function stop(){clearInterval(timer);timer=null;$('#play').textContent='Пуск'}
+function show(k){
+ $('#value').textContent=5*k+'%'
+ $('#amount').value=k
+ const file=active.folder+'/'+(playing?'step'+k+'.jpg':'compare.png')
+ $('#visual').src=file;$('#open').href=file
+}
+function mode(on){
+ stop();playing=on
+ $('#controls').hidden=!on
+ $('#still').setAttribute('aria-pressed',String(!on))
+ $('#animate').setAttribute('aria-pressed',String(on))
+ show(+$('#amount').value)
+}
+function select(id){
+ stop()
+ active=cases[id]||data[0]
+ const r=active, [i,j]=r.id.split('_')
+ $('#heading').textContent=$('#name').textContent=names[i]+' → '+names[j]
+ $('#error').textContent='Среднее отклонение　'+fmt(r.mean[0])+' → '+fmt(r.mean[1])+' мм'
+ for(const el of document.querySelectorAll('[data-id]'))el.setAttribute('aria-pressed',String(el.dataset.id===r.id))
+ $('#stats tbody').innerHTML=r.views.map((v,k)=>'<tr><th>'+['Спереди','Профиль','Три четверти'][k]+'</th><td>'+fmt(v.before.depthMM)+'</td><td>'+fmt(v.after.depthMM)+'</td></tr>').join('')
+ $('#zones').innerHTML=Object.entries(r.zones).map(([z,[a,b]])=>'<tr><th>'+z+'</th><td>'+fmt(a)+'</td><td class="'+(a>b?'better':'worse')+'">'+fmt(b)+'</td></tr>').join('')
+ const worst=Math.max(...Object.values(r.crossings).map(c=>c[1]))
+ $('#check').textContent='Переворотов — '+r.check.inverted+', новых резких заломов — '+r.creases+'. '+(r.layered?'После коррекции внутренних слоёв на 100% морфа количество пересекающихся пар треугольников снизилось с '+r.initialCrossings['100'][1]+' до '+r.crossings['100'][1]+'. ':'')+(worst?'Пересекающихся пар треугольников до и после переноса на 100% — '+r.crossings['100'].join(' и ')+'.':'На пяти стадиях пересечений не обнаружено.')+' Из 80 ориентиров отклонение выросло у '+r.regressed+'.'
+ $('#end').href=r.folder+'/fit_100.glb';$('#morph').href=r.folder+'/face_morph.glb';$('#report').href=r.folder+'/report.json'
+ show(+$('#amount').value)
+}
+for(const el of document.querySelectorAll('[data-id]'))el.onclick=()=>{location.hash=el.dataset.id;select(el.dataset.id)}
+onhashchange=()=>select(location.hash.slice(1))
+$('#still').onclick=()=>mode(false);$('#animate').onclick=()=>mode(true)
+$('#amount').oninput=e=>{stop();show(+e.target.value)}
+$('#visual').onclick=()=>$('#open').click()
+$('#play').onclick=()=>{
+ if(timer)return stop()
+ $('#play').textContent='Пауза'
+ timer=setInterval(()=>{let k=+$('#amount').value;if(k===20||k===0)dir=k?-1:1;show(k+dir)},135)
+}
+select(location.hash.slice(1)||'2_0')
+</script></html>

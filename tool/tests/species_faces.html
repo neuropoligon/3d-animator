@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SF3D · Перенос формы лица</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px 3%;max-width:1710px;color:#e8f0fa;background:#0b141f;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,.row,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(20px,2.1vw,30px)}h2{font-size:21px}h3{font-size:16px;margin:18px 0 6px}
+p,small,th{color:#abc0d7}small{font-size:13px}b,a{color:#ffba72}
+header{border-bottom:1px solid #263749;padding-bottom:18px;margin-bottom:18px}
+main{display:grid;grid-template-columns: minmax(332px,355px) minmax(0,1fr);gap:22px}
+aside,section{min-width:0}aside{background:#121f2e;padding:16px;border-radius:12px;align-self:start}
+button,a{font:inherit;font-weight:600;cursor:pointer;background:#233447;border:none;padding:7px 12px;border-radius:6px;color:#deebf7;text-decoration:none}
+button:hover,a:hover{background:#39526e}button:focus-visible,a:focus-visible{outline:2px solid #fff}
+button[aria-pressed=true],#play{color:#10202e;background:#ffb564}
+nav,footer{justify-content:flex-start;gap:5px}
+nav button,footer a,header a{font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:right;font-weight:400;padding:5px 0;border-bottom:1px solid #283b4d}
+th:first-child,td:first-child{text-align:left}
+#pairs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:12px 0 15px}
+#pairs button{font-size:13px;padding:9px 3px}
+.better{color:#78e1be}.worse{color:#ffb284}
+#detail p{font-size:14px}
+#visual{margin:0 0 15px;display:block;width:100%;border-radius:0 0 8px 8px;cursor:zoom-in}
+#controls{margin-top:14px}
+.views{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;background:#233346;border-radius:6px 6px 0 0;padding:7px;margin-top:12px}
+input{flex:1;accent-color:#ffb564;min-width:90px}output{color:#ffbd75;width:43px}
+details{margin-top:18px;border-top:1px solid #293849;padding-top:12px}summary{cursor:pointer;color:#c5d6e7}details p{font-size:13px;margin:8px 0}
+#intro{max-width:105ch;margin:12px 0 16px}
+@media(max-width:900px){main{grid-template-columns:1fr}#visual{margin:0 0 10px}aside{padding:10px}#detail{padding-top:10px}body{padding:15px 2%}.views{font-size:12px}}
+</style>
+<header><h1><b>SF3D</b>　Гоблин · Орк · Человек</h1><nav><a href="metrics.csv" download>Замеры CSV</a><a href="summary.json" download>Подробности JSON</a></nav></header>
+<p id="intro"></p>
+<main><aside>
+<h2>Направление морфа</h2>
+<div id="pairs"></div>
+<div id="detail">
+<div id="zoomStats" hidden><h3 id="focusName">Надбровья, мм</h3><table id="browStats"></table><h3>Уши, мм</h3><table id="earStats"></table></div>
+<div id="collar" hidden><h3>Шея и уши, мм</h3><table id="contour"></table></div>
+<div id="surface" hidden><h3>Рельеф спереди, мм</h3><table id="tissues"></table><p id="gaps"></p></div>
+<h3>Отклонение ориентиров</h3><p id="error"></p>
+<table id="zones"></table>
+<h3>Глубина поверхности, мм</h3>
+<table id="stats"></table>
+<h3>Проверка сетки</h3>
+<p id="check"></p>
+</div>
+<details><summary>Как читать результаты</summary>
+<p>Оба варианта измерены на 100% морфа в масштабе образца. В самих файлах GLB сохраняется рост основы. Меньшее отклонение означает более близкое совпадение.</p>
+<p>Измерены расстояния между одноимёнными ориентирами и абсолютные отклонения видимых поверхностей в общей части проекции головы. Вблизи челюсти в кадр может попасть шея. В CSV также есть IoU, доля пересечения силуэтов в их объединении.</p>
+<p id="collarNote" hidden>Для трапеций сравниваем высоту линии плеч между 0,4 и 0,79 длины головы от центра. Ширину силуэта сравниваем от нижней части лица до плеч. Для ушей измеряем глубину в одинаковых областях обоих профилей. Показаны средние абсолютные ошибки.</p>
+<p id="surfaceNote" hidden>Рельеф измерен по глубине поверхности в одинаковых областях анфас на сетке 480 × 480. В зонах глаз и надбровий считаются пиксели, в которых сквозь лицо видно заднюю часть головы или фон. Замеры по точкам ниже отражают расстояние в трёх измерениях.</p>
+<p>Измерения относятся к нейтральной позе. Подписанные точки участвуют в подгонке. Сетка из 2 401 точки покрывает переднюю часть лица. Маркеры век и губ приблизительные.</p>
+<p>Сгибы на голове считаются при угле между нормалями свыше 60° и увеличении относительно базы более чем на 40°. Отдельно проверяется разворот нормали треугольника на 90° или более за весь переход на исходной сетке. Проверка конструктора использует объединённые вершины.</p>
+<p>Пересечения в движении, мимика и перенос текстур не проверялись. На изображениях показан рельеф, видимые зубы выделены цветом.</p>
+</details>
+</aside>
+<section>
+<div class="row"><h2 id="heading"></h2><nav><button id="still" aria-pressed="true">Сравнение</button><button id="brow" hidden aria-pressed="false">Надбровья</button><button id="ear" hidden aria-pressed="false">Уши</button><button id="animate" aria-pressed="false">Переход</button></nav></div>
+<div id="controls" hidden>
+<div class="row"><button id="play">Пуск</button><input id="amount" type="range" min="0" max="20" value="10" aria-label="Стадия"><output id="value">50%</output></div></div>
+<div class="views" id="captions"></div>
+<img id="visual" alt="Рельеф головы в трёх ракурсах">
+<footer><a id="open" target="_blank">Полный размер</a><a id="ears" hidden target="_blank">Оба уха крупно</a><a id="end" download>Результат GLB</a><a id="morph" download>Морф GLB</a><a id="report" download>Замеры пары</a></footer>
+<p style="margin-top:10px"><span id="reading">Сверху вниз показаны вид спереди, профиль и три четверти.</span> Для результата GLB скелет подогнан под конечную форму, для изменяемого морфа сохранён исходный скелет.</p>
+</section></main>
+<script>
+const data=/*DATA*/[],labels=['Спереди','Профиль','Три четверти'],zones={eye:'Глаза и веки',ear:'Уши',jaw:'Челюсть',nose:'Нос',lip:'Губы',brow:'Надбровья',cheek:'Скулы'}
+const $=s=>document.querySelector(s),fmt=(x,n=1)=>x.toFixed(n).replace('.',',')
+const avg=(xs,f)=>xs.reduce((a,x)=>a+f(x),0)/xs.length
+const cases=Object.fromEntries(data.map(x=>[x.id,x]))
+const views=data.flatMap(r=>r.views)
+const refinement=data[0].refinement,prefix=refinement?'refine':'face'
+if(refinement)document.querySelector('h1').innerHTML='<b>SF3D</b>　'+(data[0].collar?'Шея и уши':'Мягкие ткани лица')
+$('#intro').textContent=data[0].collar?'Слева предыдущая версия, в центре результат подгонки шеи и ушей, справа человеческий образец. На крупном плане показаны оба профиля в том же порядке.':'Средняя ошибка по ориентирам изменилась с '+fmt(avg(data,r=>r.old))+' до '+fmt(avg(data,r=>r.now))+' мм. Расхождение по глубине уменьшилось в '+views.filter(v=>v.scores[1].mm<v.scores[0].mm).length+' из '+views.length+' сравнений.'
+let active,timer,dir=1,playing=false,crop=''
+const originalNote=$('#reading').textContent
+const neck=data[0].detail?.some(m=>m.zone==='neck')
+if(data[0].detail){
+ document.querySelector('h1').innerHTML='<b>SF3D</b>　Уши и надбровья'
+ $('#intro').textContent='Выберите крупный план или всю голову. В таблицах показано среднее отклонение глубины от образца на видимой части соответствующего участка.'
+ if(neck){
+   document.querySelector('h1').innerHTML='<b>SF3D</b>　Переход от челюсти к шее и форма ушей'
+   $('#focusName').textContent='Под челюстью, мм'
+   $('#brow').textContent='Шея'
+ }
+ if(data[0].shell){
+   document.querySelector('h1').innerHTML='<b>SF3D</b>　Форма ушной раковины'
+   $('#intro').textContent='У гоблина длинное ухо уходит под кожу, а раковина по образцу человека появляется на отдельной сетке. Орк оставлен для контроля. Таблица показывает отклонение видимой поверхности по глубине.'
+ }
+ $('#brow').hidden=$('#ear').hidden=$('#zoomStats').hidden=false
+}
+$('#pairs').innerHTML=data.map(item=>'<button data-id="'+item.id+'">'+item.name+'</button>').join('')
+function stop(){clearInterval(timer);timer=null;$('#play').textContent='Пуск'}
+function show(k){
+ $('#value').textContent=5*k+'%'
+ $('#amount').value=k
+ const file=playing?'step'+active.id+'_'+k+'.jpg':(crop?(neck&&crop==='brow'?'neck':crop)+'view':prefix)+active.id+'.png'
+ $('#visual').src=file;$('#open').href=file
+ $('#captions').innerHTML=(playing?labels:[refinement?'До доработки':'Только тело',refinement?'После доработки':'С переносом лица','Образец']).map(k=>'<span>'+k+'</span>').join('')
+}
+function mode(on,zone=''){
+ stop();playing=on;crop=zone
+ $('#reading').textContent=originalNote+(crop==='ear'?' В последнем ряду показано второе ухо в профиль.':'')
+ for(const key of ['brow','ear'])$('#'+key).setAttribute('aria-pressed',String(key===crop))
+ $('#controls').hidden=!on
+ $('#reading').hidden=on
+ $('#still').setAttribute('aria-pressed',String(!on&&!crop))
+ $('#animate').setAttribute('aria-pressed',String(on))
+ show(+$('#amount').value)
+}
+const table=arr=>'<tr><th>Зона</th><th>Было</th><th>Стало</th></tr>'+arr.map(([z,[a,b]])=>'<tr><th>'+z+'</th><td>'+fmt(a)+'</td><td class="'+(fmt(a)===fmt(b)?'':a>b?'better':'worse')+'">'+fmt(b)+'</td></tr>').join('')
+function select(id){
+ stop()
+ active=cases[id]||data[0]
+ const r=active
+ $('#heading').textContent=r.name
+ $('#error').textContent='Среднее　'+fmt(r.old)+' → '+fmt(r.now)+' мм'
+ if(r.shell&&r.mesh.parts.some(p=>p.mesh==='SF3D_Ears'))$('#error').textContent+=' · Включены скрытые точки старого уха. Видимая форма измерена отдельно выше.'
+ for(const el of document.querySelectorAll('[data-id]'))el.setAttribute('aria-pressed',String(el.dataset.id===r.id))
+ if(r.detail){
+   if(r.ears)$('#ears').href=r.ears
+   for(const zone of ['ear','brow']){
+     const rows=r.detail.filter(m=>m.zone===(neck&&zone==='brow'?'neck':zone)).map(m=>[[...labels,'Второй профиль'][[0,90,45,-90].indexOf(m.angle)],m.mm])
+     $('#'+zone+'Stats').innerHTML=table(rows)
+   }
+ }else if(r.collar){
+   $('#ears').hidden=!r.ears
+   if(r.ears)$('#ears').href=r.ears
+   $('#collar').hidden=false
+   $('#collarNote').hidden=false
+   $('#contour').innerHTML=table([['Высота трапеций',r.collar.trapezius],['Ширина силуэта',r.collar.width],['Рельеф ушей',r.collar.ears]])
+ }
+ if(r.tissues && !r.collar && !r.detail){
+   $('#surface').hidden=false
+   $('#surfaceNote').hidden=false
+   const rows=Object.entries(r.tissues)
+   $('#tissues').innerHTML=table(rows.map(([k,v])=>[zones[k],[v.old,v.now]]))
+   const total=key=>rows.reduce((s,[k,v])=>s+(['brow','eye'].includes(k)?v[key]:0),0)
+   $('#gaps').textContent='Просветы у глаз, пикселей　'+total('oldGaps')+' → '+total('gaps')
+ }
+ $('#stats').innerHTML=table(r.views.map((v,k)=>[labels[k],v.scores.map(s=>s.mm)]))
+ $('#zones').innerHTML=table(Object.entries(r.regions).map(([z,p])=>[zones[z],p]))
+ const m=r.mesh.parts[0]
+ $('#check').textContent='Острые сгибы на коже головы, максимум за 20 стадий — '+m.bodyOnlyBends+' → '+m.faceBends+'. Сгибы на всей модели после переноса по проверке конструктора — '+r.fit.creases+'. Разворотов нормалей на исходной сетке — '+r.mesh.inverted+'.'
+ $('#end').href='face'+r.id+'.glb';$('#morph').href='morph'+r.id+'.glb';$('#report').href=prefix+r.id+'.json'
+ show(+$('#amount').value)
+}
+for(const el of document.querySelectorAll('[data-id]'))el.onclick=()=>{location.hash=el.dataset.id;select(el.dataset.id)}
+onhashchange=()=>select(location.hash.slice(1))
+$('#still').onclick=()=>mode(false);$('#animate').onclick=()=>mode(true)
+for(const key of ['ear','brow'])$('#'+key).onclick=()=>mode(false,key)
+$('#amount').oninput=e=>{stop();show(+e.target.value)}
+$('#visual').onclick=()=>$('#open').click()
+$('#play').onclick=()=>{
+ if(timer)return stop()
+ $('#play').textContent='Пауза'
+ timer=setInterval(()=>{let k=+$('#amount').value;if(k===20||k===0)dir=k?-1:1;show(k+dir)},135)
+}
+select(location.hash.slice(1)||(neck?'0_2':refinement?'1_2':'0_1'))
+if(data[0].shell)mode(false,'ear')
+</script></html>

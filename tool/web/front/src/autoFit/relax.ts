@@ -1,11 +1,18 @@
+import {signedArea} from './signedArea';
 import {Matrix3,Vector3} from 'three';
+import type {Anatomy} from './anatomy';
+import type {extremities} from './extremities';
+import type {faceTransfer} from './faceTransfer';
+import {bridge,creaseGuard} from './joins';
 import type {nape} from './nape';
 import type {surface} from './surface';
 import type {Part} from './glb';
 
+//#GPT: include the optional face pass before the full slider safety checks.
 //#GPT: diffuse displacement, not positions, across UV seams. Use projected
 // signed area over the entire slider range, including the quadratic minimum.
-export function relax(part:Part,warp:ReturnType<typeof nape>,height:number,refine:ReturnType<typeof surface>) {
+export function relax(part:Part,warp:ReturnType<typeof nape>,shape:Anatomy,refine:ReturnType<typeof surface>,ends:ReturnType<typeof extremities>,face?:ReturnType<typeof faceTransfer>) {
+  const {height}=shape;
   const {points,indices}=part;
   const ids=new Uint32Array(points.length/3), weld=new Map<string,number>();
   const rest:Vector3[]=[],d:Vector3[]=[],adj:Set<number>[]=[];
@@ -17,6 +24,7 @@ export function relax(part:Part,warp:ReturnType<typeof nape>,height:number,refin
     if(k===undefined) {
       k=d.length;weld.set(key,k);
       rest.push(p.clone());d.push(warp.move(p.clone()).sub(p));adj.push(new Set());
+      ends.apply(part,i,p,d[k]);
     }
     ids[i]=k;
   }
@@ -95,46 +103,64 @@ export function relax(part:Part,warp:ReturnType<typeof nape>,height:number,refin
     }
     for(let i=0;i<adj.length;i++) shading[i].copy(next[i]);
   }
-  const a=new Vector3(),b=new Vector3();
-  const g0=new Vector3(),g1=new Vector3(),g2=new Vector3();
-  function scan(limit:number,project=false) {
-    mask.fill(0);
-    let count=0;
-    for(let i=0;i<tri.length;i+=3) {
-      const o=tri[i],l=tri[i+1],r=tri[i+2];
-      normal.crossVectors(a.subVectors(rest[l],rest[o]),b.subVectors(rest[r],rest[o]));
-      const area=normal.lengthSq();
-      if(area<1e-21*height**4) continue;
-      u.subVectors(d[l],d[o]);v.subVectors(d[r],d[o]);
-      const c1=(tmp.crossVectors(a,v).dot(normal)+tmp.crossVectors(u,b).dot(normal))/area;
-      const c2=tmp.crossVectors(u,v).dot(normal)/area;
-      const t=c2>0?Math.max(0,Math.min(1,-c1/(2*c2))):1;
-      if(Math.min(1+c1+c2,1+t*(c1+t*c2))>=limit) continue;
-      mask[o]=mask[l]=mask[r]=1;count++;
-      if(project && t>0) {
-        // Project the three offsets onto the signed-area constraint at the
-        // worst time. The gradients sum to zero, preserving the centroid.
-        g1.crossVectors(b.addScaledVector(v,t),normal);
-        g2.crossVectors(normal,a.addScaledVector(u,t));
-        g0.addVectors(g1,g2).negate();
-        const norm=g0.lengthSq()+g1.lengthSq()+g2.lengthSq();
-        if(norm<1e-32*height**6) continue;
-        const step=(limit+.04-1-t*(c1+t*c2))*area/(norm*t);
-        d[o].addScaledVector(g0,step);
-        d[l].addScaledVector(g1,step);
-        d[r].addScaledVector(g2,step);
-      }
-    }
-    return count;
-  }
+  const scan=signedArea(rest,d,tri,height,mask);
   warp.smoothBack?.(rest,d,adj,next);
+  bridge(rest,d,adj,shape);
+  face?.apply(part,rest,d,adj,tri);
+  face?.expressive?.apply(part,rest,d);
+  const guard=creaseGuard(rest,tri,adj,d,next);
   const first=scan(.09);
-  for(let pass=0;pass<9 && (pass===0?first:scan(.09));pass++) {
+  guard.repair(3);
+  for(let pass=0;pass<9 && scan(.09);pass++) {
     for(let i=0;i<mask.length;i++) if(mask[i]===1)
       for(const j of adj[i]) mask[j]=Math.max(mask[j],.48);
     blur(.71);
   }
   for(let pass=0;pass<80 && scan(.065,true)>0;pass++) { /* coupled constraints */ }
+  for(let stage=0;stage<4;stage++) {
+    for(let pass=0;pass<14;pass++) {
+      const n=guard.project(.25)+guard.project(.5)+guard.project(.75)+guard.project(1);
+      const bad=scan(.065,true);
+      if(!n && !bad) break;
+    }
+    if(!guard.detect() && !scan(.03)) break;
+    if(stage<3) guard.repair(1,stage+1);
+  }
+  guard.sweep(scan);
+  for(let pass=0;pass<12 && scan(.035);pass++) blur(.55);
+  for(let pass=0;pass<80 && scan(.045,true)>0;pass++) { /* preserve orientation */ }
+  // A second, localized pass lets the shell follow the repaired surface
+  // without changing the solved body or restarting the global blur.
+  if(face?.layers) {
+    for(let i=0;i<d.length;i++)next[i].copy(d[i]);
+    const weight=face.layers(part,ids,rest,d);
+    if(weight) {
+      for(let pass=0;pass<3;pass++) {
+        guard.sweep(scan);
+        for(let i=0;i<d.length;i++)if(!weight[i])d[i].copy(next[i]);
+        let valid=!scan(.0001);
+        for(let k=1;valid && k<=20;k++)valid=!guard.scan(k/20);
+        if(valid)break;
+      }
+    }
+  }
+  //#GPT: apply soft tissue within local area and bend constraints after the global repair.
+  if(face?.volume) {
+    face.volume(part,rest,d,adj,tri);
+    // Recheck the original UV splits. Two corners in the same weld bin
+    // can still define different normals on a near-collinear triangle.
+    if(ids.length>rest.length) {
+      const corners=Array.from(ids,(_,i)=>new Vector3().fromArray(points,3*i));
+      const raw=signedArea(corners,Array.from(ids,id=>d[id]),indices,height,new Float32Array(ids.length));
+      for(let k=0;k<12;k++) {
+        const before=raw(.012,true);
+        const welded=scan(.012,true);
+        if(!before && !welded)break;
+      }
+    }
+  }
+  let sharp=0;
+  for(let k=1;k<=20;k++) sharp=Math.max(sharp,guard.scan(k/20));
   const folds=scan(.0001);
   finishNormals();
   const result=new Float32Array(points.length);
@@ -148,5 +174,5 @@ export function relax(part:Part,warp:ReturnType<typeof nape>,height:number,refin
     u.copy(tmp).applyMatrix4(inv);
     tmp.add(delta).applyMatrix4(inv).sub(u).toArray(result,3*i);
   }
-  return {result,first,folds,shade};
+  return {result,first,folds,shade,sharp};
 }
