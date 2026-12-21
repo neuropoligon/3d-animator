@@ -1,0 +1,12 @@
+config_version=5
+[application]
+config/name="SF3D · Dynamic Aim"
+run/main_scene="res://aim.tscn"
+[display]
+window/size/viewport_width=1800
+window/size/viewport_height=1000
+window/size/window_width_override=1440
+window/size/window_height_override=800
+window/stretch/mode="canvas_items"
+[rendering]
+renderer/rendering_method="gl_compatibility"

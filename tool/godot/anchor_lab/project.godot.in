@@ -1,0 +1,13 @@
+config_version=5
+[application]
+config/name="SF3D · Evolution"
+run/main_scene="res://lab.tscn"
+[display]
+window/size/viewport_width=1320
+window/size/viewport_height=820
+window/size/window_width_override=1188
+window/size/window_height_override=738
+window/stretch/mode="canvas_items"
+[rendering]
+renderer/rendering_method="gl_compatibility"
+anti_aliasing/quality/msaa_3d=1
