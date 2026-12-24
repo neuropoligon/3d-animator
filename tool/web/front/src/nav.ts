@@ -37,6 +37,7 @@ export const SECTIONS: Section[] = [
   ] },
   { id: 'equipment', key: 'web.sec_equipment', icon: IconShield, object: 'character', steps: [
     { id: 'ready', key: 'web.step_eq_ready', about: 'web.about_eq_ready' },
+    { id: 'finish', key: 'finish.title', about: 'finish.about' },
     { id: 'catalog', key: 'web.step_catalog', about: 'web.about_eq_catalog' },
     { id: 'outfit', key: 'web.step_eq_outfit', about: 'web.about_eq_outfit' },
     // (the Workshop is the catalogue's own step now: its tiles, then the piece open in the editor - EquipWorkspace)

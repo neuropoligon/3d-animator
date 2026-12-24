@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Continue'   # npm writes notices to stderr; exit codes
 Update-SessionPath
 $npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
 if (-not $npm) { throw 'npm is not found: install Node.js 18+ (install.bat does it)' }
+# //#GPT: prepare the local texture registration worker alongside the web page.
+$finish = Join-Path $Sf3dTool 'armor_finish'
+Invoke-Native 'npm armor_finish' { & $npm ci --prefix $finish --no-audit --no-fund }
 $front = Join-Path $Sf3dTool 'web\front'
 Push-Location $front
 Write-Output "1/2 npm install ($front)"

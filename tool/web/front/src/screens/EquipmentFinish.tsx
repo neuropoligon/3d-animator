@@ -1,0 +1,186 @@
+import { useEffect, useState } from 'react';
+import { Alert, Button, Checkbox, FileButton, Group, Progress, SegmentedControl, Select, Stack, Text } from '@mantine/core';
+import { IconDownload, IconFolderOpen, IconUpload, IconWand } from '@tabler/icons-react';
+import { useSessionStorage } from '@mantine/hooks';
+import { fileUrl, live, post, upload, useStore } from '../api';
+import { useT } from '../i18n';
+import Viewer3D from '../components/Viewer3D';
+import type { MadeRow } from './EquipSteps';
+
+//#GPT: allow UV work on paired items without enabling mirroring.
+const centered = ['cuirass', 'helmet', 'belt', 'skirt', 'groin_guard'];
+const kinds = [...centered, 'boot', 'bracer', 'glove', 'cuisse', 'greave', 'pauldron', 'poleyn', 'other'];
+type Result = {
+  folder: string; id: string; before: number; after: number; mirrored: boolean; guarded: boolean;
+  details: boolean; caps: number; pits: number; lines: number; arcs: number;
+  correction?: { before: number; after: number; restored: number };
+  fitStatus?: string; fit?: { before: number; after: number; maxMm: number };
+  motionStatus?: string;
+  motion?: { clips: number; poses: number; flagged: number;
+    worst?: { clip: string; seconds: number; frame: number; bone: string } };
+  bodyMask?: string; maskStats?: { restored: number; added: number };
+  rigged?: boolean; tailored?: boolean; islands?: number; warning?: string;
+};
+type State = {
+  path?: string; kind: string; symmetry: boolean; materials: boolean; details: boolean; tailor: boolean; motion?: boolean; fitMotion?: boolean;
+  job?: {id: string; token: string; paint: boolean}; result?: Result; painted?: Result; view: string; style?: string;
+};
+const initial: State = { kind: 'other', symmetry: true, materials: true, details: true, tailor: false, view: 'before' };
+const leaf = (p: string) => p.split(/[\\/]/).pop() || '';
+
+//#GPT: keep the draft per character while the equipment editor and shared task queue remain mounted.
+export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scope: string }) {
+  const t = useT();
+  const tr = (key: string, ...args: unknown[]) => t('finish.' + key, ...args);
+  const [s, set] = useSessionStorage<State>({ key: 'sf3d.finish.' + scope, defaultValue: initial, getInitialValueInEffect: false });
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const style = s.style ?? 'steel';
+  const task = useStore(live, x => s.job ? x.tasks[s.job.id] : undefined);
+  const connected = useStore(live, x => x.connected);
+  const busy = sending || !!s.job;
+  const r = s.result;
+  const out = s.painted && s.view !== 'base' ? s.painted : r;
+  const file = (name: string) => fileUrl(out!.folder + '/' + name);
+  const source = s.path && fileUrl(s.path);
+  const preview = !r || s.view === 'before' ? source : file('result.glb');
+  const update = (patch: Partial<State>) => set(prev => ({ ...prev, ...patch }));
+
+  useEffect(() => {
+    if (!s.job || !connected) return;
+    if (!task || task.meta.finish !== s.job.token) {
+      const timer = setTimeout(() => { setError(t('finish.failed')); set(prev => ({ ...prev, job: undefined })); }, 6000);
+      return () => clearTimeout(timer);
+    }
+    if (task.status === 'done') {
+      set(prev => ({ ...prev, job: undefined, view: 'after', ...(prev.job?.paint
+        ? { painted: task.result } : { result: task.result, painted: undefined }) }));
+    } else if (['error', 'cancelled'].includes(task.status)) {
+      if (task.status === 'error') setError(task.error?.replace(/^RuntimeError: /, '') || t('finish.failed'));
+      set(prev => ({ ...prev, job: undefined }));
+    }
+  }, [s.job, task, connected, set, t]);
+
+  //#GPT: reset previous outputs when selecting a different item.
+  const choose = (path: string) => {
+    const stem = leaf(path).toLowerCase().replace(/\.glb$/, '');
+    const kind = kinds.find(k => stem === k || stem.startsWith(k + '_')) || 'other';
+    setError(''); set({ ...initial, path, kind });
+  };
+  //#GPT: pair the task number with the unique run token across server restarts.
+  const submit = async (op: string, image?: File) => {
+    setSending(true); setError('');
+    try {
+      const atlas = image ? (await upload([image]))[0].path : undefined;
+      const job = await post<{id: string; token: string}>('/api/equip/finish', {
+        op, path: s.path, kind: s.kind, symmetry: s.symmetry, materials: s.materials, details: s.details,
+        tailor: s.tailor, motion: s.motion !== false, fitMotion: s.fitMotion !== false, id: r?.id, style, atlas,
+      });
+      update({ job: { ...job, paint: op !== 'improve' } });
+    } catch (e) {
+      const msg = (e as Error).message;
+      setError(msg.startsWith('finish.') ? t(msg) : msg);
+    } finally { setSending(false); }
+  };
+  const pick = async (file: File | null) => {
+    if (!file) return;
+    setSending(true);
+    try { choose((await upload([file]))[0].path); }
+    catch (e) { setError(String(e)); }
+    finally { setSending(false); }
+  };
+  const views = ['before', ...(s.painted ? ['base'] : []), 'after', 'uv'];
+  return <div className="work" style={{ gridTemplateColumns: 'minmax(0, 1fr) clamp(295px, 26vw, 370px)' }}>
+    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      {r && <Group justify="center" py={6}>
+        <SegmentedControl size="xs" value={s.view} onChange={view => update({ view })}
+          data={views.map(value => ({ value, label: tr(value === 'after' && s.painted ? 'painted' : value) }))} />
+      </Group>}
+      <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
+        <Viewer3D key={s.path} url={preview || null} empty={tr('empty')} closeup={false} />
+        {r && s.view === 'uv' && <div style={{ position: 'absolute', inset: 0, background: 'var(--panel)', zIndex: 5 }}>
+          <img alt={tr('uv')} src={file('color.png')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+        </div>}
+      </div>
+    </div>
+    <div className="panel" style={{ overflowY: 'auto' }}>
+      <Stack gap="sm" p="md">
+        <Text fw={700}>{tr('title')}</Text>
+        <FileButton onChange={pick} accept=".glb">
+          {props => <Button {...props} variant="light" disabled={busy} leftSection={<IconUpload size={16}/>}>{tr('upload')}</Button>}
+        </FileButton>
+        {rows.length > 0 && <Select searchable disabled={busy} placeholder={tr('saved')} value={rows.find(x => x.glb === s.path)?.glb || null}
+          data={rows.map(x => ({ value: x.glb, label: x.item }))} onChange={v => v && choose(v)} />}
+        {s.path ? <Text size="sm" fw={600} truncate title={s.path}>{leaf(s.path)}</Text> : <Text size="xs" c="dimmed">{tr('inputHelp')}</Text>}
+        {error && <Alert color="red" onClose={() => setError('')} withCloseButton>{error}</Alert>}
+        {s.path && <>
+          <Select label={tr('kind')} allowDeselect={false} disabled={busy} value={s.kind}
+            data={kinds.map(value => ({ value, label: tr(value) }))} onChange={kind => kind && update({kind})} />
+          {centered.includes(s.kind) && <Checkbox label={tr('symmetry')} description={tr('symHelp')} checked={s.symmetry} disabled={busy}
+            onChange={e => update({ symmetry: e.currentTarget.checked })} />}
+          <Checkbox label={tr('details')} description={tr('detailsHelp')} disabled={busy} checked={s.details}
+            onChange={e => update({ details: e.currentTarget.checked })}/>
+          <Checkbox label={tr('materials')} disabled={busy} checked={s.materials}
+            onChange={e => update({ materials: e.currentTarget.checked })}/>
+          <Checkbox label={tr('tailor')} description={tr('tailorHelp')} disabled={busy}
+            checked={s.tailor} onChange={e => update({ tailor: e.currentTarget.checked })} />
+          {rows.some(row => row.glb === s.path) && <Checkbox label={tr('motion')} description={tr('motionHelp')}
+            disabled={busy} checked={s.motion !== false} onChange={e => update({ motion: e.currentTarget.checked })} />}
+          {rows.some(row => row.glb === s.path) && s.motion !== false && <Checkbox label={tr('fitMotion')}
+            description={tr('fitHelp')} disabled={busy} checked={s.fitMotion !== false}
+            onChange={e => update({ fitMotion: e.currentTarget.checked })} />}
+          {!busy && <Button onClick={() => submit('improve')} leftSection={<IconWand size={16}/>}>{tr('run')}</Button>}
+          {busy && <><Progress animated value={(task?.progress || .01) * 100}/>
+            <Group justify="space-between"><Text size="sm">{tr('busy')} {Math.round((task?.progress || 0)*100)}%</Text>
+              {s.job && task?.meta.finish === s.job.token && <Button variant="subtle" size="compact-xs"
+                onClick={() => post('/api/tasks/' + s.job!.id + '/cancel').catch(e => setError(String(e)))}>{tr('cancel')}</Button>}</Group></>}
+        </>}
+        {r && out && <>
+          <Text size="xs" c="dimmed">{tr('savedCopy')}</Text>
+          <Text size="sm" fw={700}>{tr('triangles')} {r.before.toLocaleString()} → {r.after.toLocaleString()}</Text>
+          <Text size="xs">{tr(r.guarded ? 'guard' : r.mirrored ? 'mirrorOk' : 'noMirror')}</Text>
+          <Text size="xs">{tr('features',r.lines,r.arcs)}{r.details && <><br/>{tr('small',r.caps,r.pits)}</>}</Text>
+          {r.rigged && r.tailored && <Text size="xs">{tr('rigged')}</Text>}
+          {/* //#GPT: keep the download stem identical to its GLB for Godot. */}
+          {out.bodyMask === 'maskReady' && out.maskStats ? <>
+            <Text size="xs">{tr('maskReady',out.maskStats.restored,out.maskStats.added)}</Text>
+            <Button component="a" variant="light" size="xs" download={leaf(s.path!).replace(/\.glb$/i,'_improved.mask.json')}
+              href={file('result.mask.json')}>{tr('downloadMask')}</Button>
+          </> : out.bodyMask && <Alert color="yellow">{tr(out.bodyMask)}</Alert>}
+          {/* //#GPT: distinguish accepted changes from unresolved motion warnings. */}
+          {out.motionStatus === 'motionReady' && out.motion ? <>
+            {out.correction && (out.correction.restored > 0
+              ? <Text size="xs" c="teal">{tr('motionRepair',out.correction.restored,out.correction.before,out.correction.after)}</Text>
+              : out.correction.before > 0 && <Text size="xs" c="dimmed">{tr('motionKeep')}</Text>)}
+            <Text size="xs">{tr('motionStats',out.motion.clips,out.motion.poses,out.motion.flagged)}</Text>
+            {out.motion.worst && <Alert color="yellow">{tr('motionWorst',out.motion.worst.clip,
+              out.motion.worst.frame,out.motion.worst.seconds.toFixed(2),out.motion.worst.bone)}</Alert>}
+            <Button component="a" variant="subtle" size="xs" download="motion.json"
+              href={file('motion.json')}>{tr('motionReport')}</Button>
+          </> : out.motionStatus && <Text size="xs" c="dimmed">{tr(out.motionStatus)}</Text>}
+          {/* //#GPT: geometry counts refer to the same mask on both sides of the comparison. */}
+          {out.fitStatus === 'fitReady' && out.fit
+            ? <Text size="xs" c="teal">{tr('fitReady',out.fit.before,out.fit.after,out.fit.maxMm.toFixed(2))}</Text>
+            : out.fitStatus && <Text size="xs" c="dimmed">{tr(out.fitStatus)}</Text>}
+          {r.warning && <Alert color="yellow">{tr(r.warning)}</Alert>}
+          <Group grow>
+            <Button component="a" download={leaf(s.path!).replace(/\.glb$/i,'_improved.glb')} href={file('result.glb')} leftSection={<IconDownload size={15}/>}>{tr('download')}</Button>
+            <Button component="a" download="armor.zip" href={file('armor.zip')} variant="light">{tr('zip')}</Button>
+          </Group>
+          <Button variant="default" leftSection={<IconFolderOpen size={16}/>} onClick={() => post('/api/open',{path:out.folder}).catch(e => setError(String(e)))}>{tr('open')}</Button>
+          {r.tailored ? <>
+            <Text size="sm" fw={600}>{tr('paint')} · {tr('islands',r.islands)}</Text>
+            <Button component="a" variant="subtle" download="color.png" href={file('color.png')}>{tr('color')}</Button>
+            <SegmentedControl size="xs" value={style} onChange={value => update({style: value})} disabled={busy}
+              data={['steel','mixed'].map(value => ({ value, label: tr(value) }))}/>
+            <FileButton accept=".png" onChange={f => { if (f) submit('paint',f); }}>
+              {props => <Button {...props} disabled={busy} variant="default">{tr('loadPng')}</Button>}
+            </FileButton>
+            <Text size="xs" c="dimmed">{tr('send')}</Text>
+            <Button disabled={busy} variant="light" onClick={() => submit('generate')}>{tr('generate')}</Button>
+          </> : <Text size="xs" c="dimmed">{tr('repaintHelp')}</Text>}
+        </>}
+      </Stack>
+    </div>
+  </div>;
+}

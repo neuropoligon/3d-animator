@@ -10,6 +10,7 @@ import { Button, Group, SegmentedControl, Stack, Text, useMantineColorScheme } f
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconPhoto } from '@tabler/icons-react';
+import EquipmentFinish from './EquipmentFinish';
 import SavedScan from './SavedScan';
 import ItemScan from './ItemScan';
 import FitBar from './FitBar';
@@ -27,10 +28,11 @@ type Tab = 'shape' | 'fit' | 'materials';
 const TABS: Tab[] = ['shape', 'fit', 'materials'];
 // the three ways to a piece, each a step of its own in the menu (once one «Catalog» with a switch: hard to find):
 // a finished GLB put on (WearPanel), a procedural piece from the catalogue, armour cut off a dressed model (OutfitPanel)
-const PICK = ['ready', 'catalog', 'outfit'];
+const PICK = ['ready', 'catalog', 'outfit', 'finish'];
 
 //#GPT: keep requests and fitting selection scoped to the current rig.
 //#GPT: Keep automatic motion checks alive across the ready and procedural tabs.
+//#GPT: keep the current editor alive behind the finishing step, even without a rig.
 export default function EquipWorkspace({ step, info, bridge, wear, go }:
   { step: string; info?: Step; bridge: [string, string]; wear: string[]; go: (r: Route) => void }) {
   const { t, lang } = useI18n();
@@ -98,7 +100,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   useEffect(() => onTaskFinished((tk) => {
     if (tk.kind === 'char' && tk.meta?.what === 'wear') { loadMade(); return; }
     if (tk.meta?.rigged && tk.meta.rigged !== rigged) return;
-    if (tk.kind !== 'equip') return;
+    if (tk.kind !== 'equip' || tk.meta?.finish) return;
     loadMade();
     if (tk.result?.shots?.length && tk.meta?.action !== 'qa') { setShots(tk.result.shots); setShowShots(true); }
     //#GPT: Drop earlier bake previews when the corrected GLB is the only current view.
@@ -165,9 +167,10 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
             : <div className="placeholder"><Text c="ember.3">{asCharacter(cur) ? t('web.need_rig', cur.name) : t('web.need_character')}</Text></div>}
         </div>
         {step === 'check' && rigged && <CheckPanel rigged={rigged} piece={piece} press={press} />}
-        {src && cover && (
+        {(src || step === 'finish') && cover && (
           <div className="eq-cover">
             {step === 'ready' && <WearPanel key={refit?.revision} ids={wear} item={refit && refit.rig === rigged ? refit.item : undefined} />}
+            {step === 'finish' && <EquipmentFinish scope={rigged ?? 'none'} key={rigged ?? 'none'} rows={made?.rows ?? []} />}
             {step === 'outfit' && <OutfitPanel />}
             {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} fit={fit} back={() => setBrowse(false)} />}
             {step === 'release' && <ReleasePage rigged={rigged} made={made} reload={loadMade} open={open} fit={fit} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}

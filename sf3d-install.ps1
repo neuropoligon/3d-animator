@@ -62,5 +62,9 @@ $deps = Join-Path $P.Tool 'vendor\rwt\deps'
 if (-not (Test-Path (Join-Path $deps 'igl'))) {
     Invoke-Native 'pip rwt' { & $py -m pip install --disable-pip-version-check --progress-bar off --no-deps --target $deps libigl==2.6.1 robust_laplacian==1.0.0 }
 }
+# //#GPT: keep the UV solver isolated from the pinned weight transfer libraries.
+$finish = Join-Path $P.Tool 'armor_finish'
+$finishDeps = Join-Path $finish '_deps'
+Invoke-Native 'pip armor_finish' { & $py -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --upgrade --target $finishDeps -r (Join-Path $finish 'requirements.txt') }
 Invoke-Native 'the check' { & $py -c "import torch, texture_baker, uv_unwrapper, fastapi, rembg; print('SF3D_ENV_OK torch', torch.__version__, 'cuda', torch.cuda.is_available())" }
 Write-Output 'SF3D_INSTALL_DONE'

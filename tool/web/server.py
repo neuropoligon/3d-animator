@@ -224,10 +224,13 @@ def _lang_file(code):
         return {}
 
 
+import finish_lang
+
+# //#GPT: include the equipment finishing dictionary.
 @app.get("/api/i18n")
 def texts(lang: str = ""):
     code = lang if lang in i18n.LANGS else i18n.LANG
-    return {"lang": code, "text": {**_lang_file(i18n.DEFAULT), **_lang_file(code)}}
+    return {"lang": code, "text": {**_lang_file(i18n.DEFAULT), **_lang_file(code), **finish_lang.catalog(code)}}
 
 
 @app.post("/api/lang")
@@ -978,6 +981,8 @@ async def outfit_run(req: Request):
 
 import knife_api as KA  # noqa: E402  (the knife: a piece cut out of a dressed model, /editor/knife and /api/knife/*)
 KA.mount(app, tasks, Task, _allowed, _char)
+import finish_api  # noqa: E402
+finish_api.mount(app, tasks, Task, _allowed)
 import animfix_api as AFA  # noqa: E402  (the clip editor: fix layers over a clip, /editor/animfix and /api/animfix/*)
 AFA.mount(app, _allowed, _char, tasks, Task)
 import shape_api as SHA  # noqa: E402  (the character's shape by hand: /editor/shape and /api/char/shape/*)
