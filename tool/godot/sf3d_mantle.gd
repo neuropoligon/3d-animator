@@ -18,6 +18,7 @@ void vertex() {
         VERTEX+=sf_mail_point(ids.x)+sf_mail_point(ids.y)+sf_mail_point(ids.z)+sf_mail_point(ids.w);
     }
 """
+var arch_driver := preload("sf3d_head_clearance.gd").ArchSeat.new()
 var sleeves := preload("sf3d_sleeve.gd").new()
 var rig: Skeleton3D
 var cloth: MeshInstance3D
@@ -49,7 +50,7 @@ static func attach(room: Node, worn: Dictionary, sk: Skeleton3D, clock: Animatio
 			if not mi.mesh or not mi.skin: continue
 			var kind: String = mi.get_meta("sf3d_kind","")
 			if kind in ["coif","pelerine"]: mantles.append(mi)
-			if kind in ["hauberk","cuirass","pauldron","undercloth","tunic","vest","gambeson","wraps"]: parts.append(mi)
+			if kind in ["hauberk","cuirass","pauldron","rerebrace","undercloth","tunic","vest","gambeson","wraps"]: parts.append(mi)
 	if mantles.is_empty(): return
 	var skin := E._skin_mesh(room.get("_model"))
 	for mi in mantles:
@@ -77,6 +78,7 @@ static func attach(room: Node, worn: Dictionary, sk: Skeleton3D, clock: Animatio
 func rebuild(layers: Array) -> void:
 	time=-1
 	grid=null
+	arch_driver.release_arch()
 	sleeves.disable()
 	mat.set_shader_parameter("sf_mail_active",false)
 	var n := E._bone_named(rig,"neck")
@@ -90,12 +92,18 @@ func rebuild(layers: Array) -> void:
 	if g.span<.00001: return
 	if cloth.has_meta("sf3d_mantle_result") and cloth.mesh==cloth.get_meta("sf3d_mantle_result"):
 		cloth.mesh=cloth.get_meta("sf3d_mantle_source")
-	preload("sf3d_mantle_fit.gd").new().fit(cloth,surface,rig,g.neck,g.span,layers,body)
+	# //#GPT: The arm guard supports a plate, never a bare cloth mantle.
+	var supports := layers
+	if not layers.any(func(p): return p.get_meta("sf3d_kind")=="cuirass"):
+		supports=layers.filter(func(p): return p.get_meta("sf3d_kind")!="rerebrace")
+	preload("sf3d_mantle_fit.gd").new().fit(cloth,surface,rig,g.neck,g.span,supports,body)
 	state[0]=cloth.mesh.get_instance_id()
 	var panels := layers.filter(func(p): return p.get_meta("sf3d_kind") in ["hauberk","cuirass","pauldron"])
 	if not g.build(cloth,surface,panels): return
 	grid=g
 	sleeves.bind(self,layers)
+	if sleeves.material or layers.any(func(p): return p.get_meta("sf3d_kind")=="cuirass"):
+		arch_driver.bind_arch(self,layers)
 	var count := grid.samples.size()
 	field=Image.create_empty(256,ceili(float(count+1)/256),false,Image.FORMAT_RGBAF)
 	texture=ImageTexture.create_from_image(field)
@@ -121,6 +129,9 @@ func point(links: Array) -> Vector3:
 # of the free edge. A seek or a paused timeline must never accumulate velocity.
 func _process(_delta: float) -> void:
 	if not is_instance_valid(cloth) or not cloth.visible or not cloth.mesh:
+		if not arch_driver.seats.is_empty():
+			arch_driver.release_arch()
+			state.clear()
 		if sleeves.material: sleeves.material.set_shader_parameter("sf_sleeve_on",false)
 		time=-1
 		return
@@ -221,6 +232,7 @@ func _process(_delta: float) -> void:
 	# //#GPT: Share extension across the mantle before driving the sleeves.
 	for pass_id in (3 if sleeves.material else 1): tension()
 	sleeves.update(self)
+	arch_driver.seat_arch(self,panels)
 	for i in moves.size():
 		var delta := local*moves[i]
 		field.set_pixel((i+1)%256,(i+1)/256,Color(delta.x,delta.y,delta.z,0))

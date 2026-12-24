@@ -3,6 +3,31 @@ extends RefCounted
 const E = preload("sf3d_equip.gd")
 const N := 48
 
+# //#GPT: The rigid chest lifts off the back in a bend. Preserve the underlying
+# skin at the flanks and lower back, in the rest frame of the fitted body.
+static func protect_lumbar(character: Node, sk: Skeleton3D, body: MeshInstance3D, cut: Dictionary) -> void:
+	if not body: return
+	var hip := E._bone_named(sk,"hips")
+	var spine := E._bone_named(sk,"spine1")
+	var left := E._bone_named(sk,"leftupleg")
+	var right := E._bone_named(sk,"rightupleg")
+	if mini(mini(hip,spine),mini(left,right))<0: return
+	var origin := sk.get_bone_global_rest(hip).origin
+	var up := sk.get_bone_global_rest(spine).origin-origin
+	var across := sk.get_bone_global_rest(left).origin-sk.get_bone_global_rest(right).origin
+	var front := across.cross(up).normalized()
+	var span := up.length()
+	if span<.001 or front.is_zero_approx(): return
+	up/=span
+	var local := E._relative(character,sk).affine_inverse()*E._relative(character,body)
+	var before := cut.size()
+	for key in cut.keys():
+		var q := (local*(Vector3(key)*.001)-origin)/span
+		var h := q.dot(up)
+		if h>.25 and h<.86 and q.dot(front)<.20 and (q-up*h).length()<.83:
+			cut.erase(key)
+	if before!=cut.size(): print("SF3D_LUMBAR preserved ",before-cut.size())
+
 static func sector(p: Vector3) -> int:
 	return posmod(roundi(atan2(p.x,p.z)*N/TAU),N)
 
@@ -226,3 +251,95 @@ static func waist_weights(sk: Skeleton3D, pants: MeshInstance3D, arrays: Array, 
 			weights[i*stride+j]=w[j] if j<4 else 0.0
 	arrays[Mesh.ARRAY_BONES]=bones
 	arrays[Mesh.ARRAY_WEIGHTS]=weights
+
+# //#GPT: keep a spine-only lower shell over the pelvis during deep forward bends.
+# A deep bend otherwise carries even the front rim through the hips and out of the back.
+static func seat_cuirass(sk: Skeleton3D, pieces: Array) -> void:
+	if pieces.size()!=1:return
+	var mi := pieces[0] as MeshInstance3D
+	if not mi or not mi.skin or not mi.mesh is ArrayMesh:return
+	if not mi.transform.is_equal_approx(Transform3D.IDENTITY):return
+	var mat := mi.get_surface_override_material(0) as ShaderMaterial
+	if not mat or not mat.shader or not mat.shader.code.contains("void vertex() {"):return
+	if mat.shader.code.contains("sf_rim_rest"):return
+	var mesh := mi.mesh as ArrayMesh
+	if mesh.get_surface_count()!=1 or mesh.get_blend_shape_count()!=0:return
+	if mesh.surface_get_primitive_type(0)!=Mesh.PRIMITIVE_TRIANGLES:return
+	var material := mesh.surface_get_material(0)
+	if material and material.resource_name.to_lower().ends_with("_mail"):return
+	var hip := E._bone_named(sk,"hips")
+	var spine := E._bone_named(sk,"spine")
+	var high := E._bone_named(sk,"spine1")
+	if mini(hip,mini(spine,high))<0 or sk.get_bone_parent(spine)!=hip:return
+	var origin := sk.get_bone_global_rest(hip).origin
+	var span := sk.get_bone_global_rest(spine).origin.y-origin.y
+	if span<.001:return
+	var box: AABB = mi.transform*mesh.get_aabb()
+	var bottom := (box.position.y-origin.y)/span
+	if bottom<-.65 or bottom>.35 or box.end.y<origin.y+2.*span:return
+	var slots := {}
+	for i in mi.skin.get_bind_count():
+		var name := mi.skin.get_bind_name(i)
+		var bone := sk.find_bone(name) if name!=&"" else mi.skin.get_bind_bone(i)
+		slots[bone]=i
+	if not slots.has(hip) or not slots.has(spine) or not slots.has(high):return
+	var a := mesh.surface_get_arrays(0)
+	if a[Mesh.ARRAY_BONES]==null or a[Mesh.ARRAY_WEIGHTS]==null:return
+	var verts: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var joints: PackedInt32Array = a[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+	var stride := int(joints.size()/verts.size())
+	var sectors := {}
+	var image := Image.create(256,ceili(verts.size()/256.),false,Image.FORMAT_RGBAF)
+	for i in verts.size():
+		var v := verts[i]
+		var q := (v-origin)/span
+		if q.y>=1.48:continue
+		var amount := 0.
+		for j in stride:
+			var k := i*stride+j
+			if weights[k]==0.0:continue
+			if joints[k]==slots[hip]:return
+			if joints[k]==slots[spine] or joints[k]==slots[high]:amount+=weights[k]
+		if q.y<.45:
+			if amount<.95:return
+			sectors[sector(q)]=true
+		if amount<.95:continue
+		var gain := .88*(1.-smoothstep(-.05,1.48,q.y))
+		v.y+=span*.52*smoothstep(-.88,.12,q.z)
+		image.set_pixel(i%256,i>>8,Color(v.x,v.y,v.z,gain))
+	if sectors.size()<N*.75:return
+	var shader := Shader.new()
+	shader.code=mat.shader.code.replace("void vertex() {",RIM_PATCH)
+	mat.shader=shader
+	mat.set_shader_parameter("sf_rim_rest",ImageTexture.create_from_image(image))
+	var hip_rest := sk.get_bone_global_rest(hip).affine_inverse()
+	var spine_rest := sk.get_bone_global_rest(spine).affine_inverse()
+	var update := func():
+		var pelvis := sk.get_bone_global_pose(hip)*hip_rest
+		var chest := sk.get_bone_global_pose(spine)*spine_rest
+		var gain := bend_gain(pelvis,chest)
+		mat.set_shader_parameter("sf_rim_gain",gain)
+		if gain>0.:mat.set_shader_parameter("sf_rim_hips",pelvis)
+	sk.skeleton_updated.connect(update)
+	mi.tree_exiting.connect(func():
+		if is_instance_valid(sk) and sk.skeleton_updated.is_connected(update):sk.skeleton_updated.disconnect(update)
+	,CONNECT_ONE_SHOT)
+	update.call()
+	print("SF3D_CUIRASS_RIM ",mi.name)
+
+# //#GPT: measure bending relative to the hips, so leaning the entire character has no effect.
+static func bend_gain(pelvis:Transform3D,chest:Transform3D) -> float:
+	var axis := pelvis.basis.inverse()*chest.basis.y
+	return smoothstep(deg_to_rad(43.),deg_to_rad(71.),atan2(axis.z,axis.y))
+
+const RIM_PATCH = """
+uniform sampler2D sf_rim_rest : filter_nearest, repeat_disable;
+uniform mat4 sf_rim_hips;
+uniform float sf_rim_gain = 0.0;
+void vertex() {
+	if (sf_rim_gain > 0.0) {
+		vec4 rim = texelFetch(sf_rim_rest, ivec2(VERTEX_ID%256,VERTEX_ID/256),0);
+		VERTEX = mix(VERTEX,(sf_rim_hips*vec4(rim.xyz,1.)).xyz,rim.w*sf_rim_gain);
+	}
+"""

@@ -68,6 +68,7 @@ func run():
 	assert(plates.size()>0)
 	d._process(.03)
 	assert(d.grid and d.state.size()==count-plates.size())
+	assert(d.arch_driver.seats.is_empty())
 	for sample in d.grid.samples: assert(sample[2].is_empty())
 	for part in plates: part.show()
 	d._process(.03)
@@ -89,12 +90,20 @@ func run():
 	var sleeve = d.sleeves.material
 	if room._worn[backing][0].get_meta("sf3d_kind")=="hauberk":
 		assert(sleeve and not d.sleeves.contacts.is_empty())
+		# //#GPT: The fitted shoulder must release with either layer and never stack shaders.
+		assert(not d.arch_driver.seats.is_empty())
+		var plate_material = d.arch_driver.seats[0][1][0]
+		assert(plate_material.get_shader_parameter("sf_arch_active"))
+		assert(plate_material.shader.code.count("seat_arch(VERTEX,VERTEX_ID);")==1)
 		d.cloth.hide()
 		d._process(.03)
 		assert(not sleeve.get_shader_parameter("sf_sleeve_on"))
+		assert(not plate_material.get_shader_parameter("sf_arch_active"))
 		d.cloth.show()
 		d._process(.03)
 		assert(sleeve.get_shader_parameter("sf_sleeve_on"))
+		assert(plate_material.get_shader_parameter("sf_arch_active"))
+		assert(plate_material.shader.code.count("seat_arch(VERTEX,VERTEX_ID);")==1)
 	var dressed = vertices(d)
 	room.Equip.show(room._worn[backing],false)
 	d._process(.03)

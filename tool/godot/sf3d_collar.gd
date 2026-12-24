@@ -2,6 +2,7 @@ extends Node
 ## A short rounded cylinder around the worn helmet's lower rim, in head space.
 const E = preload("sf3d_equip.gd")
 const PATCH = """
+uniform bool sf_helmet_pad;
 uniform mat4 sf_helmet_local;
 uniform vec4 sf_helmet_size;
 void clear_helmet(inout vec3 p) {
@@ -10,15 +11,22 @@ void clear_helmet(inout vec3 p) {
     vec3 r = sf_helmet_size.xyz;
     vec2 radial = q.xz / r.xz;
     float scale = length(radial);
-    if (scale>1.16 || q.y>r.y || q.y< -1.2*r.y) return;
+    if (q.y>r.y || (!sf_helmet_pad && (scale>1.16 || q.y< -1.2*r.y))) return;
     float flank = (scale-1.0)*min(r.x,r.z);
     float base = -q.y-r.y;
     float soft = sf_helmet_size.w;
-    float blend = smoothstep(-soft,soft,flank-base);
+    float width = sf_helmet_pad ? soft * (9.0/7.0) : soft;
+    if (sf_helmet_pad && max(flank,base)>=soft/4.2) return;
+    float blend = smoothstep(-width,width,flank-base);
     vec2 normal = radial/r.xz;
     vec2 side = normal / max(length(normal),0.0001);
     vec3 dir = mix(vec3(0.,-1.,0.),vec3(side.x,0.,side.y),blend);
     float depth = soft*0.25 - max(flank,base);
+    // Keep the diagonal travel at the helmet rim. Limit the extra reach to deep contacts.
+    if (sf_helmet_pad) {
+        dir /= max(length(dir),0.0001);
+        depth = soft*(1.6/7.0) - 0.96*max(flank,base);
+    }
     float amount = clamp(depth,0.,soft)*(1.-smoothstep(0.65,1.,q.y/r.y));
     p += inverse(mat3(sf_helmet_local))*(dir*amount);
 }
@@ -28,7 +36,7 @@ var head: int
 var helmets := []
 var targets := []
 
-# //#GPT: Use the actual helmet meshes in skeleton space, including their local transforms.
+# //#GPT: Keep the helmet response of rigid torso pieces independent of the shoulder rim.
 static func attach(room, worn: Dictionary, sk: Skeleton3D) -> void:
 	if not sk: return
 	var id := E._bone_named(sk,"head")
@@ -66,8 +74,9 @@ static func attach(room, worn: Dictionary, sk: Skeleton3D) -> void:
 				var shader := Shader.new()
 				shader.code = sm.shader.code.replace("void vertex() {",PATCH+"void vertex() {").replace(key,"clear_helmet(VERTEX);\n "+key)
 				sm.shader=shader
+				sm.set_shader_parameter("sf_helmet_pad",kind=="pauldron")
 				mats.append(sm)
-			if not mats.is_empty(): driver.targets.append([mi,mats,h*(.023 if kind=="pauldron" else .019)])
+			if not mats.is_empty(): driver.targets.append([mi,mats,h*(.070 if kind=="pauldron" else .019)])
 	room.add_child(driver)
 	sk.skeleton_updated.connect(driver.update_pose)
 	for entry in driver.helmets: entry[0].visibility_changed.connect(driver.update_pose)

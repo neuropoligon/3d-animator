@@ -148,6 +148,14 @@ static func wear(character: Node, piece: PackedScene, mask := "", layer := -1.0,
 		var press_reach := _mask_reach(path)
 		var weld := _mask_weld(path.trim_suffix(".mask.json") + ".weld.json")
 		var cap := _mask_cap(path.trim_suffix(".mask.json") + ".weld.json")
+		# //#GPT: Keep skin beneath the moving back rim without overriding welded seams.
+		if kind=="cuirass" and not keys.is_empty() and weld.is_empty():
+			preload("sf3d_waist_overlap.gd").protect_lumbar(character,skel,_skin_mesh(character),keys)
+		# //#GPT: authored limits take precedence over automatic rigid plate detection.
+		if kind=="cuirass" and cap.is_empty() and weld.is_empty():
+			# //#GPT: keep the lower shell at the waist when the torso folds over the hips.
+			preload("sf3d_waist_overlap.gd").seat_cuirass(skel,out)
+			cap=preload("sf3d_arm_rim.gd").joint_limit(skel,out,_bone_named)
 		# //#GPT: The moving waist band no longer covers its old cut when the chest comes off.
 		# Keep authored presses and welded seams. Only an automatically fitted belt can skip the cut.
 		if out[0].has_meta("sf3d_belt_layers") and weld.is_empty() and not _torso_axis(skel).is_empty():
@@ -2049,6 +2057,11 @@ class ShoulderCap extends SkeletonModifier3D:
 				ang = TAU - ang
 			if ang <= f0:
 				continue
+			# //#GPT: compensate the wrist only for detected four-bone chains.
+			if p.size()==4:
+				var target:=smoothstep(f0,f0+m,ang)
+				preload("sf3d_arm_rim.gd").pose_arm(sk,p,target)
+				continue
 			var arm_g := sk.get_bone_global_pose(u).basis.get_rotation_quaternion()
 			sk.set_bone_pose_rotation(s, rest * Quaternion.IDENTITY.slerp(off, (f0 + m * tanh((ang - f0) / m)) / ang))
 			var par := sk.get_bone_global_pose(s).basis.get_rotation_quaternion()
@@ -2086,7 +2099,14 @@ static func _cap_shoulders(skel: Skeleton3D, cap: Dictionary) -> void:
 		var s: int = idx.get(_name_key(String(pr[0])), -1)
 		var u: int = idx.get(_name_key(String(pr[1])), -1)
 		if s >= 0 and u >= 0:
-			node.pairs.append([s, u])
+			# //#GPT: keep legacy welded items on their original two-bone path.
+			if cap.get("preserve_grip",false) and pr.size()==4 and skel.get_bone_parent(u)==s \
+					and pr[2] is int and pr[3] is int and pr[2]>=0 and pr[3]>=0 \
+					and pr[2]<skel.get_bone_count() and pr[3]<skel.get_bone_count() \
+					and skel.get_bone_parent(pr[2])==u and skel.get_bone_parent(pr[3])==pr[2]:
+				node.pairs.append([s,u,pr[2],pr[3]])
+			else:
+				node.pairs.append([s, u])
 	node.from_deg = float(cap.get("from", 30.0))
 	node.max_deg = float(cap.get("max", 40.0))
 
@@ -2096,11 +2116,11 @@ static func _press_at(moved: Dictionary, v: Vector3) -> Variant:
 	return _mask_value(moved, v, false)
 
 
-# //#GPT: shoulder and chest masks can hit a lowered chin. Protect neck and face by skin weights.
-static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, arrays: Array) -> PackedByteArray:
+# //#GPT: Cache protected skin by bone ancestry, including fingers and facial bones.
+static func _region_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, arrays: Array, hands: bool) -> PackedByteArray:
 	var source: Mesh = mi.get_meta("sf3d_body_mesh", mi.mesh)
-	var tag := "sf3d_head_" + str(surface)
-	var signature := [source.get_instance_id(), mi.skin.get_instance_id() if mi.skin else 0]
+	var tag := ("sf3d_hands_" if hands else "sf3d_head_") + str(surface)
+	var signature := [skel.get_instance_id(), source.get_instance_id(), mi.skin.get_instance_id() if mi.skin else 0]
 	var cached: Array = mi.get_meta(tag, [])
 	if cached.size() == 2 and cached[0] == signature:
 		return cached[1]
@@ -2110,14 +2130,14 @@ static func _head_mask(mi: MeshInstance3D, skel: Skeleton3D, surface: int, array
 	var count: int = arrays[Mesh.ARRAY_VERTEX].size()
 	if mi.skin == null or bones == null or weights == null or not count:
 		return result
-	var neck := _bone_named(skel, "neck")
-	var head := _bone_named(skel, "head")
+	var first := _bone_named(skel, "lefthand" if hands else "neck")
+	var second := _bone_named(skel, "righthand" if hands else "head")
 	var protected := {}
 	for i in mi.skin.get_bind_count():
 		var nm := mi.skin.get_bind_name(i)
 		var b := skel.find_bone(nm) if nm != &"" else mi.skin.get_bind_bone(i)
 		while b >= 0:
-			if b == neck or b == head:
+			if b == first or b == second:
 				protected[i] = true
 				break
 			b = skel.get_bone_parent(b)
@@ -2148,7 +2168,7 @@ static func _covered_face(owners: Array, a: int, b: int, c: int) -> bool:
 		if item in owners[b] and item in owners[c]: return true
 	return false
 
-# //#GPT: Collect active body modules and build lining only at their actual cut edges.
+# //#GPT: Only gloves may cut hand vertices. Keep the saved masks and forearm coverage intact.
 static func _hide_body(character: Node) -> void:
 	var skel := skeleton_of(character)
 	if skel == null:
@@ -2164,25 +2184,38 @@ static func _hide_body(character: Node) -> void:
 	var mail_sleeve := false
 	var boots := {}
 	var greaves := {}
+	var glove_hide := {}
 	var head_hide := {}
 	var head_press := {}
 	var head_weld := {}
 	var guard_head := false
 	var make_band: Callable = character.get_meta("sf3d_lining", Callable())
 	# //#GPT: Only close a covered waist. Bare arms and open cuirass armholes stay exposed.
+	# //#GPT: only preserve the shoulder skin on detected rigid cuirasses.
+	var open_shoulders := false
+	var shoulder_zones := []
 	var worn_layers := {}
 	for part in skel.get_children():
 		if part is MeshInstance3D and part.visible and part.mesh and part.has_meta("sf3d_kind"):
 			worn_layers[part.get_meta("sf3d_kind")]=true
+			if part.get_meta("sf3d_kind")=="cuirass" and part.get_meta("sf3d_shoulders",{}).get("preserve_grip",false):
+				open_shoulders = true
+	if open_shoulders:
+		var skin := _skin_mesh(character)
+		if skin:
+			var space := _relative(character,skin).affine_inverse()*_relative(character,skel)
+			shoulder_zones = preload("sf3d_arm_rim.gd").armhole_zones(skel,space,_bone_named)
 	var waist_fit := make_band.is_valid() and worn_layers.has_all(["belt","undercloth","trousers"]) and not worn_layers.has("cuirass")
 	var sleeve_fit := make_band.is_valid() and worn_layers.has_all(["hauberk","undercloth"])
-	var outfit := [skel.get_instance_id(), make_band, guard, waist_fit, sleeve_fit]
+	var outfit := [skel.get_instance_id(), make_band, guard, waist_fit, sleeve_fit, shoulder_zones]
 	var hide := {}   # (and the pieces' parts out over shown higher ones: _hide_pieces, at the end)
 	var press := {}
 	var weld := {}
 	var cap := {}   # (the collarbones' cap: the shown pieces' tightest)
 	for node in skel.get_children():
 		if node is MeshInstance3D and node.has_meta("sf3d_mask") and node.visible:
+			if node.get_meta("sf3d_kind", "")=="glove":
+				_add_zone(glove_hide, node.get_meta("sf3d_mask"), node.get_instance_id())
 			if node.get_meta("sf3d_kind", "") in ["pauldron", "cuirass", "rerebrace", "hauberk"]:
 				guard_head = true
 			else:
@@ -2193,6 +2226,8 @@ static func _hide_body(character: Node) -> void:
 				outfit.append([node.get_instance_id(), node.get_meta("sf3d_kind", ""), node.has_meta("sf3d_line_cut"),
 					hash(node.get_meta("sf3d_mask")), hash(node.get_meta("sf3d_press", {})), hash(node.get_meta("sf3d_weld", {}))])
 			var cut: Dictionary = node.get_meta("sf3d_mask")
+			if not shoulder_zones.is_empty() and node.get_meta("sf3d_kind","") in ["pauldron","cuirass"] and node.get_meta("sf3d_weld",{}).is_empty():
+				cut = preload("sf3d_arm_rim.gd").protect_armholes(cut,shoulder_zones)
 			var offsets: Dictionary = node.get_meta("sf3d_press",{})
 			if node.get_meta("sf3d_kind","")=="hauberk" and not offsets.is_empty():
 				mail_sleeve=true
@@ -2274,9 +2309,12 @@ static func _hide_body(character: Node) -> void:
 			var removed := PackedByteArray()
 			var hid := PackedByteArray()
 			hid.resize(verts.size())
-			var head := _head_mask(mi, skel, s, arrays) if guard_head else PackedByteArray()
+			var head := _region_mask(mi, skel, s, arrays, false) if guard_head else PackedByteArray()
+			var hands := _region_mask(mi, skel, s, arrays, true) if not hide.is_empty() else PackedByteArray()
 			for i in verts.size():
-				owners[i] = _mask_value(head_hide if not head.is_empty() and head[i] else hide, verts[i], false)
+				var zones := head_hide if not head.is_empty() and head[i] else hide
+				if not hands.is_empty() and hands[i]: zones = glove_hide
+				owners[i] = _mask_value(zones, verts[i], false)
 				hid[i] = 1 if owners[i] != null else 0
 			if not lining.is_empty() and hid.has(1):
 				var eligible := hid.duplicate()
@@ -4628,6 +4666,7 @@ class Grip extends SkeletonModifier3D:
 				return i
 		return -1
 
+	# //#GPT: Both short names from the Great Sword block keep the second hand on the haft.
 	func _process_modification() -> void:
 		var sk := get_skeleton()
 		if sk == null:
@@ -4641,7 +4680,7 @@ class Grip extends SkeletonModifier3D:
 		# hand as for a one-hander: reached for by the other hand, the holding arm was wrung across the body)
 		# (the gallery's two-handed clips - its block «two_handed_sword/», the procedural «twohand_» - hold the sword in
 		# both hands: not carried)
-		var resting := not ("twohand" in clip or "two_handed" in clip) and ["idle", "walk", "run"].any(func(w): return w in clip)
+		var resting := not ("twohand" in clip or "two_handed" in clip or clip.get_file() in ["greatidle","greatidleb"]) and ["idle", "walk", "run"].any(func(w): return w in clip)
 		for side in _two:   # the other hands onto their hafts first: their fingers close then
 			if resting:
 				_carry(sk, _two[side])

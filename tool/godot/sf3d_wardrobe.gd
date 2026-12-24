@@ -148,6 +148,11 @@ func _ready() -> void:
 			var tracks = preload("res://sf3d_arm_tracks.gd").new()
 			_model.set_meta("sf3d_arm_tracks", tracks)
 			tracks.install(_player, _worn)
+		# //#GPT: use the same head-clearance driver for plain previews without baked motion.
+		if not _args.has("noheadfit") and not (_args.has("lining") and FileAccess.file_exists("res://head_fit.json")):
+			for item in _worn:
+				if not _worn[item].is_empty() and _worn[item][0].get_meta("sf3d_kind","")=="pauldron":
+					preload("res://sf3d_head_clearance.gd")._bind(self,_player,_worn,{"item":item,"clips":{}},"")
 		if _args.has("lining") and not _args.has("noheadfit"):
 			preload("res://sf3d_head_clearance.gd").attach(self,_player,_worn)
 			# //#GPT: Apply helmet contact after the sampled shoulder transforms.
@@ -155,6 +160,11 @@ func _ready() -> void:
 		# //#GPT: The mantle samples the final shoulder motion, including the wrist correction.
 		if _args.has("lining") and not _args.has("nojoints"):
 			preload("res://sf3d_mantle.gd").attach(self,_worn,Equip.skeleton_of(_model),_player)
+		# //#GPT: bind only independent thigh and shin shells after any authored hinges.
+		if not _args.has("nojoints"):
+			preload("res://sf3d_knee.gd").attach(self,Equip.skeleton_of(_model),_worn)
+			# //#GPT: Apply hip clearance after independent buckle and hem corrections.
+			preload("res://sf3d_buckle.gd").HipClearance.attach(self,Equip.skeleton_of(_model),_worn)
 		_player.animation_finished.connect(func(n): if _repeat: _player.play(n))
 	_gallery()
 	_faces = _face_lines()

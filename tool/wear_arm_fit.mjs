@@ -2,6 +2,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {Rig, Skin, V, Q, readGLB, readClips, pose, ikTo} from './anim_fix_core.mjs';
+import {selectTracks} from './wear_arm_selection.mjs';
 
 const zero = [0,0,0];
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
@@ -180,8 +181,13 @@ export function fit(model,piece) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [, , model, piece, out, item]=process.argv;
-  const result=fit(readGLB(readFileSync(model)),readGLB(readFileSync(piece)));
+  //#GPT: filter each arm before the shoulder bake consumes the corrected tracks.
+  const [model, piece, out, item, ...bracers]=process.argv.slice(2);
+  const load=path=>readGLB(readFileSync(path));
+  const body=load(model), chest=load(piece);
+  const result=selectTracks(body,chest,bracers.map(load),fit(body,chest));
+  const decisions=Object.values(result.selection||{}).flatMap(Object.values);
+  console.log('ARM_SELECTION',decisions.filter(x=>x.keep).length,'of',decisions.length);
   writeFileSync(out,JSON.stringify({...result,item}));
   console.log('ARM_FIT_OK',Object.keys(result.clips).length);
 }

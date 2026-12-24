@@ -205,3 +205,146 @@ func drive() -> void:
 		mat.set_shader_parameter("buckle_centre",Vector4(centre.x,centre.y,centre.z,half.x*1.85))
 		mat.set_shader_parameter("buckle_axis",Vector4(side.x,side.y,side.z,half.x*1.1))
 		mat.set_shader_parameter("buckle_shift",Vector4(shift.x,shift.y,shift.z,half.length()*1.55 if shift.length_squared()>0.0 else 0.0))
+
+
+# //#GPT: Use the pelvis frame after skinning and any fitted rim or buckle correction.
+class HipClearance extends Node:
+	const Support=preload("res://sf3d_thigh_support.gd")
+	var support:=Support.new()
+	const PATCH_WAIST = Support.PATCH + """
+uniform mat4 sf_pelvis;
+uniform mat4 sf_pelvis_local;
+uniform vec3 sf_load;
+uniform float sf_deep;
+uniform bool sf_is_belt;
+uniform sampler2D sf_waist_zone : filter_nearest, repeat_disable;
+void seat_waist(inout vec3 p, int id) {
+	float amount = max(sf_load.z,max(sf_load.x,sf_load.y));
+	if (amount <= 0.0001 && (sf_is_belt || max(sf_thigh_mix.x,sf_thigh_mix.y)<=0.0001)) return;
+	vec2 zones = texelFetch(sf_waist_zone,ivec2(id%256,id/256),0).rg;
+	float zone = zones.r;
+	float contact = max(zone, zones.g*sf_deep);
+	if (contact<=0.) return;
+	vec3 q = (sf_pelvis_local*vec4(p,1.)).xyz;
+	float side = smoothstep(-.32,.32,q.x);
+	float load = max(sf_load.z,mix(sf_load.y,sf_load.x,side));
+	float h = q.y - (.10+.75*smoothstep(-.94,.13,q.z));
+	float thigh = .65+.35*smoothstep(.03,.56,abs(q.x));
+	q.y += .5*(sqrt(h*h+.04)-h)*load*thigh*zone;
+	if (sf_is_belt) q.xz *= 1.+.095*amount;
+	else if(q.y<1.1) q.y+=thigh_lift(q)*min(1.,3.*contact);
+	p = (sf_pelvis*vec4(q,1.)).xyz;
+}
+"""
+	const MARK := "vec4 v = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);"
+	var sk: Skeleton3D
+	var bones := []
+	var rest := []
+	var span := 0.
+	var targets := []
+	var plates := []
+	var last_deep := 0.
+	var last_load := Vector3(-1.,0.,0.)
+	var last_frame := Transform3D.IDENTITY
+
+	# //#GPT: Resolve the fitted parts once. No character or clip names are needed.
+	static func attach(room: Node, rig: Skeleton3D, worn: Dictionary) -> void:
+		if not rig:return
+		var driver:=HipClearance.new()
+		driver.sk=rig
+		if not driver.configure(worn):
+			driver.free()
+			return
+		room.add_child(driver)
+		rig.skeleton_updated.connect(driver.update)
+		for group in driver.plates:group[0].visibility_changed.connect(driver.update)
+		driver.update()
+		print("SF3D_HIP_CLEARANCE ",driver.targets.size())
+
+	func configure(worn: Dictionary) -> bool:
+		for key in ["hips","spine","spine1","leftupleg","leftleg","rightupleg","rightleg"]:
+			var id:=E._bone_named(sk,key)
+			if id<0:return false
+			bones.append(id)
+			rest.append(sk.get_bone_global_rest(id))
+		for i in [1,2,4,6]:
+			if sk.get_bone_parent(bones[i])!=bones[i-1]:return false
+		span=rest[1].origin.y-rest[0].origin.y
+		if span<.001:return false
+		for group in worn.values():
+			for mi in group:
+				if not mi.mesh or not mi.skin or not mi.transform.is_equal_approx(Transform3D.IDENTITY):continue
+				if mi.get_meta("sf3d_kind","")=="cuisse":
+					var box: AABB=mi.mesh.get_aabb()
+					if box.position.x>0 or box.end.x<0:plates.append([mi,0 if box.position.x>0 else 1])
+		if plates.is_empty():return false
+		for entry in plates:support.register(entry[0],rest[0].origin,span)
+		for group in worn.values():
+			for mi in group:
+				var kind: String=mi.get_meta("sf3d_kind","")
+				if kind not in ["cuirass","belt"] or not mi.mesh or not mi.skin:continue
+				if not mi.transform.is_equal_approx(Transform3D.IDENTITY) or mi.has_meta("sf3d_clearance_out"):continue
+				var low:float=(mi.mesh.get_aabb().position.y-rest[0].origin.y)/span
+				if low<-.65 or low>1.45:continue
+				for s in mi.mesh.get_surface_count():bind_surface(mi,s,kind=="belt")
+		return not targets.is_empty()
+
+	# //#GPT: Keep the belt zone fixed. A deep bow brings a higher row of chest plates to the thigh.
+	func bind_surface(mi:MeshInstance3D,s:int,belt:bool) -> void:
+		var mat:=mi.get_surface_override_material(s) as ShaderMaterial
+		if not mat or not mat.shader:return
+		var code:=mat.shader.code
+		if not code.contains(MARK) or code.contains("sf_waist_zone") or not code.contains("void vertex() {"):return
+		var points:PackedVector3Array=mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+		var zone:=Image.create(256,ceili(points.size()/256.),false,Image.FORMAT_RGF)
+		var used:=false
+		for i in points.size():
+			var h:float=(points[i].y-rest[0].origin.y)/span
+			if h>=2.96 or (belt and h>=2.1):continue
+			zone.set_pixel(i%256,i>>8,Color(1.-smoothstep(1.34,2.1,h),0. if belt else 1.-smoothstep(1.96,2.96,h),0))
+			used=true
+		if not used:return
+		var shader:=Shader.new()
+		shader.code=code.replace("void vertex() {",PATCH_WAIST+"void vertex() {").replace(MARK,"seat_waist(VERTEX,VERTEX_ID);\n"+MARK)
+		mat.shader=shader
+		mat.set_shader_parameter("sf_waist_zone",ImageTexture.create_from_image(zone))
+		mat.set_shader_parameter("sf_is_belt",belt)
+		targets.append(mat)
+
+	# //#GPT: Update measured plate clearance even when the bend threshold has not been reached.
+	func update() -> void:
+		var hips:Transform3D=sk.get_bone_global_pose(bones[0])*rest[0].affine_inverse()
+		var inv:=hips.basis.inverse()
+		var pressure:=Vector3.ZERO
+		var deep:=0.
+		var present:=false
+		for plate in plates:
+			if not is_instance_valid(plate[0]) or not plate[0].is_visible_in_tree():continue
+			present=true
+			var side:int=plate[1]
+			var i:=3+side*2
+			var v:=inv*(sk.get_bone_global_pose(bones[i+1]).origin-sk.get_bone_global_pose(bones[i]).origin)
+			var relaxed:Vector3=rest[i+1].origin-rest[i].origin
+			var start:=maxf(54.,rad_to_deg(atan2(relaxed.z,-relaxed.y)))
+			pressure[side]=smoothstep(start,maxf(start+8.,88.),rad_to_deg(atan2(v.z,-v.y)))
+		if present:
+			for j in [1,2]:
+				var axis:Vector3=inv*(sk.get_bone_global_pose(bones[j]).basis*rest[j].basis.inverse()).y
+				var bend:=rad_to_deg(atan2(axis.z,axis.y))
+				if j==1:deep=smoothstep(62.,78.,bend)
+				pressure.z=maxf(pressure.z,smoothstep(28.,70.,bend) if j==1 else smoothstep(24.,48.,bend))
+		var frame:=hips*Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*span),rest[0].origin)
+		var changed:=support.refresh(sk,bones,rest,frame,plates,pressure)
+		if not changed and last_deep==deep and last_load==pressure and last_frame==frame:return
+		last_deep=deep
+		last_load=pressure
+		last_frame=frame
+		var local:=frame.affine_inverse()
+		for mat in targets:
+			if changed:
+				mat.set_shader_parameter("sf_thigh_mix",support.blend)
+				mat.set_shader_parameter("sf_thigh_planes",support.planes)
+			mat.set_shader_parameter("sf_deep",deep)
+			mat.set_shader_parameter("sf_load",pressure)
+			mat.set_shader_parameter("sf_pelvis_local",local)
+			mat.set_shader_parameter("sf_pelvis",frame)

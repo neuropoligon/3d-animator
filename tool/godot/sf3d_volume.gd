@@ -80,6 +80,19 @@ func configure() -> bool:
 			joints.append({"id":id,"parent":parent,"axis":axis,"centre":rest.origin,"kind":spec[0],
 				"radius":height*spec[2],"max_d":height*spec[3],"key":"SF3D_Volume_"+side+spec[0],
 				"base":sk.get_bone_rest(id).basis*axis})
+			# //#GPT: Give each deltoid a separate channel for combined swing and twist.
+			if spec[0]=="arm" and parent==bone(side+"shoulder"):
+				var torso := sk.get_bone_parent(parent)
+				if torso<0: continue
+				var cap: Dictionary = joints.back().duplicate()
+				cap.kind="deltoid"
+				cap.key="SF3D_Volume_cap_"+side+"arm"
+				cap.torso=torso
+				cap.rest_up=sk.get_bone_global_rest(torso).basis.inverse()*up
+				cap.rest_rot=sk.get_bone_rest(id).basis.orthonormalized().get_rotation_quaternion()
+				cap.along=(rest.basis*axis).normalized()
+				cap.radius=minf(height*.105,rest.origin.distance_to(sk.get_bone_global_rest(end).origin)*.66)
+				joints.append(cap)
 	return not joints.is_empty()
 
 # //#GPT: derive the corrective delta from mixed weights. Protect the inside of folds.
@@ -92,6 +105,14 @@ func offset(j: Dictionary, p: Vector3, w: Dictionary, cloth: bool) -> Vector3:
 	var mix_weight := minf(1.0,4.0*parent*child)
 	var fall := 1.0-smoothstep(0.65,1.0,r/j.radius)
 	var dir := d/r
+	# //#GPT: Fill the shoulder around the upper arm without lengthening the arm.
+	if j.kind=="deltoid":
+		if cloth: return Vector3.ZERO
+		var along: Vector3 = j.along
+		var radial := d.slide(along)
+		var influence := smoothstep(.05,.70,parent+child)*smoothstep(.0,.32,child)
+		var outer := smoothstep(-.8,.0,dir.dot(up))
+		return radial.limit_length(j.radius*.58)*(.32*fall*outer*influence)
 	if j.kind=="upleg":
 		var rear := -d.dot(front)/height
 		mix_weight = sqrt(mix_weight)
@@ -112,7 +133,8 @@ func offset(j: Dictionary, p: Vector3, w: Dictionary, cloth: bool) -> Vector3:
 func add_mesh(mi: MeshInstance3D, cloth := false) -> void:
 	var src := mi.mesh as ArrayMesh
 	if not src or not mi.skin or not src.get_surface_count(): return
-	if mi.find_blend_shape_by_name(joints[0].key)>=0: return
+	for j in joints:
+		if mi.find_blend_shape_by_name(j.key)>=0: return
 	var tr := sk.global_transform.affine_inverse()*mi.global_transform
 	var inv := tr.basis.inverse()
 	var binds := PackedInt32Array()
@@ -143,12 +165,12 @@ func add_mesh(mi: MeshInstance3D, cloth := false) -> void:
 				if not w.has(j.id) and not (cloth and j.kind=="upleg" and w.has(j.parent)): continue
 				var delta := inv*offset(j,p,w,cloth)
 				if delta.is_zero_approx(): continue
-				if not deltas.has(j.id):
+				if not deltas.has(j.key):
 					var arr := PackedVector3Array()
 					arr.resize(verts.size())
-					deltas[j.id]=arr
-					used[j.id]=true
-				deltas[j.id][i]=delta
+					deltas[j.key]=arr
+					used[j.key]=true
+				deltas[j.key][i]=delta
 	if used.is_empty(): return
 	var dst := ArrayMesh.new()
 	dst.blend_shape_mode=src.blend_shape_mode
@@ -156,7 +178,7 @@ func add_mesh(mi: MeshInstance3D, cloth := false) -> void:
 	for i in src.get_blend_shape_count():
 		dst.add_blend_shape(src.get_blend_shape_name(i))
 		old.append(mi.get_blend_shape_value(i))
-	var active := joints.filter(func(j): return used.has(j.id))
+	var active := joints.filter(func(j): return used.has(j.key))
 	for j in active: dst.add_blend_shape(j.key)
 	var absolute := dst.blend_shape_mode==Mesh.BLEND_SHAPE_MODE_NORMALIZED
 	for s in data.size():
@@ -170,8 +192,8 @@ func add_mesh(mi: MeshInstance3D, cloth := false) -> void:
 				if a[k]==null: continue
 				var arr = a[k].duplicate()
 				if not absolute: arr.fill(0.0 if k==Mesh.ARRAY_TANGENT else Vector3.ZERO)
-				if k==Mesh.ARRAY_VERTEX and ds.has(j.id):
-					var delta: PackedVector3Array=ds[j.id]
+				if k==Mesh.ARRAY_VERTEX and ds.has(j.key):
+					var delta: PackedVector3Array=ds[j.key]
 					for i in arr.size(): arr[i]+=delta[i]
 				shape[k]=arr
 			shapes.append(shape)
@@ -188,6 +210,14 @@ func add_mesh(mi: MeshInstance3D, cloth := false) -> void:
 func drive() -> void:
 	for j in joints:
 		var axis: Vector3 = sk.get_bone_pose(j.id).basis*j.axis
+		# //#GPT: Only recover volume on raised arms. Relative rotation includes axial twist.
+		if j.kind=="deltoid":
+			var rotation := sk.get_bone_pose(j.id).basis.orthonormalized().get_rotation_quaternion()
+			var twist_swing := rad_to_deg(rotation.angle_to(j.rest_rot))
+			var chest_up: Vector3 = sk.get_bone_global_pose(j.torso).basis*j.rest_up
+			var reach: Vector3 = sk.get_bone_global_pose(j.id).basis*j.axis
+			j.value = smoothstep(-.42,.34,reach.normalized().dot(chest_up.normalized()))*smoothstep(98.,124.,twist_swing)
+			continue
 		var bend := rad_to_deg(axis.angle_to(j.base))
 		j.value = smoothstep(22.0,121.0,bend)
 	for entry in targets:

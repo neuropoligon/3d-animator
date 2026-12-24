@@ -1,6 +1,6 @@
 """Runs INSIDE Blender (background): copy Mixamo FBX animations (same bone names) onto a rigged GLB character.
 
-    blender -b -P blender_retarget_fbx.py -- character.glb out.glb map.json [mesh=0|1]
+    blender -b -P blender_retarget_fbx.py -- character.glb out.glb map.json [mesh=0|1] [arm_lever=1]
 
 map.json: {"<fbx file name without .fbx>": {"name": "Slash", "loop": false}, ...}
 (or {"<key>": {"name": ..., "fbx": path}}: the FBX by its own path)
@@ -18,7 +18,6 @@ Exports a GLB with one NLA track per clip. Prints RETARGET_ lines.
 """
 import json
 import math
-import re
 import sys
 from pathlib import Path
 
@@ -89,24 +88,6 @@ def frame(d, x):
     return Matrix((x, d, x.cross(d))).transposed()
 
 
-def import_fbx(path):
-    before = set(bpy.context.scene.objects)
-    bpy.ops.import_scene.fbx(filepath=str(path))
-    # the importer sets the scene to the file's frame rate and keys one frame per file frame: the rate kept on the
-    # skeleton (the clip is sampled by it) and the scene put back to FPS - the GLB is written at the scene's rate, so a
-    # 24 fps recording among Mixamo's 30 fps clips played 1.25 times too fast (or all of them too slow)
-    sc = bpy.context.scene.render
-    rate = sc.fps / sc.fps_base
-    sc.fps, sc.fps_base = FPS, 1.0
-    new = [o for o in bpy.context.scene.objects if o not in before]
-    arm = next(o for o in new if o.type == "ARMATURE")
-    arm["sf3d_fps"] = rate
-    for o in new:
-        if o.type != "ARMATURE":
-            bpy.data.objects.remove(o)
-    return arm
-
-
 # Mixamo bone (without its prefix) -> the same bone of an Unreal-style skeleton (Mesh2Motion, UE mannequin)
 UE = {"Hips": "pelvis", "Spine": "spine_01", "Spine1": "spine_02", "Spine2": "spine_03", "Neck": "neck_01", "Head": "head",
       "HeadTop_End": "head_leaf"}
@@ -118,30 +99,10 @@ for _s, _u in (("Left", "l"), ("Right", "r")):
         for _k in range(1, 5):
             UE[f"{_s}Hand{_f}{_k}"] = f"{_g}_0{_k}_{_u}" if _k < 4 else f"{_g}_04_leaf_{_u}"
 PREFIX = HIPS[:-len("Hips")]
-_glb_cache = {}
-
-
-def import_glb(path):
-    """a GLB with many clips, imported once: its armature (meshes dropped) and its actions by name"""
-    if path not in _glb_cache:
-        before = set(bpy.context.scene.objects)
-        acts_before = set(bpy.data.actions)
-        bpy.ops.import_scene.gltf(filepath=str(path))
-        new = [o for o in bpy.context.scene.objects if o not in before]
-        arm = next(o for o in new if o.type == "ARMATURE")
-        for o in new:
-            if o.type != "ARMATURE":
-                bpy.data.objects.remove(o)
-        if arm.animation_data is None:
-            arm.animation_data_create()
-        for t in list(arm.animation_data.nla_tracks):
-            arm.animation_data.nla_tracks.remove(t)
-        # a second GLB with the same clip names gets them as name.001 from Blender: look them up by the GLB's names
-        _glb_cache[path] = (arm, {re.sub(r"\.\d{3}$", "", a.name): a for a in bpy.data.actions if a not in acts_before})
-    return _glb_cache[path]
-
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from retarget_sources import import_fbx, import_glb
+import retarget_arm_lever
+
 try:
     import anim_ground
     GROUND_OK = True
@@ -183,7 +144,7 @@ for stem, spec in CLIPS.items():
             print("RETARGET_MISSING", stem)
             continue
         try:
-            af = import_fbx(fbx)
+            af = import_fbx(fbx, FPS)
         except StopIteration:   # no skeleton in it
             print("RETARGET_MISSING", stem)
             continue
@@ -249,6 +210,11 @@ for stem, spec in CLIPS.items():
         one_cam = bool(feet_f) and bool(json.loads(side.read_text(encoding="utf-8")).get("single_camera"))
     except (OSError, ValueError, AttributeError):
         pass
+    # //#GPT: opt in only for Mixamo, leaving UE and the legacy export unchanged.
+    links = []
+    if not ue and spec.get("arm_lever", opt.get("arm_lever") == "1") is True:
+        links = retarget_arm_lever.chains(gob.data.bones, af.data.bones, PREFIX, src_of)
+        print("RETARGET_ARM_LEVER", spec["name"], [round(link[-1], 4) for link in links])
     for fi in range(n):
         ff = f0 + fi * speed
         f = int(math.floor(ff))
@@ -309,6 +275,8 @@ for stem, spec in CLIPS.items():
             pg = gob.pose.bones[nm]
             pg.rotation_quaternion = (m.inverted() @ rc @ m).to_quaternion()
             fq[nm] = pg.rotation_quaternion.copy()
+        for link in links:
+            retarget_arm_lever.solve(link, tot, M, fq)
         pf_h = af.pose.bones[tr(HIPS)]
         delta = rv((Wf @ pf_h.head) - rest_head_f) * k
         if spec.get("inplace", True):

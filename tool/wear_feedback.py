@@ -12,10 +12,11 @@ FILE = "fit_feedback.json"
 
 
 # //#GPT: Bind to the actual animated character, selected baked meshes and their masks, not item names alone.
+# //#GPT: Invalidate feedback when knee or thigh clearance changes.
 def cache_path(root, project, selected, strength, volume=True):
     digest = hashlib.sha256(json.dumps([sorted(selected), strength, volume, 1]).encode())
     paths = [project/name for name in ("character.glb", "sf3d_equip.gd", "sf3d_wardrobe.gd",
-                                      "sf3d_joints.gd", "sf3d_buckle.gd", "sf3d_band.gd", "sf3d_arm_rim.gd", "sf3d_press.gd", "sf3d_edges.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_rise_skin.gd", "sf3d_head_clearance.gd", "sf3d_collar.gd",
+                                      "sf3d_joints.gd", "sf3d_knee.gd", "sf3d_buckle.gd", "sf3d_thigh_support.gd", "sf3d_band.gd", "sf3d_arm_rim.gd", "sf3d_press.gd", "sf3d_edges.gd", "sf3d_mount.gd", "sf3d_contact.gd", "sf3d_pouch.gd", "sf3d_mail_support.gd", "sf3d_rise_skin.gd", "sf3d_head_clearance.gd", "sf3d_collar.gd",
                                       "sf3d_mantle.gd", "sf3d_mantle_grid.gd", "sf3d_mantle_fit.gd", "sf3d_waist_overlap.gd", "sf3d_sleeve.gd", "sf3d_lining.gd", "head_fit.json", "thigh_fit.json")]
     for item in sorted(selected):
         paths.extend(project/("wear_"+item+ext) for ext in (".glb",".mask.json",".clearance.json",".weld.json",".cloth.json"))

@@ -106,7 +106,10 @@ def prepare_tracks(project, pieces, interior, selected, strap_strength=100):
                 if split:
                     shutil.copy2(piece, dest)
         else:
-            _bake_tracks(project, piece, target, output)
+            # //#GPT: validate only against the bracers in this outfit.
+            bracers = [project / ("wear_" + p.name) for p in pieces
+                       if p.stem in (selected or []) and wf.fitted_kind(p) == "bracer"]
+            _bake_tracks(project, piece, target, output, bracers)
     for piece,dest,kind in jobs:
         if strap_strength:
             try:
@@ -143,7 +146,7 @@ def strap_note(report):
 
 
 # //#GPT: only bake for the selected item. Godot switches the prepared data on visibility changes.
-def _bake_tracks(project, piece, target, output):
+def _bake_tracks(project, piece, target, output, bracers=()):
     import anim_fix
     import logging
     script = Path(__file__).with_name("wear_" + target + "_fit.mjs")
@@ -151,7 +154,9 @@ def _bake_tracks(project, piece, target, output):
     try:
         job = [anim_fix._node(), str(script), str(project / "character.glb"),
                str(project / ("wear_" + piece.name)), str(temp), piece.stem]
-        # //#GPT: Only pair a shoulder shell with the chest used for this preview's arm tracks.
+        if target == "arm":
+            job.extend(map(str, bracers))
+        # //#GPT: provide the filtered arm tracks to the shoulder calculation.
         arm = project / "arm_fit.json"
         if target == "head" and arm.is_file():
             try:
