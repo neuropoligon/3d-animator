@@ -10,6 +10,7 @@ The style card (work_dir/refgen/style.json) holds a style text and reference pic
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -178,6 +179,31 @@ def build_prompt(obj, category, style_text, view="front", has_style_refs=False, 
 
 
 # ------------------------------------------------------------------ providers
+_codex_refused = set()   # (models this account was refused, "" - Codex's own default: not asked for again in this process)
+
+
+def _codex_models():
+    """The -m to try, in order; "" - none given, Codex's own default. That default (config.toml) may be a model the
+    account does not hold (the user, 2026-12-25: gpt-6.3-astra, «not supported when using Codex with a ChatGPT
+    account»): then the ones Codex lists for the account come instead, its first one first. The user's config is
+    left alone: his other work with Codex may count on it."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        listed = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))["models"]
+        known = {m["slug"] for m in listed}
+        shown = [m["slug"] for m in sorted(listed, key=lambda m: m.get("priority", 99))
+                 if m.get("visibility") == "list" and "image" in (m.get("input_modalities") or ["image"])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        known, shown = set(), []
+    try:
+        top = re.split(r"(?m)^\s*\[", (home / "config.toml").read_text(encoding="utf-8"))[0]
+        own = re.search(r"""(?m)^\s*model\s*=\s*["']([^"']+)["']""", top)
+    except (OSError, ValueError):
+        own = None
+    order = shown + [""] if own and known and own.group(1) not in known else [""] + shown
+    return [m for m in order if m not in _codex_refused] or order
+
+
 def _codex_run(prompt, images, out_dir, timeout=900):
     exe = codex_exe()
     if not exe:
@@ -189,11 +215,17 @@ def _codex_run(prompt, images, out_dir, timeout=900):
            "-o", str(last)]
     for im in images:
         cmd += ["--image", str(im)]
-    cmd.append("-")  # the prompt comes on stdin: --image would swallow it otherwise
-    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    text = last.read_text(encoding="utf-8", errors="replace").strip() if last.exists() else ""
-    last.unlink(missing_ok=True)
+    for model in _codex_models():
+        # (the prompt comes on stdin, "-": --image would swallow it otherwise)
+        r = subprocess.run(cmd + (["-m", model] if model else []) + ["-"], input=prompt, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        text = last.read_text(encoding="utf-8", errors="replace").strip() if last.exists() else ""
+        last.unlink(missing_ok=True)
+        said = (r.stderr or "") + (r.stdout or "")
+        if r.returncode == 0 or text or not ("model_not_found" in said or "model is not supported" in said):
+            break
+        _codex_refused.add(model)   # (refused at once, nothing spent: the next one)
     if r.returncode != 0 and not text:
         tail = (r.stderr or r.stdout)[-400:]
         if "login" in tail.lower() or "auth" in tail.lower():
