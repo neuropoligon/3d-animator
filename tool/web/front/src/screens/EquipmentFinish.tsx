@@ -20,11 +20,12 @@ type Result = {
   motionStatus?: string;
   motion?: { clips: number; poses: number; flagged: number;
     worst?: { clip: string; seconds: number; frame: number; bone: string } };
+  seams?: { edges: number; lines: number; arcs: number; slopes: number } | null;
   bodyMask?: string; maskStats?: { restored: number; added: number };
   rigged?: boolean; tailored?: boolean; islands?: number; warning?: string;
 };
 type State = {
-  path?: string; kind: string; symmetry: boolean; materials: boolean; details: boolean; tailor: boolean; motion?: boolean; fitMotion?: boolean;
+  path?: string; kind: string; symmetry: boolean; materials: boolean; details: boolean; seams?: boolean; tailor: boolean; motion?: boolean; fitMotion?: boolean;
   job?: {id: string; token: string; paint: boolean}; result?: Result; painted?: Result; view: string; style?: string;
 };
 const initial: State = { kind: 'other', symmetry: true, materials: true, details: true, tailor: false, view: 'before' };
@@ -76,7 +77,7 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
       const atlas = image ? (await upload([image]))[0].path : undefined;
       const job = await post<{id: string; token: string}>('/api/equip/finish', {
         op, path: s.path, kind: s.kind, symmetry: s.symmetry, materials: s.materials, details: s.details,
-        tailor: s.tailor, motion: s.motion !== false, fitMotion: s.fitMotion !== false, id: r?.id, style, atlas,
+        seams: s.seams !== false, tailor: s.tailor, motion: s.motion !== false, fitMotion: s.fitMotion !== false, id: r?.id, style, atlas,
       });
       update({ job: { ...job, paint: op !== 'improve' } });
     } catch (e) {
@@ -130,6 +131,8 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
             onChange={e => update({ symmetry: e.currentTarget.checked })} />}
           <Checkbox label={tr('details')} description={tr('detailsHelp')} disabled={busy} checked={s.details}
             onChange={e => update({ details: e.currentTarget.checked })}/>
+          <Checkbox label={tr('seams')} description={tr('seamsHelp')} disabled={busy} checked={s.seams !== false}
+            onChange={e => update({ seams: e.currentTarget.checked })}/>
           <Checkbox label={tr('materials')} disabled={busy} checked={s.materials}
             onChange={e => update({ materials: e.currentTarget.checked })}/>
           <Checkbox label={tr('tailor')} description={tr('tailorHelp')} disabled={busy}
@@ -150,6 +153,7 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
           <Text size="sm" fw={700}>{tr('triangles')} {r.before.toLocaleString()} → {r.after.toLocaleString()}</Text>
           <Text size="xs">{tr(r.guarded ? 'guard' : r.mirrored ? 'mirrorOk' : 'noMirror')}</Text>
           <Text size="xs">{tr('features',r.lines,r.arcs)}{r.details && <><br/>{tr('small',r.caps,r.pits)}</>}</Text>
+          {r.seams && <Text size="xs" c="teal">{tr('seamsDone',r.seams.edges,r.seams.lines,r.seams.arcs,r.seams.slopes)}</Text>}
           {r.rigged && r.tailored && <Text size="xs">{tr('rigged')}</Text>}
           {/* //#GPT: keep the download stem identical to its GLB for Godot. */}
           {out.bodyMask === 'maskReady' && out.maskStats ? <>

@@ -280,6 +280,7 @@ def mount(app, tasks, Task, allowed):
                     raise HTTPException(400, "finish.png")
         opts = {k: r.get(k, True) is True for k in ("symmetry", "details", "materials")}
         opts["kind"] = kind
+        opts["seams"] = r.get("seams") is True   # (straight, even plate edges: armor_finish/seams.py)
 
         def job(t):
             folder.mkdir(parents=True, exist_ok=False)

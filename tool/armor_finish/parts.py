@@ -36,6 +36,23 @@ def pin():
         np.save(key + "_pin.npy", v[d > 0.47**2])
 
 
+def better():
+    """The second reduction keeps the worst places of the first. Where there are many of them the rest has too few faces
+    left and strays farther than before: then the first one is taken."""
+    import igl
+
+    src = Asset("piece.detail.glb")
+    for key, (_, raw, _, _) in zip(keys(len(src.parts)), src.parts, strict=True):
+        v = np.unique(raw.astype(float) * 1000, axis=0)
+        off = []
+        for name in (key + "32.npz", key + "pin32.npz"):
+            m = np.load(name)
+            off.append(np.percentile(igl.point_mesh_squared_distance(v, m["v"], m["f"].astype(np.int64))[0], 95))
+        if off[0] < off[1]:
+            m = np.load(key + "32.npz")
+            np.savez(key + "pin32.npz", v=m["v"], f=m["f"])
+
+
 # //#GPT: reserve a small UV strip only for triangles that would otherwise overlap.
 def repair_uv(uv):
     from chart import overlap

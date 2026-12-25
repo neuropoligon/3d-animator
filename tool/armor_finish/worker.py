@@ -55,6 +55,23 @@ def improve(options):
         out.save("result.glb")
     else:
         shutil.copyfile(result, "result.glb")
+    # (straight edges go from the shape as it was generated, mirrored but not smoothed: the stages above soften the very
+    # folds the edges are found by, 2026-12-25. Their colours and maps are kept - the UVs are the same.)
+    straight = []
+    if options.get("seams"):
+        import mirror, seams
+        from shape import commit
+
+        progress(58)
+        base = Asset("source.glb")
+        axis = mirror.prepare(base) if stages[0]["mirrored"] else None
+        for part in base.parts:
+            v, ids = np.unique(part[1].astype(float) * 1000, axis=0, return_inverse=True)
+            commit(base, part, v, ids.ravel(), ids.ravel()[part[2]])
+        base.maps = Asset("result.glb").maps
+        base.save("straight.glb")
+        straight = seams.run("straight.glb", "result.glb", axis)
+        write("seams.json", straight)
     check = Asset("result.glb")
     if check.g.get("skins") != src.g.get("skins"):
         raise ValueError("skin mismatch")
@@ -75,6 +92,14 @@ def improve(options):
         pits=small.get("pits", 0),
         lines=sum(r["creases"]["line"] for r in stages),
         arcs=sum(r["creases"]["arc"] for r in stages),
+        seams=dict(
+            edges=sum(r["outlines"] for r in straight),
+            lines=sum(r["lines"] for r in straight),
+            arcs=sum(r["arcs"] for r in straight),
+            slopes=sum(r["slopes"] for r in straight),
+        )
+        if straight
+        else None,
         rigged=bool(src.g.get("skins")),
         meshes=len(src.parts),
         canTailor=all(len(f) >= 100 for _, _, f, _ in check.parts),
@@ -85,6 +110,9 @@ def improve(options):
 
 # //#GPT: use the vest cut for centered cuirasses and a shared packed layout for other items.
 def layout():
+    import parts as pieces
+
+    pieces.better()
     if not read("layout_mode.json")["vest"]:
         import parts
 

@@ -9,7 +9,7 @@ def geometry(name):
     p, g = a["v"], a["f"]
     mid = (p[:, 0].max() + p[:, 0].min()) * 0.5
     p[:, 0] -= mid
-    p[abs(p[:, 0]) < 0.0001, 0] = 0
+    p[abs(p[:, 0]) < 0.02, 0] = 0  # (mm: the reduction leaves the plane by a few hundredths)
     assert p[g[p[g, 0].mean(1) > 0], 0].min() == 0
     use = g[p[g, 0].mean(1) > 0]
     m = trimesh.Trimesh(np.vstack([p, p * [-1, 1, 1]]), np.vstack([use, use[:, ::-1] + len(p)]))
