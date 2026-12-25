@@ -7,12 +7,13 @@ import { useT } from '../i18n';
 import Viewer3D from '../components/Viewer3D';
 import ModelThumb, { freshThumb } from '../components/ModelThumb';
 import { pickModel } from '../components/ModelPicker';
+import FinishChat from './FinishChat';
 import type { MadeRow } from './EquipSteps';
 
 //#GPT: allow UV work on paired items without enabling mirroring.
 const centered = ['cuirass', 'helmet', 'belt', 'skirt', 'groin_guard'];
 const kinds = [...centered, 'boot', 'bracer', 'glove', 'cuisse', 'greave', 'pauldron', 'poleyn', 'other'];
-type Result = {
+export type Result = {
   folder: string; id: string; before: number; after: number; mirrored: boolean; guarded: boolean;
   details: boolean; caps: number; pits: number; lines: number; arcs: number;
   correction?: { before: number; after: number; restored: number };
@@ -23,10 +24,11 @@ type Result = {
   seams?: { edges: number; lines: number; arcs: number; slopes: number } | null;
   bodyMask?: string; maskStats?: { restored: number; added: number };
   rigged?: boolean; tailored?: boolean; islands?: number; warning?: string;
+  assistant?: boolean;   // (built by the assistant, FinishChat)
 };
 type State = {
   path?: string; kind: string; symmetry: boolean; materials: boolean; details: boolean; seams?: boolean; tailor: boolean; motion?: boolean; fitMotion?: boolean;
-  job?: {id: string; token: string; paint: boolean}; result?: Result; painted?: Result; view: string; style?: string;
+  job?: {id: string; token: string; paint: boolean; chat?: boolean}; ai?: boolean; chat?: string; result?: Result; painted?: Result; view: string; style?: string;
   saved?: Record<string, string>;   // (a version's id -> the file it was saved to)
 };
 const initial: State = { kind: 'other', symmetry: true, materials: true, details: true, tailor: false, view: 'before' };
@@ -63,9 +65,10 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
     }
     if (task.status === 'done') {
       set(prev => ({ ...prev, job: undefined, view: 'after', ...(prev.job?.paint
-        ? { painted: task.result } : { result: task.result, painted: undefined }) }));
+        ? { painted: task.result } : prev.job?.chat ? task.result?.result ? { result: task.result.result, painted: undefined } : { view: prev.view }
+        : { result: task.result, painted: undefined }) }));
     } else if (['error', 'cancelled'].includes(task.status)) {
-      if (task.status === 'error') setError(task.error?.replace(/^RuntimeError: /, '') || t('finish.failed'));
+      if (task.status === 'error' && !s.job.chat) setError(task.error?.replace(/^RuntimeError: /, '') || t('finish.failed'));
       set(prev => ({ ...prev, job: undefined }));
     }
   }, [s.job, task, connected, set, t]);
@@ -74,7 +77,7 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
   const choose = (path: string) => {
     const stem = leaf(path).toLowerCase().replace(/\.glb$/, '');
     const kind = kinds.find(k => stem === k || stem.startsWith(k + '_')) || 'other';
-    setError(''); set({ ...initial, path, kind });
+    setError(''); set(prev => ({ ...initial, path, kind, ai: prev.ai }));
     // the shown version is saved in its own folder: the app's working copy is not needed any more
     if (out && savedTo) post('/api/equip/finish/drop', { id: out.id }).catch(() => {});
   };
@@ -130,7 +133,7 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
       <Stack gap="sm" p="md">
         <Text fw={700}>{tr('title')}</Text>
         <Button variant="light" disabled={busy} leftSection={<IconFolderOpen size={16}/>} onClick={pick}>{tr('upload')}</Button>
-        {rows.length > 0 && <Stack gap={4}>
+        {rows.length > 0 && !(s.path && s.ai) && <Stack gap={4}>
           <Text size="xs" c="dimmed">{tr('saved')}</Text>
           <div className="finish-tiles">
             {rows.map(x => <UnstyledButton key={x.glb} disabled={busy} title={x.item + ' · ' + x.label}
@@ -145,7 +148,15 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
           <Text size="sm" fw={600} style={{ minWidth: 0, overflowWrap: 'anywhere' }} title={s.path}>{leaf(s.path)}</Text>
         </Group> : <Text size="xs" c="dimmed">{tr('inputHelp')}</Text>}
         {error && <Alert color="red" onClose={() => setError('')} withCloseButton>{error}</Alert>}
-        {s.path && <>
+        {s.path && <SegmentedControl size="xs" value={s.ai ? 'ai' : 'tools'} onChange={v => update({ ai: v === 'ai' })}
+          data={[{ value: 'tools', label: tr('tabTools') }, { value: 'ai', label: tr('tabAi') }]} />}
+        {s.path && s.ai && <FinishChat key={s.path} path={s.path} kind={s.kind} chat={s.chat} busy={busy} task={task} tr={tr}
+          run={r && !r.assistant && s.view !== 'before' ? out!.id : undefined}
+          onJob={(job, chat) => update({ job: { ...job, paint: false, chat: true }, chat })}
+          onShow={result => update({ result, painted: undefined, view: 'after' })}
+          onCancel={() => s.job && post('/api/tasks/' + s.job.id + '/cancel').catch(e => setError(String(e)))}
+          onReset={() => update({ chat: undefined })} />}
+        {s.path && !s.ai && <>
           <Select label={tr('kind')} allowDeselect={false} disabled={busy} value={s.kind}
             data={kinds.map(value => ({ value, label: tr(value) }))} onChange={kind => kind && update({kind})} />
           {centered.includes(s.kind) && <Checkbox label={tr('symmetry')} description={tr('symHelp')} checked={s.symmetry} disabled={busy}
@@ -171,8 +182,11 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
         </>}
         {r && out && <>
           <Text size="sm" fw={700}>{tr('triangles')} {r.before.toLocaleString()} → {r.after.toLocaleString()}</Text>
-          <Text size="xs">{tr(r.guarded ? 'guard' : r.mirrored ? 'mirrorOk' : 'noMirror')}</Text>
-          <Text size="xs">{tr('features',r.lines,r.arcs)}{r.details && <><br/>{tr('small',r.caps,r.pits)}</>}</Text>
+          {!r.assistant && <>
+            <Text size="xs">{tr(r.guarded ? 'guard' : r.mirrored ? 'mirrorOk' : 'noMirror')}</Text>
+            <Text size="xs">{tr('features',r.lines,r.arcs)}{r.details && <><br/>{tr('small',r.caps,r.pits)}</>}</Text>
+          </>}
+          {r.assistant && worn && <Text size="xs" c="dimmed">{tr('aiNoMotion')}</Text>}
           {r.seams && <Text size="xs" c="teal">{tr('seamsDone',r.seams.edges,r.seams.lines,r.seams.arcs,r.seams.slopes)}</Text>}
           {r.rigged && r.tailored && <Text size="xs">{tr('rigged')}</Text>}
           {/* //#GPT: keep the download stem identical to its GLB for Godot. */}

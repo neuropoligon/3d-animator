@@ -14,6 +14,21 @@
 
 Поддерживаются проверенные однотипные GLB Tripo с одним материалом, отдельными буферами атрибутов, UV, непрозрачными картами цвета и нормалей одинакового размера. Допускаются постоянные коэффициенты металличности и шероховатости. Дополнительная обработка мелких деталей выполняется только для одиночных мешей. Для симметрии ось X должна проходить слева направо. После изменения сетки вещи со скелетом проверьте посадку в движении. Процедурные многоматериальные модели, сжатые GLB и морфы не поддерживаются.
 
+## Помощник
+
+Вкладка **Помощник** правит вещь по вашим словам и картинкам. Он строит ровные пластины в Blender там, где у модели из Tripo всё оплыло.
+
+1. Выберите модель и откройте **Помощник**. Если сейчас открыта улучшенная версия, работа начнётся с неё.
+2. Напишите, что исправить. Картинки можно приложить кнопкой, перетащить или вставить через Ctrl+V. Лист с видами вещи спереди, сбоку и сзади на ровном фоне накладывается на модель, и линии пластин берутся прямо с него. Остальные картинки помощник видит как пояснение.
+3. Рисунка нет? Отметьте **Сначала нарисовать чистый образец**: Codex перерисует вашу вещь с трёх сторон, а пластины построятся по рисунку.
+4. Выберите, кто работает. **Claude** и **Codex** тратят лимит вашей подписки, программа должна быть установлена и войти в аккаунт (`claude auth login`, `codex login`). **OpenRouter** оплачивается за каждый проход, нужен ключ в настройках и модель, которая видит картинки.
+5. **Проходов** — сколько раз помощник смотрит на свой результат и правит его.
+6. Готовая версия получает развёртку, карты цвета, металла и нормалей, веса скелета и новую маску тела. Её можно сохранить кнопками ниже, перерисовать через Codex или написать следующую правку. **Вернуться к ней** возвращает к любой прошлой версии.
+
+Каждую сборку приложение проверяет само. Пластины, налезшие друг на друга, раздвигаются с ровным зазором, вторая копия той же пластины убирается. Две половинки со щелью посередине соединяются, если на рисунке щели нет. Помощнику показываются места, где по рисунку пластина есть, а на модели её нет, и детали, которые торчат за силуэт. Если рисунок сбоку отличается от модели пропорциями, силуэт остаётся модельным: вещь уже подогнана к персонажу.
+
+Помощник не запускает код: он отвечает списком деталей (пластина, полоса, круглая деталь, заклёпки), а строит их приложение. Исходный файл не меняется. Проверка в движениях для таких версий не проводится, посмотрите вещь в примерочной. Требования к GLB те же, что у обработки. Разговоры лежат в рабочей папке приложения, в подкаталоге armor_chat, и через две недели без изменений уходят в Корзину.
+
 ## English
 
 Open **Equipment → Improve equipment** and pick an individual Tripo GLB with **Choose a model…** (folders and a 3D preview) or click the picture of a saved character item. Check the detected type. Turn off symmetry for one-sided decoration. Mirroring uses +X as its source. Select **Improve copy** and compare the versions. **Save beside it** writes `<name>_improved.glb` into the source model's folder, with a number when the name is taken. **Replace the source** puts the result in the file's place and moves the old file to the Windows Recycle Bin; it refuses when the file has changed since the run. A character's piece can only be replaced, together with its recalculated body mask, since every piece in that folder is worn. GLB and ZIP can also be downloaded. Unsaved outputs stay under the configured work directory in armor_finish; after saving, the run's working files and earlier attempts at the same model go to the Recycle Bin when another model is chosen, or a day later at the next run.
@@ -28,6 +43,16 @@ For rigged items selected from a character's wardrobe, the final geometry trigge
 
 **Fit geometry to motion** runs with mask correction on saved skinned items. The extra passes can take several minutes. It measures the same exposed body samples before and after the adjustment in the rest pose and in motion. Each ray detecting a plate behind a sample with no cover ahead counts as one possible contact. The displacement is capped at 0.6% of body height. The mask is rebuilt and checked again. If accepted, the ZIP contains the previous GLB and mask under `before_fit` and a `geometry.json` report with rows [clip, frame, part, contact count, summed depth in mm]. Check the complete outfit in Godot.
 
+### Assistant
+
+The **Assistant** tab corrects a piece from your words and pictures: it builds clean plates in Blender where the generated model is melted. Write what to correct and attach, drop or paste pictures. A sheet with the front, side and back on a flat background is laid over the model, and plate lines are read straight off it; other pictures are shown as they are. With no drawing, tick **Draw a clean reference first** and Codex redraws your piece from three sides.
+
+Choose who works. **Claude** and **Codex** spend your subscription's limit; the program must be installed and signed in (`claude auth login`, `codex login`). **OpenRouter** is paid by the pass and needs a key in the settings and a model that reads pictures. **Passes** is how many times the assistant looks at its result and corrects it.
+
+A finished version gets an unwrap, color, metal and normal maps, the rig's weights and a new body mask. Save it, repaint it, write the next correction or go back to an earlier version. The app checks every build itself. Plates that lie over one another are parted to an even gap and a second copy of a plate is dropped. Two halves with a slot between them are joined where the drawing shows no gap. The assistant is shown the places where the drawing has a plate and the model has none, and parts that stand out past the silhouette. Where the drawing's proportions differ from the model's, the model's silhouette stays: the piece is already fitted to the character.
+
+The assistant runs no code: it answers with a list of parts (plate, strip, turned piece, rivets) and the app builds them. The source file is not changed. These versions are not checked in motion: look at them in the fitting room. The GLB requirements are the same as above. Talks are kept in the armor_chat working folder and go to the Recycle Bin after two weeks without changes.
+
 ## Dependencies
 
 New installs use the SF3D installer and page build step. For a source checkout with an existing SF3D environment, run from the project root using that environment's Python and Node.js 18.17+.
@@ -37,4 +62,6 @@ python -m pip install --only-binary=:all: --no-deps --target tool/armor_finish/_
 npm ci --prefix tool/armor_finish
 npm run build --prefix tool/web/front
 python tool/tests/test_armor_finish.py
+python tool/tests/test_armor_chat.py
+python tool/tests/test_armor_chat_kit.py
 ```

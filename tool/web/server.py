@@ -983,6 +983,8 @@ import knife_api as KA  # noqa: E402  (the knife: a piece cut out of a dressed m
 KA.mount(app, tasks, Task, _allowed, _char)
 import finish_api  # noqa: E402
 finish_api.mount(app, tasks, Task, _allowed)
+import finish_chat  # noqa: E402
+finish_chat.mount(app, tasks, Task, _allowed, finish_api)
 import animfix_api as AFA  # noqa: E402  (the clip editor: fix layers over a clip, /editor/animfix and /api/animfix/*)
 AFA.mount(app, _allowed, _char, tasks, Task)
 import shape_api as SHA  # noqa: E402  (the character's shape by hand: /editor/shape and /api/char/shape/*)

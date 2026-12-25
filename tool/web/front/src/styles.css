@@ -309,6 +309,14 @@ body { overflow: hidden; font-variant-numeric: tabular-nums; background: var(--r
 .finish-tiles .mpick-tile { border-color: var(--mantine-color-default-border); }
 .finish-tiles .mpick-tile.on { border-color: var(--mantine-primary-color-filled); }
 .finish-tiles .mpick-tile:disabled { opacity: .5; cursor: default; }
+/* the assistant's talk on «Improve equipment» */
+.fchat { display: flex; flex-direction: column; gap: 8px; max-height: 48vh; overflow-y: auto; padding: 8px; border: 1px solid var(--seam); border-radius: 4px; background: var(--rail); }
+.fchat-row { max-width: 94%; padding: 6px 9px; border-radius: 4px; background: var(--lift); align-self: flex-start; }
+.fchat-row.you { align-self: flex-end; background: var(--mantine-color-default-hover); border: 1px solid var(--seam); }
+.fchat-row.app { background: none; padding: 0 2px; color: var(--ash); }
+.fchat-row.bad { color: var(--mantine-color-red-5); }
+.fchat-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.fchat-pics img { display: block; max-width: 100%; max-height: 130px; border-radius: 3px; cursor: zoom-in; }
 /* the whole file name, wrapped: «knight armor 3d model.glb» and «… (1).glb» were both «knight armor 3d m…» */
 .mpick-name { text-align: center; overflow-wrap: anywhere; line-height: 1.25; }
 .mpick-view { min-height: 0; display: flex; flex-direction: column; }
