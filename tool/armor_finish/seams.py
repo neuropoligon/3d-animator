@@ -15,6 +15,8 @@ poleyn and a cuirass go by the same numbers.
                 whole element; the slope's foot is cut into the mesh at that distance and the surface set to it
     drawn()     the texture often still has a thin dark line where the mesh has lost the seam (the user's idea, 2026-12-25):
                 where the lines painted agree with the seams found by shape, they speak for the borders left as doubtful
+    sweep()     the seams that are no plain slope (a groove, a lip): the cross-section averaged along the edge, lines cut
+                where it turns
     split()     hard shading along both lines: vertices doubled there, one normal per side
 
 Nothing is unwrapped anew: a new vertex takes its UV and its bones from the edge it was cut into.
@@ -759,8 +761,9 @@ def solve(m, n, lab, outs, feet, small, wall):
     return safe(m, m.v, q, m.f, n, REACH * m.step), kept
 
 
-def safe(m, v, q, f, n, reach):
-    """No face turned over: the move is taken back around one that would be."""
+def safe(m, v, q, f, n, reach, sliver=None):
+    """No face turned over: the move is taken back around one that would be. sliver: twice the area under which a face is
+    of no account, one number for each."""
     d = q - v
     d *= np.minimum(1, reach / np.linalg.norm(d, axis=1).clip(1e-9))[:, None]
     start = normals(v, f)
@@ -769,6 +772,8 @@ def safe(m, v, q, f, n, reach):
     for _ in range(30):
         now = normals(v + d, f)
         bad = fine & (((unit(now) * n).sum(1) < 0.05) | (np.linalg.norm(now, axis=1) < 0.02 * size))
+        if sliver is not None:
+            bad &= np.linalg.norm(now, axis=1) > sliver
         if not bad.any():
             return v + d
         d[np.unique(f[bad])] *= 0.6
@@ -819,6 +824,32 @@ class Frame:
 def smooth_along(at, value, weight, sigma):
     w = np.exp(-0.5 * ((at[:, None] - at[None]) / sigma) ** 2) * weight[None]
     return (w @ value) / w.sum(1).clip(1e-9)
+
+
+def narrow(frame, side, o, outs, q, step):
+    """Whether another line runs along this one, on its lower side, closer than three steps for most of the way."""
+    lo, hi = frame.p.min(0) - 4 * step, frame.p.max(0) + 4 * step
+    seen = []
+    for other in outs:
+        x = q[other.seq]
+        x = x[((x > lo) & (x < hi)).all(1)]
+        if not len(x):
+            continue
+        t, s, h, _, _, past = frame.of(x)
+        ok = ~past & (s * side > 0.6 * step) & (s * side < 3.1 * step) & (abs(h) < 2.5 * step)
+        if other is not o and ok.sum() < 3:
+            continue
+        seen.append(t[ok])
+    if o.closed:
+        own = np.r_[0, np.cumsum(np.linalg.norm(np.diff(frame.p, axis=0), axis=1))]
+        near = across(frame, frame.p, own, np.zeros(len(own)), step) < 3.1
+        if near.mean() > 0.5:
+            return True
+    seen = np.concatenate(seen) if seen else np.zeros(0)
+    cells = max(4, int(frame.at[-1] / (1.5 * step)))
+    got = np.zeros(cells, bool)
+    got[np.clip((seen / frame.at[-1] * cells).astype(int), 0, cells - 1)] = True
+    return bool(got.mean() > 0.5)
 
 
 def across(frame, x, t, r, step):
@@ -990,6 +1021,8 @@ def profiles(m, n, q, lab, outs, feet, angle, wall, convex):
         drop = level[0][1] - level[1][1]
         hi, lo = (1, 0) if np.median(drop) < 0 else (0, 1)
         drop = abs(drop) * np.sign(drop * np.median(drop))
+        if narrow(frame, level[lo][0], o, outs, q, step):  # (a groove: its cross-section is one thing, see sweep)
+            continue
         plate = np.bincount(lab[(o.left, o.right)[hi]]).argmax()
         found.append(dict(o=o, frame=Frame(line_, up, level[lo][0], o.closed), hi=pair[hi], lo=pair[lo], plate=int(plate), low=lo, bend=bend, drop=drop, grid=grid,
                            hiat=level[hi][1], loat=level[lo][1], lotilt=level[lo][2] * level[lo][0], size=size))
@@ -1185,6 +1218,400 @@ def drawn(m, outs, cloud):
     return INK * out, agree
 
 
+class Between:
+    """The strip between an outline and the second line of its seam. Across it goes by shares of the width, so a groove
+    may narrow along its way and still have one profile."""
+
+    def __init__(self, frame, sign, t, s, step):
+        self.sign, self.grid = sign, np.linspace(0, frame.at[-1], max(4, int(frame.at[-1] / (0.5 * step)) + 1))
+        cell = np.clip(np.rint(t / self.grid[1]).astype(int), 0, len(self.grid) - 1)
+        got = np.unique(cell)
+        width = np.interp(np.arange(len(self.grid)), got, [np.median(abs(s[cell == c])) for c in got])
+        self.width = smooth_along(self.grid, width, np.ones(len(width)), 0.8 * step)
+        self.usual = float(np.median(self.width))
+        far = abs(self.grid[:, None] - np.unique(t)[None]).min(1) / step
+        self.share = np.interp(far, [1.4, 2.6], [1.0, 0.0])  # (where the second line is missing the seam stays as it is)
+
+    def ratio(self, t, s):
+        return np.where(s * self.sign > 0, self.usual / np.interp(t, self.grid, self.width), 1.0)
+
+
+def second_line(frame, base, lines_, on, step):
+    """The line that keeps beside an outline, closer than three and a half steps, nearly all the way -> (Between, its vertices)"""
+    lo, hi = frame.p.min(0) - 3.6 * step, frame.p.max(0) + 3.6 * step
+    best = None
+    ids = np.unique(np.concatenate([x[((base[x] > lo) & (base[x] < hi)).all(1)] for x in lines_] + [np.zeros(0, int)])).astype(int)
+    ids = ids[~on[ids]]
+    if len(ids) < 4:
+        return None
+    t, s, h, _, _, past = frame.of(base[ids])
+    for sign in (1, -1):
+        ok = ~past & (s * sign > 0.4 * step) & (s * sign < 3.4 * step) & (abs(h) < 1.3 * step)
+        if ok.sum() < 4:
+            continue
+        # (of several lines the nearest at each place)
+        cell = np.rint(t / (1.5 * step)).astype(int)
+        near = np.full(cell.max() + 1, np.inf)
+        np.minimum.at(near, cell[ok], abs(s[ok]))
+        ok &= abs(s) < near[cell] + 0.35 * step
+        gaps = np.diff(np.r_[0, np.sort(t[ok]), frame.at[-1]])
+        cover = 1 - gaps[gaps > 2.5 * step].sum() / frame.at[-1]
+        if cover > 0.72 and (best is None or cover > best[0]):
+            best = cover, Between(frame, sign, t[ok], s[ok], step), ids[ok]
+    return best and best[1:]
+
+
+def cross_section(frame, x, weight, step, size, strip):
+    """The surface across an outline, averaged along it. x: points of the surface with their areas.
+    -> (places along [T], places across [B], heights [T, B], the mean height [B], samples' own miss) or None"""
+    parts = [frame.of(x[i : i + 3000]) for i in range(0, len(x), 3000)]
+    t, s, h, past = (np.concatenate([p[k] for p in parts]) for k in (0, 1, 2, 5))
+    ok = ~past & (abs(h) < 2.2 * step) & (abs(s) < 4.4 * step)
+    ok[ok] = across(frame, x[ok], t[ok], abs(s[ok]) / step, step) > 1.05 * abs(s[ok]) / step
+    t, s, h, w = t[ok], s[ok], h[ok], weight[ok]
+    s = s * strip.ratio(t, s)
+    a, b = (int(np.ceil(x / (0.15 * step))) for x in (min(0, strip.sign * strip.usual), max(0, strip.sign * strip.usual)))
+    bins = np.arange(a - 9, b + 10) * 0.15 * step  # (0, the outline itself, exactly one of them)
+    ok = (s > bins[0]) & (s < bins[-1])
+    t, s, h, w = t[ok], s[ok], h[ok], w[ok]
+    if len(t) < 6 * len(bins):
+        return None
+    b = np.clip(np.rint((s - bins[0]) / (0.15 * step)).astype(int), 0, len(bins) - 1)
+    mid = np.array([np.median(h[b == k]) if (b == k).sum() >= 5 else np.nan for k in range(len(bins))])
+    near = abs(h - mid[b]) < 0.7 * step  # (another plate over or under this one is not its profile)
+    if near.mean() < 0.75:
+        return None
+    t, h, w, b = t[near], h[near], w[near], b[near]
+    grid = np.linspace(0, frame.at[-1], max(4, int(frame.at[-1] / step) + 1))
+    row = np.clip(np.rint(t / grid[1]).astype(int), 0, len(grid) - 1)
+    total = np.zeros((len(grid), len(bins)))
+    count = total.copy()
+    np.add.at(total, (row, b), h * w)
+    np.add.at(count, (row, b), w)
+    gap = abs(grid[:, None] - grid[None])
+    if frame.closed:
+        gap = np.minimum(gap, frame.at[-1] - gap)
+    K = np.exp(-0.5 * (gap / max(4 * step, 0.12 * size)) ** 2)
+    count = K @ count
+    use = np.flatnonzero((count > 1e-9).all(0) & np.isfinite(mid))
+    if len(use) < 8:
+        return None
+    heights = (K @ total)[:, use] / count[:, use]
+    where = np.full(len(bins), -1)
+    where[use] = np.arange(len(use))
+    keep = where[b] >= 0
+    miss = h[keep] - heights[row[keep], where[b[keep]]]
+    return grid, bins[use], heights, np.median(heights, 0), float(np.sqrt(np.mean(miss**2)))
+
+
+def breaks(across_, mean, step):
+    """The places across a seam where its profile turns, the outline itself (0) always among them."""
+    zero = int(abs(across_).argmin())
+    p = np.c_[across_, mean]
+    at = {zero}
+    for a, b in ((0, zero), (zero, len(p) - 1)):
+        if b - a > 1:
+            at |= {a + k for k in corners(p[a : b + 1], 0.055 * step)}
+    at = sorted(at)
+
+    def turn(i):
+        u, v = p[at[i]] - p[at[i - 1]], p[at[i + 1]] - p[at[i]]
+        return abs(np.degrees(np.arctan2(u[0] * v[1] - u[1] * v[0], u @ v)))
+
+    while len(at) > 2:  # (the weakest turn goes first, and the weaker of two that all but touch)
+        inner = [i for i in range(1, len(at) - 1) if at[i] != zero]
+        bad = [(turn(i), i) for i in inner if turn(i) < 13]
+        for i in range(1, len(at) - 2):
+            if across_[at[i + 1]] - across_[at[i]] < 0.32 * step:
+                pair = [k for k in (i, i + 1) if at[k] != zero]
+                bad.append(min((turn(k) - 500, k) for k in pair))
+        if not bad:
+            break
+        del at[min(bad)[1]]
+    return [across_[k] for i, k in enumerate(at) if 0 < i < len(at) - 1 or k == zero]
+
+
+def sides(o, step):
+    """An outline as its long sides: parted at the tight caps of a slot, whose two sides would otherwise be one line with
+    itself for a neighbour. A plain corner is gone round: the seam's lines meet there. -> [(vertices, closed)]"""
+
+    def way(r, end):
+        g = r.goal
+        k = min(3, len(g) - 1)
+        return unit((g[-1] - g[-1 - k] if end else g[k] - g[0])[None])[0]
+
+    def bend(u, v):
+        return float(np.degrees(np.arccos(np.clip(u @ v, -1, 1))))
+
+    group, now = [], []
+    for r in o.runs:
+        turn = 0.0
+        if r.kind == "arc" and len(r.goal) > 2:
+            d = unit(np.diff(r.goal, axis=0))
+            turn = float(np.degrees(np.arccos((d[:-1] * d[1:]).sum(1).clip(-1, 1))).sum())
+        if turn > 100 and turn * step > 14 * r.size:
+            group, now = group + [now], []
+            continue
+        if now and bend(way(now[-1], True), way(r, False)) > 100:
+            group, now = group + [now], []
+        now.append(r)
+    group = [g for g in group + [now] if g]
+    if not group:
+        return []
+    joined = o.closed and group[0][0] is o.runs[0] and group[-1][-1] is o.runs[-1]
+    joined = joined and bend(way(group[-1][-1], True), way(group[0][0], False)) < 100
+    if joined and len(group) == 1:
+        return [(o.seq, True)]
+    if joined:
+        group[0] = group.pop() + group[0]
+    return [(np.concatenate([r.seq[:-1] for r in g] + [g[-1].seq[-1:]]), False) for g in group]
+
+
+def uneven(v, f, t, s, step):
+    """How much the faces of a strip turn from one to the next along it, at the same place across: degrees, by area."""
+    n = normals(v, f)
+    area = np.linalg.norm(n, axis=1)
+    n = unit(n)
+    some = np.linspace(0, len(f) - 1, min(len(f), 1500)).astype(int)
+    d2 = ((t[some, None] - t[None]) / (2.5 * step)) ** 2 + ((s[some, None] - s[None]) / (0.14 * step)) ** 2
+    mean = unit((np.exp(-0.5 * d2) * area[None]) @ n)
+    turn = np.degrees(np.arccos((n[some] * mean).sum(1).clip(-1, 1)))
+    return float(np.average(turn, weights=area[some].clip(1e-12)))
+
+
+def unfold(at, f, line, fixed, least):
+    """A strip of the mesh laid flat, places (along, across): a face the scan had folded over comes out turned, and its
+    corners are drawn between their neighbours until none is. Points of a line stay on it (line: which one, or -1)."""
+    at = at.copy()
+    edge = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1), axis=0)
+    i, j = np.r_[edge[:, 0], edge[:, 1]], np.r_[edge[:, 1], edge[:, 0]]
+    use = (line[i] < 0) | (line[i] == line[j])  # (a line's point looks only along its line)
+    near = coo_matrix((np.ones(use.sum()), (i[use], j[use])), shape=(len(at), len(at))).tocsr()
+    many = np.asarray(near.sum(1)).ravel()
+    for step_ in range(60):
+        a, b, c = at[f[:, 0]], at[f[:, 1]], at[f[:, 2]]
+        size = (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]) - (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
+        bad = size < least
+        if not bad.any():
+            break
+        move = np.zeros(len(at), bool)
+        move[f[bad]] = True
+        if step_ > 15:  # (a knot of them: its surroundings give way too)
+            move[f[move[f].any(1)]] = True
+        move &= ~fixed & (many > 0)
+        mean = (near @ at)[move] / many[move, None]
+        at[move, 0] += 0.7 * (mean[:, 0] - at[move, 0])
+        free = move & (line < 0)
+        at[free, 1] += 0.7 * ((near @ at)[free, 1] / many[free] - at[free, 1])
+    return at
+
+
+def sweep(m, n, q, work, outs, feet, done):
+    """The seams that are no plain slope - a groove, a lip, two steps close together: the cross-section is averaged along
+    the outline, lines are cut into the mesh where it turns and the surface is set to it. -> (surface, how many)"""
+    step = m.step
+    work.v = [q]
+    delta = np.zeros_like(q)
+    fixed = np.zeros(len(q), bool)  # (a slope that is made, a seam that is swept: not touched again)
+    for b in done:
+        fixed[b["o"].seq] = fixed[b["foot"]] = True
+    made = {id(b["o"]) for b in done}
+    known_lines = [r.seq for o in outs for r in o.runs]
+    dots = np.array([(i, j, 4 - i - j) for i in range(5) for j in range(5 - i)], float) / 4
+    dots = (dots + 0.08) / (1 + 0.24)
+    made_ = []
+    rest = [x for o in outs if id(o) not in made for x in sides(o, step)]
+    rest = [(float(np.linalg.norm(np.diff(q[x[0]], axis=0), axis=1).sum()), k) + x for k, x in enumerate(rest)]
+    for size, _, seq, closed in sorted(rest, key=lambda x: (-x[0], x[1])):
+        base = work.q
+        line_ = base[seq]
+        if size < 9 * step or fixed[seq].mean() > 0.4:  # (a small slot is a detail: it keeps its own shape)
+            continue
+        # the surface around, joined to the outline (not the lining behind it)
+        mid = base[work.f].mean(1)
+        box = np.flatnonzero((mid > line_.min(0) - 5 * step).all(1) & (mid < line_.max(0) + 5 * step).all(1))
+        box = box[np.isfinite(cKDTree(line_).query(mid[box], distance_upper_bound=4.6 * step)[0])]
+        f = work.f[box]
+        touch = coo_matrix((np.ones(3 * len(f)), (np.repeat(np.arange(len(f)), 3), f.ravel())), shape=(len(f), work.count)).tocsr()
+        part = connected_components(touch @ touch.T, directed=False)[1]
+        on = np.zeros(work.count, bool)
+        on[seq] = True
+        box = box[np.isin(part, np.unique(part[on[f].any(1)]))]
+        f = work.f[box]
+        face = n[work.origin[box]]
+        area = np.linalg.norm(normals(base, f), axis=1) / 2
+        d = np.linalg.norm(line_[:, None] - mid[box][None], axis=2) / step
+        up = unit((np.exp(-0.5 * ((d - 1.8) / 0.9) ** 2) * area[None] + 1e-12) @ face)
+        at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line_, axis=0), axis=1))]
+        up = unit(np.stack([smooth_along(at, up[:, k], np.ones(len(up)), 2 * step) for k in range(3)], 1))
+        frame = Frame(line_, up, 1.0, closed)
+        _, s, _, k, _, past = frame.of(mid[box])
+        side = [~past & (z * s > 1.6 * step) for z in (-1, 1)]
+        if min(x.sum() for x in side) < 4:
+            continue
+        lean = [unit((face[x] * area[x, None]).sum(0)[None])[0] for x in side]
+        local = np.degrees(np.arccos(np.clip((face * frame.N[k]).sum(1), -1, 1)))
+        if max(np.median(local[x]) for x in side) > 32 and np.degrees(np.arccos(np.clip(lean[0] @ lean[1], -1, 1))) > 58:
+            continue
+        good = (face * frame.N[k]).sum(1) > 0.05
+        x = np.einsum("dk,fkj->fdj", dots, base[f[good]]).reshape(-1, 3)
+        pair = second_line(frame, base, known_lines, on, step)
+        if pair is None:
+            continue
+        strip, other = pair
+        got = cross_section(frame, x, np.repeat(area[good], len(dots)), step, size, strip)
+        if got is None:
+            continue
+        grid, bins, heights, mean, miss = got
+        turns_ = breaks(bins, mean, step)
+        end = strip.sign * strip.usual
+        turns_ = [x for x in turns_ if abs(x) < 1e-6 or (0 < x / end < 1 and abs(x - end) > 0.3 * step)] + [end]
+        turns_ = sorted(0.0 if abs(x) < 1e-6 else float(x) for x in turns_)  # (between the two lines, no more)
+        inside = (bins >= min(turns_) - 0.01) & (bins <= max(turns_) + 0.01)
+        if len(turns_) < 2 or inside.sum() < 3:
+            continue
+        chord = np.interp(bins[inside], bins[inside][[0, -1]], mean[inside][[0, -1]])
+        if len(turns_) == 2:  # (a notch, too narrow for a floor: its bottom is a line too)
+            sag = abs(mean[inside] - chord)
+            z = float(bins[inside][sag.argmax()])
+            if sag.max() > 0.25 * step and min(z - turns_[0], turns_[1] - z) > 0.2 * step:
+                turns_ = [turns_[0], z, turns_[1]]
+        relief = max(np.ptp(mean[inside]), abs(mean[inside] - chord).max())
+        height = np.interp(turns_, bins, mean)
+        grade = np.degrees(np.arctan2(np.diff(np.r_[height[0], height, height[-1]]), np.diff(np.r_[turns_[0] - step, turns_, turns_[-1] + step])))
+        if relief < 0.2 * step or abs(np.diff(grade)).sum() < 60 or miss > max(0.13 * step, 0.4 * relief):
+            continue
+        # the lines
+        origin = np.unique(work.origin[box])
+        on_line = {}
+        rims = []
+        for z in turns_:
+            if z == 0:
+                continue
+            base = work.q
+            mine = np.isin(work.origin, origin)
+            ids = np.unique(work.f[mine])
+            t, s, h, k, _, past = frame.of(base[ids])
+            s = s * strip.ratio(t, s)
+            ok = ~past & (abs(h) < 2.2 * step) & (abs(s - z) < 2 * step)
+            phi = np.full(work.count, np.nan)
+            phi[ids[ok]] = s[ok] - z
+            phi[seq] = -z
+            # (nothing is pulled aside onto a line: in the small faces of a groove that folds them. A cut is exact.)
+            near = np.flatnonzero(abs(phi) < 0.02 * step)
+            sure = [v for v in other.tolist() if abs(phi[v]) < 0.12 * step] if z == end else []
+            near = np.array([v for v in {*near.tolist(), *sure} if v not in on_line and not on[v] and not fixed[v]], int)
+            phi[near] = 0
+            for v in on_line:
+                phi[v] = on_line[v] - z
+            f = work.f[mine]
+            e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1), axis=0)
+            p0, p1 = phi[e[:, 0]], phi[e[:, 1]]
+            with np.errstate(invalid="ignore"):
+                hit = p0 * p1 < 0
+            cuts = {(int(i), int(j)): float(x / (x - y)) for (i, j), x, y in zip(e[hit], p0[hit], p1[hit])}
+            new = work.cut(cuts)
+            grown = work.count - len(delta)
+            if grown:
+                (i, j), part = np.array(list(new)).T, np.array([cuts[x] for x in new])[:, None]
+                delta = np.vstack([delta, delta[i] * (1 - part) + delta[j] * part])
+                fixed = np.r_[fixed, fixed[i] & fixed[j]]
+                on = np.r_[on, np.zeros(grown, bool)]
+            own = np.r_[near, np.array(list(new.values()), int)].astype(int)
+            on_line.update((int(v), z) for v in own)
+            zero = np.zeros(work.count, bool)
+            zero[own] = True
+            f = work.f[np.isin(work.origin, origin)]
+            e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1), axis=0)
+            rims.append(e[zero[e].all(1)])
+        # the surface
+        base = work.q
+        ids = np.unique(work.f[np.isin(work.origin, origin)])
+        t, s, h, k, _, past = frame.of(base[ids])
+        ratio = strip.ratio(t, s)
+        s = s * ratio
+        line_at = np.array([on_line.get(int(v), np.nan) for v in ids])
+        line_at[on[ids]] = 0
+        known = np.isfinite(line_at)
+        lo, hi = min(turns_), max(turns_)
+        ok = (~past | known) & (abs(h) < 2.3 * step) & (s > lo - 1.2 * step) & (s < hi + 1.2 * step) & ~fixed[ids]
+        ids, t, s, h, k, line_at, known, ratio = ids[ok], t[ok], s[ok], h[ok], k[ok], line_at[ok], known[ok], ratio[ok]
+        to = np.where(known, line_at, s)
+        out = np.maximum(lo - to, to - hi).clip(0)
+        core = out < 0.15 * step
+        spot = np.full(work.count, -1)
+        spot[ids] = np.arange(len(ids))
+        near = spot[work.f[np.isin(work.origin, origin)]]
+        near = near[(near >= 0).all(1)]
+        near = near[core[near].all(1) & (np.ptp(t[near], axis=1) < 6 * step)]
+        if len(near) < 12:
+            continue
+        kind = np.where(known, np.searchsorted(turns_, np.nan_to_num(line_at) - 0.01), -1)
+        held = ~core | on[ids] | (np.minimum(t, frame.at[-1] - t) < 0.3 * step)
+        flat = unfold(np.c_[t, to], near, kind, held, 0.004 * step**2)
+        aside = frame.T[k] * (flat[:, 0] - t)[:, None] + frame.S[k] * ((flat[:, 1] - np.where(known, line_at, s)) / ratio)[:, None]
+        t, to = flat.T
+        row = np.clip(t / grid[1], 0, len(grid) - 1.001)
+        r0 = row.astype(int)
+        r1, part = r0 + 1, row - r0
+        level = np.array([[np.interp(z, bins, heights[r]) for z in turns_] for r in range(len(grid))])
+        knot = np.clip(np.searchsorted(turns_, to, side="right") - 1, 0, len(turns_) - 2)
+        z0, z1 = np.array(turns_)[knot], np.array(turns_)[knot + 1]
+        u = np.clip((to - z0) / (z1 - z0), 0, 1)
+        want = np.zeros(len(ids))
+        for r, share in ((r0, 1 - part), (r1, part)):
+            want += share * (level[r, knot] * (1 - u) + level[r, knot + 1] * u)
+        # (beyond the last lines: the mean surface, back to its own in half a step)
+        far = np.zeros(len(ids))
+        for r, share in ((r0, 1 - part), (r1, part)):
+            far += share * np.array([np.interp(z, bins, heights[i]) for i, z in zip(r, to)])
+        mix = np.clip(out / (0.6 * step), 0, 1)
+        want = np.where(out > 0, far * (1 - mix) + h * mix, want)
+        ease = np.interp(t, strip.grid, strip.share)
+        if not closed:
+            ease *= np.clip(np.minimum(t, frame.at[-1] - t) / (1.2 * step), 0, 1)
+        d = (frame.N[k] * (want - h)[:, None] + aside) * ease[:, None]
+        # (kept only where the seam comes out smoother along its way than it was)
+        faces = work.f[np.isin(work.origin, origin)]
+        core_ = np.zeros(work.count, bool)
+        core_[ids[out < 0.15 * step]] = True
+        faces = faces[core_[faces].all(1)]
+        if len(faces) < 12:
+            continue
+        moved = base.copy()
+        moved[ids] += d
+        place = frame.of(base[faces].mean(1))
+        rough = [uneven(x, faces, place[0], place[1] * strip.ratio(place[0], place[1]), step) for x in (base, moved)]
+        if rough[1] > 0.8 * rough[0]:
+            continue
+        # (how far the surface itself moves: on a steep wall a small shift aside is a large one in height)
+        rise = abs(level[r0, knot + 1] - level[r0, knot]) / (z1 - z0)
+        if core.sum() < 6 or np.percentile((abs(want - h) / np.hypot(1, rise))[core], 85) > 0.75 * step:
+            continue
+        delta[ids] = d
+        fixed[ids[core]] = True
+        made_.append((ids[core], frame))
+        # the edges: this seam's lines instead of whatever was found inside it
+        band = np.zeros(work.count, bool)
+        band[ids[core & (ease > 0.5)]] = True
+        band[seq] = True
+        work.hard = {e for e in work.hard if not (band[e[0]] and band[e[1]])}
+        work.hard.update((int(min(i, j)), int(max(i, j))) for i, j in zip(seq[:-1], seq[1:]))
+        for e in rims:
+            work.hard.update(map(tuple, e[band[e].all(1)].tolist()))
+    # (a seam's own faces look up from it; how the scan had them turned, folded over each other, is what was wrong)
+    base, look = work.q, n[work.origin].copy()
+    sliver = np.zeros(len(look))  # (what a fold leaves on a line, drawn out flat, is no thicker than the line)
+    for ids, frame in made_:
+        own = np.zeros(work.count, bool)
+        own[ids] = True
+        own = np.flatnonzero(own[work.f].all(1))
+        if len(own):
+            look[own] = frame.N[frame.of(base[work.f[own]].mean(1))[3]]
+            sliver[own] = 0.03 * step**2
+    return safe(m, base, base + delta, work.f, look, 1.6 * step, sliver), len(made_)
+
+
 def split(q, f, hard):
     """-> (corner groups [faces, 3], the normal of each): the faces around a vertex joined over soft edges."""
     k = len(f)
@@ -1220,6 +1647,7 @@ def straighten(v, f, cloud=None):
         outs, small, feet = outlines(m, n, lab, wall, foot, convex, ink)
     q, kept = solve(m, n, lab, outs, feet, small, wall)
     work, last, even = profiles(m, n, q, lab, outs, feet, angle, wall, convex)
+    last, grooves = sweep(m, n, last, work, outs, feet, even)
     size = np.bincount(lab, m.area)
     work.little = (size[lab] < LITTLE * m.step**2) & ~wall
     group, vn, edges = split(last, work.f, work.hard)
@@ -1241,6 +1669,7 @@ def straighten(v, f, cloud=None):
         lines=sum(r.kind == "line" for r in runs),
         arcs=sum(r.kind == "arc" for r in runs),
         slopes=len(even),
+        grooves=grooves,
         length_mm=round(float(sum(r.size for r in runs)), 1),
         turn=[round(turn(v), 1), round(turn(last), 1)],
         kept=int(kept.sum()),

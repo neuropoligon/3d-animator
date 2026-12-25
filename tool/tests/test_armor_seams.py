@@ -29,6 +29,10 @@ def step(edge, high=3.6, wide=3.0):
     return lambda x, y: high * np.clip((x - edge(y)) / wide + 0.5, 0, 1)
 
 
+def unit_(x):
+    return x / np.linalg.norm(x, axis=1, keepdims=True).clip(1e-9)
+
+
 def run(v, f):
     q, work, group, vn, edges, report = seams.straighten(v, f)
     return q, work, edges, report
@@ -83,6 +87,24 @@ class SeamsTest(unittest.TestCase):
         top, _ = self.top_edge(q, edges)
         for side in (top[top[:, 1] < 80], top[top[:, 1] > 96]):
             self.assertLess(np.percentile(off_line(side), 90), 0.5)
+
+    # (a groove whose two sides wander each on its own: four straight lines, one depth)
+    def test_wavy_groove(self):
+        def height(x, y):
+            left = 84 + 0.5 * np.sin(y / 3.1)
+            right = 89 + 0.5 * np.sin(y / 2.3 + 2)
+            return -2.4 * np.clip(np.minimum(x - left, right - x) / 1.8, 0, 1)
+
+        v, f = sheet(height)
+        q, work, edges, report = run(v, f)
+        self.assertGreaterEqual(report["grooves"] + report["slopes"], 1)
+        e = q[edges]
+        e = e[(e[:, :, 1].mean(1) > 20) & (e[:, :, 1].mean(1) < 155)]
+        along = np.abs(unit_(e[:, 1] - e[:, 0])[:, 1])
+        self.assertGreater(np.average(along, weights=np.linalg.norm(e[:, 1] - e[:, 0], axis=1)), 0.98)
+        floor = e[(e[:, :, 2] < -1.5).all(1)].reshape(-1, 3)
+        self.assertGreater(len(floor), 40)
+        self.assertLess(np.ptp(np.percentile(floor[:, 2], [5, 95])), 0.6)
 
     # (nothing to straighten on a round shape, and nothing is done to it)
     def test_round_shape_is_left_alone(self):

@@ -82,7 +82,9 @@ def unwrap(m, sel, depth=0):
         return parts(divide(m, sel))
     keep = np.ones(len(sel), bool)
     keep[bad] = False
-    return [(sel[keep], uv[keep])] + parts([sel[bad]])
+    # (without the overlapping faces a chart may hang together by a corner only: such parts are charts of their own)
+    rest = [(chunk, uv[np.isin(sel, chunk)]) for chunk in connected(m, sel[keep])]
+    return rest + parts([sel[bad]])
 
 
 def build(name):
