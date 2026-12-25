@@ -22,8 +22,6 @@ Nothing is unwrapped anew: a new vertex takes its UV and its bones from the edge
 
 from collections import defaultdict
 import heapq
-import json
-from pathlib import Path
 
 import numpy as np
 from scipy.sparse import coo_matrix, csr_matrix, diags, vstack
@@ -40,6 +38,7 @@ CORNER = 0.75  # (steps a chain may leave its line or arc)
 REACH = 1.3  # (steps a vertex may move onto a line)
 INK = 14.0  # (degrees a painted seam line counts for)
 WIDE = 4.0  # (steps beside an outline over which the lower plate is brought to the even height)
+LITTLE = 40.0  # (square steps under which a plate is a detail: carried along, never faired)
 LEVEL = 38.0  # (degrees between two plates that still lie one over the other; more is an edge of the piece)
 
 
@@ -451,7 +450,8 @@ class Outline:
 
 
 def outlines(m, n, lab, wall, foot, convex, ink=0.0):
-    """-> (outlines, small: vertices of outlines too small to be a plate's - a rivet, a pit, a small hole)"""
+    """-> (outlines, small: vertices of outlines too small to be a plate's - a rivet, a pit, a small hole, feet: the
+    runs along the foot of a slope: the second line of a seam, as straight as its first)"""
     edge = lab[m.a] != lab[m.b]
     border = np.flatnonzero(edge & ~foot)
     raw = m.fold(m.n)
@@ -465,7 +465,7 @@ def outlines(m, n, lab, wall, foot, convex, ink=0.0):
     found = []
     for seq, ids in chains(m.e[border]):
         own = border[ids]
-        if seq[0] == seq[-1] and np.ptp(m.v[seq], axis=0).max() < 3.5 * m.step:
+        if seq[0] == seq[-1] and np.ptp(m.v[seq], axis=0).max() < 6.5 * m.step:
             small[seq] = True
             continue
         w = m.length[own]
@@ -488,10 +488,12 @@ def outlines(m, n, lab, wall, foot, convex, ink=0.0):
     top = [m.v[seq] for seq, own, good in found if good and (m.length[own] * convex[own]).sum() > 0.6 * m.length[own].sum()]
     crest = cKDTree(np.vstack(top)) if top else None
     take = []
+    low = [np.flatnonzero(foot & (wall[m.a] != wall[m.b]))]
     for seq, own, good in found:
         if crest and (m.length[own] * convex[own]).sum() < 0.4 * m.length[own].sum():
             mid = m.v[m.e[own]].mean(1)
             if np.average(crest.query(mid)[0] < 2.8 * m.step, weights=m.length[own]) > 0.6:
+                low.append(own)
                 continue
         if not good:
             on = [any(d @ leaving(x) < -0.8 for d in ends[int(x[0])]) for x in (seq, seq[::-1])]
@@ -499,7 +501,7 @@ def outlines(m, n, lab, wall, foot, convex, ink=0.0):
         if good:
             take.append(own)
     if not take:
-        return [], small
+        return [], small, []
     keep = bridges(m, np.sort(np.concatenate(take)))
     out = []
     # what lies around: plain surface and borders the scan does not fold at - many of those, and the shape is a grown one
@@ -529,6 +531,9 @@ def outlines(m, n, lab, wall, foot, convex, ink=0.0):
         ratio = np.average(seen[own], weights=m.length[own]) / max(around, 1.0)
         long = size / m.step
         grown = m.length[near(noise, faint, m.v[seq], 4)].sum() / m.length[near(firm, keep, m.v[seq], 4)].sum().clip(1e-9)
+        if seq[0] == seq[-1] and np.ptp(m.v[seq], axis=0).max() < 6.5 * m.step:
+            small[seq] = True
+            continue
         if (
             (len(runs) > 2 and long < 2.6 * len(runs))  # (turns all the way)
             or ratio < (1.35 if long > 10 else 1.6)
@@ -540,7 +545,23 @@ def outlines(m, n, lab, wall, foot, convex, ink=0.0):
             i, j = part[a][0], part[b][1]
             out.append(Outline(m, seq[i : j + 1], own[i:j], runs[a : b + 1]))
     meet([r for o in out for r in o.runs])
-    return out, small
+    feet = []
+    if out:
+        crest = cKDTree(np.vstack([m.v[o.seq] for o in out]))
+        low = np.setdiff1d(np.unique(np.concatenate(low)), np.concatenate([o.ids for o in out]))
+        low = low[crest.query(m.v[m.e[low]].mean(1))[0] < 2.8 * m.step]
+        for seq, ids in strokes(m, low, convex) if len(low) else []:
+            size = m.length[low[ids]].sum()
+            if size < 4 * m.step:
+                continue
+            g = m.v[seq].copy()
+            for _ in range(3):
+                g[1:-1] = 0.5 * g[1:-1] + 0.25 * (g[:-2] + g[2:])
+            part = pieces(g, m.step)
+            if size > 2.6 * m.step * len(part):
+                feet += [Run(seq[a : b + 1], g[a : b + 1], kind, fit) for a, b, (kind, fit, _) in part]
+        meet(feet)
+    return out, small, feet
 
 
 def bridges(m, keep):
@@ -678,7 +699,7 @@ def studs(m, q, n, on):
     return keep
 
 
-def solve(m, n, outs, small, wall):
+def solve(m, n, lab, outs, feet, small, wall):
     count = len(m.v)
     goal = defaultdict(list)
     on = np.zeros(count, bool)
@@ -689,6 +710,11 @@ def solve(m, n, outs, small, wall):
                 goal[i].append(p)
     if not goal:
         return m.v.copy(), small
+    for r in feet:  # (an edge both lines share stays with the first)
+        for i, p in zip(r.seq.tolist(), r.goal):
+            if not on[i]:
+                goal[i].append(p)
+    on[[i for i in goal]] = True
     ids = np.array(sorted(goal), int)
     target = np.array([np.mean(goal[i], 0) for i in ids])
     i, j = np.vstack([m.e, m.e[:, ::-1]]).T
@@ -702,6 +728,9 @@ def solve(m, n, outs, small, wall):
     ease = np.clip((far - 1.2) / 1.8, 0, 1)
     slope = np.zeros(count, bool)  # (a slope is carried along as it is: its own shape is set later)
     slope[m.f[wall].ravel()] = True
+    # (so are the small plates: a rib, a frame, a vent is all edge, nothing of it would be left by fairing)
+    size = np.bincount(lab, m.area)
+    slope[m.f[size[lab] < LITTLE * m.step**2].ravel()] = True
 
     def run(kept):
         free = ~on & ~kept & ~slope
@@ -891,7 +920,7 @@ class Work:
         return new
 
 
-def profiles(m, n, q, lab, outs, angle, wall, convex):
+def profiles(m, n, q, lab, outs, feet, angle, wall, convex):
     """One even slope along each outline. -> (Work with the feet cut in, the surface's new places, how many slopes)"""
     step = m.step
     hard = set()
@@ -1097,6 +1126,11 @@ def profiles(m, n, q, lab, outs, angle, wall, convex):
     move /= total.clip(1e-9)[:, None]
     for b in done:
         work.hard.update(map(tuple, b["rim"].tolist()))
+    # (where no even slope was made the scan's own foot is an edge too)
+    made = cKDTree(np.vstack([m.v[b["o"].seq] for b in done])) if done else None
+    for r in feet:
+        if made is None or np.median(made.query(m.v[r.seq])[0]) > 2.8 * step:
+            work.hard.update((int(min(i, j)), int(max(i, j))) for i, j in zip(r.seq[:-1], r.seq[1:]))
     q = safe(m, q, q + move, work.f, n[work.origin], 1.6 * step)
     return work, q, done
 
@@ -1180,12 +1214,14 @@ def straighten(v, f, cloud=None):
     n = filtered(m)
     lab = plates(m, n)
     wall, foot, angle, convex = slopes(m, n, lab)
-    outs, small = outlines(m, n, lab, wall, foot, convex)
+    outs, small, feet = outlines(m, n, lab, wall, foot, convex)
     ink, agree = drawn(m, outs, cloud)
     if ink is not None:
-        outs, small = outlines(m, n, lab, wall, foot, convex, ink)
-    q, kept = solve(m, n, outs, small, wall)
-    work, last, even = profiles(m, n, q, lab, outs, angle, wall, convex)
+        outs, small, feet = outlines(m, n, lab, wall, foot, convex, ink)
+    q, kept = solve(m, n, lab, outs, feet, small, wall)
+    work, last, even = profiles(m, n, q, lab, outs, feet, angle, wall, convex)
+    size = np.bincount(lab, m.area)
+    work.little = (size[lab] < LITTLE * m.step**2) & ~wall
     group, vn, edges = split(last, work.f, work.hard)
 
     def turn(x):
@@ -1215,8 +1251,9 @@ def straighten(v, f, cloud=None):
     return last, work, group, vn, edges, report
 
 
-def quiet(a, uv, faces, points, edges, step):
-    """The normal map flattened beside the straight edges: it still holds their old, wandering shape."""
+def quiet(a, uv, faces, points, edges, step, little):
+    """The normal map flattened beside the straight edges: it still holds their old, wandering shape. Not on the small
+    plates (little, by face): a rib or a grille is often in that map alone."""
     from asset import raster
 
     if not len(edges):
@@ -1229,7 +1266,11 @@ def quiet(a, uv, faces, points, edges, step):
     line_ = (edges[None, :, 0] * (1 - t) + edges[None, :, 1] * t).reshape(-1, 3)
     d = cKDTree(line_).query(xyz[ok], distance_upper_bound=1.5 * step, workers=2)[0]
     part = np.zeros((h, w), np.float32)
-    part[ok] = np.clip(1.5 - np.minimum(d, 2 * step) / step, 0, 1)
+    part[ok] = np.clip(1.7 - np.minimum(d, 2 * step) / (0.6 * step), 0, 1)
+    k = len(faces)
+    flag = np.repeat(np.c_[little, little, little].astype(np.float64), 3, axis=0)
+    own = raster(flag, np.arange(3 * k).reshape(-1, 3), uv[faces].reshape(-1, 2) * [w, h] - 0.5, h, w)[:, :, 0]
+    part[np.nan_to_num(own) > 0.5] = 0
     side = 128 + (norm[:, :, :2].astype(float) - 128) * (1 - part[:, :, None])
     norm[:, :, :2] = side.round()
     norm[:, :, 2] = (np.sqrt(np.maximum(0, 127.0**2 - ((side - 128) ** 2).sum(2))) + 128).round()
@@ -1284,12 +1325,14 @@ def run(source, dest, axis=None):
         q, work, group, vn, edges, report = straighten(points, f[fine], cloud)
         info.append(report)
         tri, first, share = work.f, fine[work.origin], work.bary
+        little = work.little[work.origin]
         normal = vn[group]
         lines_ = q[edges]
         if axis is not None:  # (one half is kept and mirrored again: both sides alike to the last vertex)
             half = len(faces) // 2
             keep = first < half
             tri, first, share, normal = tri[keep], first[keep], share[keep], normal[keep]
+            little = np.tile(little[keep], 2)
             rim = halves(q, tri, axis, 0.06 * report["step_mm"])
             normal[rim, 0] = 0
             normal = unit(normal.reshape(-1, 3)).reshape(-1, 3, 3)
@@ -1320,7 +1363,7 @@ def run(source, dest, axis=None):
             values.update(JOINTS_0=j[pick], WEIGHTS_0=w[pick])
         index = index.reshape(-1, 3)
         new.append((att, values, index))
-        quiet(a, tex[pick], index, place.reshape(-1, 3)[pick], lines_, report["step_mm"])
+        quiet(a, tex[pick], index, place.reshape(-1, 3)[pick], lines_, report["step_mm"], little)
     a.parts = []
     a.data = bytearray(a.data)  # (a copy: the old arrays still look into the first one)
     for (att, values, index), mesh in zip(new, a.g["meshes"], strict=True):

@@ -61,13 +61,15 @@ def dot(a, b):
     return (a * b).sum(1)
 
 
-def soften(img, ok):
+def soften(img, shape, ok):
     """A hard edge baked texel by texel is a staircase: where the normal jumps from one texel to the next the two are
-    blended over a texel or two, so the edge is a clean line with a hair of a bevel. The rest is left as baked."""
+    blended over a texel or two, so the edge is a clean line with a hair of a bevel. shape: the normals of the detailed
+    mesh alone - only its edges count, a rib or a scratch of the normal map is as thin and stays as it is."""
     n = img.astype(np.float32) / 127.5 - 1
+    g = shape.astype(np.float32) / 127.5 - 1
     w = ok.astype(np.float32)
-    low = cv2.erode(np.where(ok[:, :, None], n, 9).astype(np.float32), np.ones((3, 3), "uint8"))
-    high = cv2.dilate(np.where(ok[:, :, None], n, -9).astype(np.float32), np.ones((3, 3), "uint8"))
+    low = cv2.erode(np.where(ok[:, :, None], g, 9).astype(np.float32), np.ones((3, 3), "uint8"))
+    high = cv2.dilate(np.where(ok[:, :, None], g, -9).astype(np.float32), np.ones((3, 3), "uint8"))
     jump = ((high - low).max(2) > 0.22) & ok
     edge = cv2.GaussianBlur(cv2.dilate(jump.astype(np.float32), np.ones((3, 3), "uint8")), (3, 3), 0)[:, :, None]
     mean = cv2.GaussianBlur(n * w[:, :, None], (0, 0), 1.1) / cv2.GaussianBlur(w, (0, 0), 1.1).clip(1e-3)[:, :, None]
@@ -131,6 +133,7 @@ def bake(name, N=2048):
     ok = face >= 0
     y, x = np.where(ok)
     maps = [np.zeros((N, N, 3), np.uint8) for _ in range(3)]
+    shape = np.zeros((N, N, 3), np.uint8)
     errors = []
     mismatches = 0
     for start in range(0, len(y), 60000):
@@ -176,7 +179,8 @@ def bake(name, N=2048):
         mismatches += np.sum(local[:, 2] < 0)
         local[:, 2] = local[:, 2].clip(0.06)
         maps[2][yy, xx] = (127.5 * (unit(local) + 1)).clip(0, 255).round()
-    soften(maps[2], ok)
+        shape[yy, xx] = (127.5 * (np.einsum("ijk,ik->ij", low, hi[:, 2]) + 1)).clip(0, 255).round()
+    soften(maps[2], shape, ok)
     dist, coord = distance_transform_edt(~ok, return_indices=True)
     pad = (dist <= 5) & ~ok
     for key, img, fill in zip(
