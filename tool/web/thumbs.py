@@ -43,13 +43,24 @@ def available() -> bool:
 
 
 def _f3d(glb: Path, png: Path) -> bool:
-    png.unlink(missing_ok=True)
+    # (rendered beside and moved in when whole: request() takes a PNG that exists for a made one, and one asked for
+    # while F3D was still writing it came as a broken picture)
+    new = png.with_name(f"_new_{png.name}")
+    new.unlink(missing_ok=True)
     try:
-        r = subprocess.run([str(F3D), "--config=thumbnail", f"--output={png}", f"--resolution={SIZE},{SIZE}", str(glb)],
+        r = subprocess.run([str(F3D), "--config=thumbnail", f"--output={new}", f"--resolution={SIZE},{SIZE}", str(glb)],
                            capture_output=True, timeout=90, creationflags=NO_WINDOW)
+        if r.returncode != 0 or not new.exists() or not new.stat().st_size:
+            return False
+        new.replace(png)
+        return True
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return r.returncode == 0 and png.exists() and png.stat().st_size > 0
+    finally:
+        try:
+            new.unlink(missing_ok=True)
+        except OSError:   # (still held by a render that ran out of time)
+            pass
 
 
 def densify(src: Path, dst: Path) -> int:

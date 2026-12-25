@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, FileButton, Group, Progress, SegmentedControl, Select, Stack, Text } from '@mantine/core';
-import { IconDownload, IconFolderOpen, IconUpload, IconWand } from '@tabler/icons-react';
+import { Alert, Button, Checkbox, FileButton, Group, Progress, SegmentedControl, Select, Stack, Text, UnstyledButton } from '@mantine/core';
+import { IconDownload, IconFolderOpen, IconWand } from '@tabler/icons-react';
 import { useSessionStorage } from '@mantine/hooks';
 import { fileUrl, live, post, upload, useStore } from '../api';
 import { useT } from '../i18n';
 import Viewer3D from '../components/Viewer3D';
+import ModelThumb from '../components/ModelThumb';
+import { pickModel } from '../components/ModelPicker';
 import type { MadeRow } from './EquipSteps';
 
 //#GPT: allow UV work on paired items without enabling mirroring.
@@ -82,12 +84,11 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
       setError(msg.startsWith('finish.') ? t(msg) : msg);
     } finally { setSending(false); }
   };
-  const pick = async (file: File | null) => {
-    if (!file) return;
-    setSending(true);
-    try { choose((await upload([file]))[0].path); }
-    catch (e) { setError(String(e)); }
-    finally { setSending(false); }
+  // the model is chosen as in «Fit and import» (the user, 2026-12-25): our window with folders, pictures and a 3D
+  // preview, taken by its path; the character's own pieces are pictures below
+  const pick = async () => {
+    const p = await pickModel({ key: 'finish', title: tr('pick') });
+    if (p) choose(p.path);
   };
   const views = ['before', ...(s.painted ? ['base'] : []), 'after', 'uv'];
   return <div className="work" style={{ gridTemplateColumns: 'minmax(0, 1fr) clamp(295px, 26vw, 370px)' }}>
@@ -106,12 +107,21 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
     <div className="panel" style={{ overflowY: 'auto' }}>
       <Stack gap="sm" p="md">
         <Text fw={700}>{tr('title')}</Text>
-        <FileButton onChange={pick} accept=".glb">
-          {props => <Button {...props} variant="light" disabled={busy} leftSection={<IconUpload size={16}/>}>{tr('upload')}</Button>}
-        </FileButton>
-        {rows.length > 0 && <Select searchable disabled={busy} placeholder={tr('saved')} value={rows.find(x => x.glb === s.path)?.glb || null}
-          data={rows.map(x => ({ value: x.glb, label: x.item }))} onChange={v => v && choose(v)} />}
-        {s.path ? <Text size="sm" fw={600} truncate title={s.path}>{leaf(s.path)}</Text> : <Text size="xs" c="dimmed">{tr('inputHelp')}</Text>}
+        <Button variant="light" disabled={busy} leftSection={<IconFolderOpen size={16}/>} onClick={pick}>{tr('upload')}</Button>
+        {rows.length > 0 && <Stack gap={4}>
+          <Text size="xs" c="dimmed">{tr('saved')}</Text>
+          <div className="finish-tiles">
+            {rows.map(x => <UnstyledButton key={x.glb} disabled={busy} title={x.item + ' · ' + x.label}
+              className={'mpick-tile' + (x.glb === s.path ? ' on' : '')} onClick={() => x.glb !== s.path && choose(x.glb)}>
+              <ModelThumb path={x.glb} size={72} />
+              <Text size="xs" truncate>{x.item}</Text>
+            </UnstyledButton>)}
+          </div>
+        </Stack>}
+        {s.path ? <Group gap={10} wrap="nowrap">
+          <ModelThumb path={s.path} size={56} zoom />
+          <Text size="sm" fw={600} style={{ minWidth: 0, overflowWrap: 'anywhere' }} title={s.path}>{leaf(s.path)}</Text>
+        </Group> : <Text size="xs" c="dimmed">{tr('inputHelp')}</Text>}
         {error && <Alert color="red" onClose={() => setError('')} withCloseButton>{error}</Alert>}
         {s.path && <>
           <Select label={tr('kind')} allowDeselect={false} disabled={busy} value={s.kind}

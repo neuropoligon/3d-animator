@@ -1,6 +1,6 @@
 # Улучшение экипировки
 
-1. Откройте **Экипировка → Улучшение экипировки**. Загрузите отдельный GLB или выберите вещь текущего персонажа. Для файла с диска персонаж не нужен.
+1. Откройте **Экипировка → Улучшение экипировки**. Нажмите **Выбрать модель…** (окно с папками и просмотром в 3D) или щёлкните картинку вещи текущего персонажа. Для файла с диска персонаж не нужен.
 2. Проверьте тип предмета. Автовыбор ориентируется на имя файла. В случае одностороннего декора отключите симметрию. Она переносит половину +X на вторую сторону вместе с рисунком. Проверка асимметрии помогает сохранить пряжки, но не распознаёт все эмблемы.
 3. Нажмите **Улучшить копию**. Обработка идёт в очереди. Сравните «До» и «После» в одном ракурсе. Вкладка «Раскройка» показывает текущую карту цвета.
 4. Для новой UV включите **Упростить и развернуть UV** перед запуском. Поддерживается от одного до четырёх мешей, от 100 треугольников в каждом. Симметричная кираса раскраивается по бокам. Для остальных предметов строится общая UV с отдельными островами. GLB сохраняет скелет, веса переносятся отдельно для каждой части. OBJ статический. При неудаче остаётся улучшенная копия на старой развёртке. Подробности доступны в журнале.
@@ -14,7 +14,7 @@
 
 ## English
 
-Open **Equipment → Improve equipment** and upload an individual Tripo GLB or choose a saved character item. Check the detected type. Turn off symmetry for one-sided decoration. Mirroring uses +X as its source. Select **Improve copy**, compare the versions and download GLB or ZIP. The original item remains unchanged. Outputs are under the configured work directory in armor_finish.
+Open **Equipment → Improve equipment** and pick an individual Tripo GLB with **Choose a model…** (folders and a 3D preview) or click the picture of a saved character item. Check the detected type. Turn off symmetry for one-sided decoration. Mirroring uses +X as its source. Select **Improve copy**, compare the versions and download GLB or ZIP. The original item remains unchanged. Outputs are under the configured work directory in armor_finish.
 
 Use a single material, separate attributes, UV coordinates and matching opaque base color and normal maps. The detail pass requires a single mesh. Reduction and UV unwrapping support one to four meshes with at least 100 triangles each. Symmetric cuirasses use side cuts. Other items use a packed atlas. GLB keeps the rig with weights transferred per mesh. OBJ is static. A failed UV pass retains the improved version. New UVs enable PNG input and optional repainting with a signed-in Codex CLI. Only the Codex button sends the color map for generation. Check rigged items in motion after geometry changes.
 
