@@ -56,6 +56,11 @@ async function ask(url: string) {
   if (again && r.seen > 0) window.setTimeout(() => { if (r.seen > 0) ask(url); }, again);
 }
 
+// a model written anew under the same name: its picture asked for again at once
+export const freshThumb = (path: string) => recs.forEach((r, url) => {
+  if (url.split('&alt=')[0] === thumbUrl(path)) { r.at = 0; if (r.state === 'fail') r.state = 'wait'; if (r.seen > 0) ask(url); }
+});
+
 // the picture of a url for a box: asked for while the box is on screen
 function useThumb(url: string) {
   const box = useRef<HTMLSpanElement>(null);

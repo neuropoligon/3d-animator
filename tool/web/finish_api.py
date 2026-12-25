@@ -1,12 +1,13 @@
 """Equipment finishing. Inputs are read-only and each version gets its own directory."""
 
-import json, os, shutil, subprocess, sys, uuid, zipfile
+import asyncio, json, os, shutil, subprocess, sys, uuid, zipfile
 from pathlib import Path
 from fastapi import HTTPException, Request
 import sf3d_tool as T
 from finish_lang import label
 from finish_correction import apply_correction
 import finish_fit
+import finish_save
 
 ROOT = Path(__file__).resolve().parents[1] / "armor_finish"
 KINDS = {
@@ -246,6 +247,43 @@ def result(folder, stats, source):
 
 
 def mount(app, tasks, Task, allowed):
+    def base():
+        return Path(T.load_config()["work_dir"]).resolve() / "armor_finish"
+
+    def version(key):
+        key = str(key or "")
+        if len(key) != 32 or not all(c in "0123456789abcdef" for c in key) or not (base() / key / "result.glb").is_file():
+            raise HTTPException(400, "finish.invalid")
+        return base() / key
+
+    def busy():
+        return [t.meta.get("finish") for t in list(getattr(tasks, "tasks", {}).values()) if t.status in ("queued", "running")]
+
+    # the improved piece back into the folder its model came from, and the run's working folder away (finish_save.py)
+    @app.post("/api/equip/finish/save")
+    async def save(req: Request):
+        """{id, how: beside | replace, path: the model} -> {path: the file written}"""
+        r = await req.json()
+        folder = version(r.get("id"))
+        if r.get("how") not in ("beside", "replace"):
+            raise HTTPException(400, "finish.invalid")
+        src = str(allowed(r["path"])) if r.get("path") else None
+        try:
+            return {"path": (await asyncio.to_thread(finish_save.save, folder, r["how"], src)).as_posix()}
+        except ValueError as e:
+            raise HTTPException(400, "finish." + str(e)) from None
+        except OSError:
+            raise HTTPException(400, "finish.saveFailed") from None
+
+    @app.post("/api/equip/finish/drop")
+    async def drop(req: Request):
+        """{id}: another model is chosen - the working folders of a saved version, into the Recycle Bin"""
+        folder = version((await req.json()).get("id"))
+        try:
+            return {"dropped": await asyncio.to_thread(finish_save.drop, folder, busy())}
+        except OSError:
+            return {"dropped": []}   # (a file still open: swept a day later)
+
     @app.post("/api/equip/finish")
     async def finish(req: Request):
         r = await req.json()
@@ -254,7 +292,7 @@ def mount(app, tasks, Task, allowed):
         style = r.get("style", "steel")
         if op not in ("improve", "paint", "generate") or kind not in KINDS or style not in STYLES:
             raise HTTPException(400, "finish.invalid")
-        root = Path(T.load_config()["work_dir"]).resolve() / "armor_finish"
+        root = base()
         folder = root / uuid.uuid4().hex
         parent = None
         atlas = None
@@ -278,6 +316,7 @@ def mount(app, tasks, Task, allowed):
                 atlas = allowed(r.get("atlas") or "")
                 if not atlas.is_file() or atlas.suffix.lower() != ".png":
                     raise HTTPException(400, "finish.png")
+        model = allowed(r["path"]) if op != "improve" and r.get("path") else None   # (a repaint: what its run was made from)
         opts = {k: r.get(k, True) is True for k in ("symmetry", "details", "materials")}
         opts["kind"] = kind
         opts["seams"] = r.get("seams") is True   # (straight, even plate edges: armor_finish/seams.py)
@@ -285,7 +324,9 @@ def mount(app, tasks, Task, allowed):
         def job(t):
             folder.mkdir(parents=True, exist_ok=False)
             t.set_progress(0.01)
+            finish_save.note(folder, src if op == "improve" else model, parent)
             if op == "improve":
+                finish_save.sweep(root, busy())
                 shutil.copyfile(src, folder / "source.glb")
                 (folder / "options.json").write_text(json.dumps(opts), encoding="utf8")
                 try:

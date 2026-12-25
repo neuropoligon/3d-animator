@@ -170,7 +170,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         {(src || step === 'finish') && cover && (
           <div className="eq-cover">
             {step === 'ready' && <WearPanel key={refit?.revision} ids={wear} item={refit && refit.rig === rigged ? refit.item : undefined} />}
-            {step === 'finish' && <EquipmentFinish scope={rigged ?? 'none'} key={rigged ?? 'none'} rows={made?.rows ?? []} />}
+            {step === 'finish' && <EquipmentFinish scope={rigged ?? 'none'} key={rigged ?? 'none'} rows={made?.rows ?? []} onReplaced={loadMade} />}
             {step === 'outfit' && <OutfitPanel />}
             {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} fit={fit} back={() => setBrowse(false)} />}
             {step === 'release' && <ReleasePage rigged={rigged} made={made} reload={loadMade} open={open} fit={fit} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}

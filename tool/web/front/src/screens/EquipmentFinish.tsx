@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, FileButton, Group, Progress, SegmentedControl, Select, Stack, Text, UnstyledButton } from '@mantine/core';
-import { IconDownload, IconFolderOpen, IconWand } from '@tabler/icons-react';
+import { Alert, Button, Checkbox, FileButton, Group, Modal, Progress, SegmentedControl, Select, Stack, Text, UnstyledButton } from '@mantine/core';
+import { IconDeviceFloppy, IconDownload, IconFolderOpen, IconWand } from '@tabler/icons-react';
 import { useSessionStorage } from '@mantine/hooks';
 import { fileUrl, live, post, upload, useStore } from '../api';
 import { useT } from '../i18n';
 import Viewer3D from '../components/Viewer3D';
-import ModelThumb from '../components/ModelThumb';
+import ModelThumb, { freshThumb } from '../components/ModelThumb';
 import { pickModel } from '../components/ModelPicker';
 import type { MadeRow } from './EquipSteps';
 
@@ -27,12 +27,13 @@ type Result = {
 type State = {
   path?: string; kind: string; symmetry: boolean; materials: boolean; details: boolean; seams?: boolean; tailor: boolean; motion?: boolean; fitMotion?: boolean;
   job?: {id: string; token: string; paint: boolean}; result?: Result; painted?: Result; view: string; style?: string;
+  saved?: Record<string, string>;   // (a version's id -> the file it was saved to)
 };
 const initial: State = { kind: 'other', symmetry: true, materials: true, details: true, tailor: false, view: 'before' };
 const leaf = (p: string) => p.split(/[\\/]/).pop() || '';
 
 //#GPT: keep the draft per character while the equipment editor and shared task queue remain mounted.
-export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scope: string }) {
+export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: MadeRow[]; scope: string; onReplaced?: () => void }) {
   const t = useT();
   const tr = (key: string, ...args: unknown[]) => t('finish.' + key, ...args);
   const [s, set] = useSessionStorage<State>({ key: 'sf3d.finish.' + scope, defaultValue: initial, getInitialValueInEffect: false });
@@ -45,7 +46,12 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
   const r = s.result;
   const out = s.painted && s.view !== 'base' ? s.painted : r;
   const file = (name: string) => fileUrl(out!.folder + '/' + name);
-  const source = s.path && fileUrl(s.path);
+  // (the run keeps the model as it was: the file itself may have been replaced by the improved one)
+  const source = r ? fileUrl(r.folder + '/source.glb') : s.path && fileUrl(s.path);
+  const worn = rows.some(row => row.glb === s.path);
+  const savedTo = out && s.saved?.[out.id];
+  const [asking, setAsking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const preview = !r || s.view === 'before' ? source : file('result.glb');
   const update = (patch: Partial<State>) => set(prev => ({ ...prev, ...patch }));
 
@@ -69,6 +75,21 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
     const stem = leaf(path).toLowerCase().replace(/\.glb$/, '');
     const kind = kinds.find(k => stem === k || stem.startsWith(k + '_')) || 'other';
     setError(''); set({ ...initial, path, kind });
+    // the shown version is saved in its own folder: the app's working copy is not needed any more
+    if (out && savedTo) post('/api/equip/finish/drop', { id: out.id }).catch(() => {});
+  };
+  // the improved piece into the folder its model came from: beside it, or in its place (the old one to the Recycle Bin)
+  const save = async (how: 'beside' | 'replace') => {
+    if (!out || !s.path) return;
+    setAsking(false); setSaving(true); setError('');
+    try {
+      const { path } = await post<{path: string}>('/api/equip/finish/save', { id: out.id, how, path: s.path });
+      set(prev => ({ ...prev, saved: { ...prev.saved, [out.id]: path } }));
+      if (how === 'replace') { freshThumb(s.path); onReplaced?.(); }
+    } catch (e) {
+      const msg = (e as Error).message;
+      setError(msg.startsWith('finish.') ? t(msg) : msg);
+    } finally { setSaving(false); }
   };
   //#GPT: pair the task number with the unique run token across server restarts.
   const submit = async (op: string, image?: File) => {
@@ -149,7 +170,6 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
                 onClick={() => post('/api/tasks/' + s.job!.id + '/cancel').catch(e => setError(String(e)))}>{tr('cancel')}</Button>}</Group></>}
         </>}
         {r && out && <>
-          <Text size="xs" c="dimmed">{tr('savedCopy')}</Text>
           <Text size="sm" fw={700}>{tr('triangles')} {r.before.toLocaleString()} → {r.after.toLocaleString()}</Text>
           <Text size="xs">{tr(r.guarded ? 'guard' : r.mirrored ? 'mirrorOk' : 'noMirror')}</Text>
           <Text size="xs">{tr('features',r.lines,r.arcs)}{r.details && <><br/>{tr('small',r.caps,r.pits)}</>}</Text>
@@ -177,11 +197,29 @@ export default function EquipmentFinish({ rows, scope }: { rows: MadeRow[]; scop
             ? <Text size="xs" c="teal">{tr('fitReady',out.fit.before,out.fit.after,out.fit.maxMm.toFixed(2))}</Text>
             : out.fitStatus && <Text size="xs" c="dimmed">{tr(out.fitStatus)}</Text>}
           {r.warning && <Alert color="yellow">{tr(r.warning)}</Alert>}
+          {savedTo && <Alert color="teal" p="xs">
+            <Text size="xs" style={{ overflowWrap: 'anywhere' }}>{tr('savedTo', savedTo)}</Text>
+            <Text size="xs" c="dimmed">{tr('savedDrop')}</Text>
+          </Alert>}
+          {!worn && <Button disabled={busy} loading={saving} leftSection={<IconDeviceFloppy size={16}/>} onClick={() => save('beside')}>{tr('save')}</Button>}
+          <Button disabled={busy} loading={saving} variant={worn ? 'filled' : 'light'} onClick={() => setAsking(true)}>{tr(worn ? 'replaceWorn' : 'replace')}</Button>
+          <Text size="xs" c="dimmed">{worn ? tr('wornNote') : tr('saveHelp', leaf(s.path!).replace(/(_improved(_\d+)?)?\.glb$/i, '_improved.glb'))}</Text>
+          <Modal opened={asking} onClose={() => setAsking(false)} centered title={<Text fw={700}>{tr('replaceAsk', leaf(s.path!))}</Text>}>
+            <Stack gap="sm">
+              <Text size="sm">{tr('replaceHelp')}</Text>
+              {worn && <Text size="sm">{tr('wornHelp')}</Text>}
+              <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>{s.path}</Text>
+              <Group justify="flex-end">
+                <Button variant="default" onClick={() => setAsking(false)}>{tr('cancel')}</Button>
+                <Button onClick={() => save('replace')}>{tr(worn ? 'replaceWorn' : 'replace')}</Button>
+              </Group>
+            </Stack>
+          </Modal>
           <Group grow>
-            <Button component="a" download={leaf(s.path!).replace(/\.glb$/i,'_improved.glb')} href={file('result.glb')} leftSection={<IconDownload size={15}/>}>{tr('download')}</Button>
-            <Button component="a" download="armor.zip" href={file('armor.zip')} variant="light">{tr('zip')}</Button>
+            <Button component="a" variant="default" size="xs" download={leaf(s.path!).replace(/\.glb$/i,'_improved.glb')} href={file('result.glb')} leftSection={<IconDownload size={15}/>}>{tr('download')}</Button>
+            <Button component="a" variant="default" size="xs" download="armor.zip" href={file('armor.zip')}>{tr('zip')}</Button>
           </Group>
-          <Button variant="default" leftSection={<IconFolderOpen size={16}/>} onClick={() => post('/api/open',{path:out.folder}).catch(e => setError(String(e)))}>{tr('open')}</Button>
+          <Button variant="subtle" size="xs" leftSection={<IconFolderOpen size={16}/>} onClick={() => post('/api/open',{path: savedTo ? s.path : out.folder}).catch(e => setError(String(e)))}>{tr('open')}</Button>
           {r.tailored ? <>
             <Text size="sm" fw={600}>{tr('paint')} · {tr('islands',r.islands)}</Text>
             <Button component="a" variant="subtle" download="color.png" href={file('color.png')}>{tr('color')}</Button>
