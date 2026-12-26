@@ -1,0 +1,85 @@
+{
+  "id": "2026-12-26_armor-landmarks",
+  "title_ru": "Почему доспех скручивался при ударе?",
+  "title_en": "Why did the breastplate twist during a strike?",
+  "hook_ru": "У героя выросли ноги, а броня стала похожа на поясок.",
+  "status": "partial",
+  "date": "2026-12-26",
+  "tags": [
+    "godot",
+    "armor",
+    "evolution"
+  ],
+  "numbers": [
+    {
+      "what_ru": "Длина задней части набедренника",
+      "before": 192,
+      "after": 291,
+      "unit_ru": "мм",
+      "better": "higher"
+    },
+    {
+      "what_ru": "Изменение расстояния между краями кирасы при ударе",
+      "before": 121.7,
+      "after": 0.0003,
+      "unit_ru": "мм",
+      "better": "lower"
+    }
+  ],
+  "media": [
+    {
+      "file": "img/leg_before.jpg",
+      "kind": "render",
+      "role": "before",
+      "pair": "leg"
+    },
+    {
+      "file": "img/leg_after.jpg",
+      "kind": "render",
+      "role": "after",
+      "pair": "leg"
+    },
+    {
+      "file": "img/turn_before.jpg",
+      "kind": "render",
+      "role": "before",
+      "pair": "turn"
+    },
+    {
+      "file": "img/turn_after.jpg",
+      "kind": "render",
+      "role": "after",
+      "pair": "turn"
+    }
+  ],
+  "models": [
+    {
+      "role": "before",
+      "path": "G:/AiWork/SF3D/Mixamo_results/arm_contact/hero_plate/am3.sf3d"
+    },
+    {
+      "role": "after",
+      "path": "G:/AiWork/SF3D/Mixamo_results/live_tree/Hero_Armor_Fit/alternate/hero.sf3d"
+    }
+  ],
+  "beats": [
+    {
+      "n": 1,
+      "seconds": 8,
+      "say_ru": "От щиколотки до колена, от колена до таза. Так подгоняем длину брони.",
+      "show": [
+        "img/leg_before.jpg",
+        "img/leg_after.jpg"
+      ]
+    },
+    {
+      "n": 2,
+      "seconds": 8,
+      "say_ru": "Кираса поворачивается целиком, низ кольчуги остаётся подвижным.",
+      "show": [
+        "img/turn_before.jpg",
+        "img/turn_after.jpg"
+      ]
+    }
+  ]
+}

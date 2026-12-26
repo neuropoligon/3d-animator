@@ -33,7 +33,7 @@ def block(f):
     return f.read(struct.unpack("<I", f.read(4))[0])
 
 
-# //#GPT: Apply the plated compression after cuff retraction, including shirt vertices.
+# //#GPT: Keep fitted steel shapes intact. Only the legacy leather kit needs the wrist and placket offsets.
 def load_arms(path, *, include_plate=False):
     with path.open("rb") as f:
         assert f.read(9) == b"SF3DTREE1"
@@ -53,7 +53,8 @@ def load_arms(path, *, include_plate=False):
             base = part["offset"]
             ids = slice(base, base + part["count"])
             p = data[ids, :, 0, :3]
-            if slot in ("cuff", "shirt"):
+            fitted = part.get("fitted", False)
+            if slot == "shirt" or (slot == "cuff" and not fitted):
                 cuff = slot == "cuff"
                 wrist = rest[:, 15]
                 along = abs(p[:, :, 0]) - wrist[:, 0]
@@ -64,7 +65,8 @@ def load_arms(path, *, include_plate=False):
                 p[:, :, 1] += (p[:, :, 1] - wrist[:, 1]) * adjust
                 p[:, :, 2] += (p[:, :, 2] - wrist[:, 2] - 0.28 * along) * adjust - 0.28 * retreat
                 p[:, :, 0] -= np.sign(p[:, :, 0]) * retreat
-            fit_shoulder(slot, data[ids], rest)
+            if not fitted or slot not in ("plate", "cuff"):
+                fit_shoulder(slot, data[ids], rest)
             if slot in ("body", "shirt"):
                 for k in range(5):
                     m = data[ids, k, 0, 3] == -2
@@ -81,7 +83,8 @@ def load_arms(path, *, include_plate=False):
                 if slot == "shirt":
                     if flag == 0 and any(code == 8 for code, _ in part["layers"]):
                         tris = tris[~wrist_faces(raw, part["count"], tris - base, rest)]
-                    flag &= ~2
+                    if not fitted:
+                        flag &= ~2
                 if slot != "body" and flag & 31:
                     continue
                 if slot == "plate":
