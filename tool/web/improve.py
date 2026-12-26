@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import model_improve as MI
+import model_sample as MS
 import sf3d_tool as T
 from models import drafts_root
 from tasks import Task
@@ -130,6 +131,7 @@ def original(cat: str, stem: str) -> dict:
     if not bak.exists():
         return {"ok": False, **status(cat, stem)}
     shutil.copy2(bak, d / f"{stem}.glb")
+    MS.undone(c, stem, cfg, d)
     imp = MI.improve_dir(cfg, c, stem)
     for n in ("before.glb", "before_uncut.glb"):
         (imp / n).unlink(missing_ok=True)
@@ -152,6 +154,7 @@ def original(cat: str, stem: str) -> dict:
 def status(cat: str, stem: str) -> dict:
     cfg, d, c = _draft(cat, stem)
     s = MI.status(c, stem, cfg, d)
+    s["sample"] = MS.view(cfg, c, stem)
     if _released(cat):
         s["released"] = _released_state(cfg, d, stem)
     try:   # «Детализация формы (Direct3D-V3)»: optional (WSL + direct3d-install.ps1)
@@ -182,7 +185,11 @@ def _logger(task, lines):
     def say(msg):
         from i18n import t as _t
         key = names.get(msg)
-        if msg.startswith("fit "):
+        if msg.startswith("smp rig "):
+            txt = _t("web.imp_smp_log_rig", msg[8:])
+        elif msg.startswith("smp "):
+            txt = _t("web.imp_smp_log_" + msg[4:])
+        elif msg.startswith("fit "):
             txt = _t("web.imp_log_fit", _t(VIEW_KEY.get(msg[4:], msg[4:])))
         elif msg.startswith("Codex "):
             txt = _t("web.imp_log_codex", _t(VIEW_KEY.get(msg[6:], msg[6:])))
@@ -202,7 +209,9 @@ def run_task(p: dict) -> Task:
         _keep_original(cat, cfg, d, c, stem)
         lines = []
         say = _logger(task, lines)
+        old = _released(cat) and _released_state(cfg, d, stem)["rig_old"]
         r = MI.run(c, stem, cfg, d, opts, log=say)
+        MS.into_rigs(c, stem, cfg, d, say, bool(old))   # (a reference laid on: the ready skeleton follows every change of the colour)
         from i18n import t as _t
         lines.append(_t("web.imp_done", r["seconds"]["total"]))
         task.set_lines(lines)
@@ -522,6 +531,42 @@ def codex_task(p: dict) -> Task:
                 meta={"category": cat, "stem": stem})
 
 
+def sample_task(p: dict) -> Task:
+    """«Draw a reference»: the whole character photographed and redrawn clean, the head apart (model_sample.draw)"""
+    cat, stem = p.get("category") or "", p.get("stem") or ""
+    provider = "openrouter" if p.get("provider") == "openrouter" else "codex"
+    part = p.get("part") if p.get("part") in ("body", "head") else "all"
+
+    def run(task):
+        cfg, d, c = _draft(cat, stem)
+        r = MS.draw(c, stem, cfg, d, provider, p.get("brief") or "", p.get("remark") or "", part, log=_logger(task, []), step=task.set_progress)
+        return {"category": cat, "stem": stem, "sample": r["n"]}
+    return Task("improve_codex", f"{'OpenRouter' if provider == 'openrouter' else 'ChatGPT'} · {stem}", run, gpu=False,
+                meta={"category": cat, "stem": stem, "sample": "draw"})
+
+
+def sample_accept_task(p: dict) -> Task:
+    """the user said yes: the drawing laid on the model and on its ready skeleton (model_sample.accept)"""
+    cat, stem, n = p.get("category") or "", p.get("stem") or "", int(p.get("n") or 0)
+
+    def run(task):
+        cfg, d, c = _draft(cat, stem)
+        old = _released(cat) and _released_state(cfg, d, stem)["rig_old"]
+        _keep_original(cat, cfg, d, c, stem)
+        lines = []
+        r = MS.accept(c, stem, cfg, d, n, log=_logger(task, lines), rig_old=bool(old))
+        from i18n import t as _t
+        lines.append(_t("web.imp_done", r["seconds"]["total"]))
+        task.set_lines(lines)
+        return {"category": cat, "stem": stem, "improved": r}
+    return Task("improve", f"{stem}", run, gpu=False, meta={"category": cat, "stem": stem, "sample": "accept"})
+
+
+def sample_drop(cat: str, stem: str) -> dict:
+    cfg, d, c = _draft(cat, stem)
+    return {**MS.drop(c, stem, cfg, d), **status(cat, stem)}
+
+
 def closeup_task(p: dict) -> Task:
     """a close-up framed in the brush on the model, repainted by an AI (model_improve.codex_closeup)"""
     cat, stem = p.get("category") or "", p.get("stem") or ""
@@ -667,4 +712,5 @@ def undo(cat: str, stem: str) -> dict:
     cfg, d, c = _draft(cat, stem)
     _keep_original(cat, cfg, d, c, stem)
     ok = MI.undo(c, stem, cfg, d)
+    MS.undone(c, stem, cfg, d)
     return {"ok": ok, **status(cat, stem)}

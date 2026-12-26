@@ -16,6 +16,7 @@ import ModelPaint, { type AiFrame, type CloseupSpec, type Stroke3D } from '../co
 import FingerCut, { type Fingers } from '../components/FingerCut';
 import { CAT_KEY, ModelList } from './ModelCheck';
 import { useObjects } from '../objects';
+import { SamplePanel, SampleStage, type SampleOrder, type Samples } from './ImproveSample';
 import './ModelImprove.css';
 import { ZoomImage } from '../components/Zoom';
 
@@ -27,7 +28,7 @@ const VIEW_KEY: Record<ViewName, string> = { front: 'web.imp_front', back: 'web.
 const HEAD_VIEWS = ['head_front', 'head_left', 'head_right', 'head_back'] as const;
 const CU_TASK: Record<string, string> = { fingers: 'web.imp_cu_fingers', toes: 'web.imp_cu_toes', light: 'web.imp_cu_light', dark: 'web.imp_cu_dark', custom: 'web.imp_cu_custom' };
 const LABEL: Record<string, string> = { ...VIEW_KEY, head_front: 'web.imp_head_front', head_left: 'web.imp_head_left', head_right: 'web.imp_head_right', head_back: 'web.imp_head_back' };
-const KIND_KEY: Record<string, string> = { concept: 'web.imp_kind_concept', codex: 'web.imp_kind_codex', upload: 'web.imp_kind_upload' };
+const KIND_KEY: Record<string, string> = { concept: 'web.imp_kind_concept', codex: 'web.imp_kind_codex', upload: 'web.imp_kind_upload', sample: 'web.imp_kind_sample' };
 // the skins laid flat (a character's): the view the pins editor opens, the texts' key (web.imp_<key>, _note, _tip)
 const SKINS = [['skin_head', 'skin'], ['skin_ears', 'ears'], ['skin_torso', 'torso'], ['skin_arms', 'arms'], ['skin_legs', 'legs']] as const;
 type SkinView = typeof SKINS[number][0];
@@ -43,6 +44,7 @@ interface Status {
   // «Детализация формы (Direct3D-V3)»: installed or why not; the dense mesh made last (its relief baked by «relief»)
   d3?: { ok: boolean; why?: string }; detail?: null | { when: string; faces: number; seconds: number; torch_peak_gb?: number; applied?: string };
   detail_undo?: boolean; detail_draft?: boolean;
+  sample?: Samples;   // («Draw a reference»: the proposals and the one laid on the model)
   // «Текстурировать готовую модель» (trellis2.c): installed or why not; the variants made last and the one kept
   rt?: { ok: boolean; why?: string };
   rt_picture?: string | null;   // (the colour variants' own picture, apart from the projected ones)
@@ -63,7 +65,7 @@ export default function ModelImprove({ go, sub }: { go: (r: Route) => void; sub?
   const [sel, setSel] = useState<string | null>(() => localStorage.getItem('sf3d.improve_sel') || localStorage.getItem('sf3d.check_sel'));
   const [st, setSt] = useState<Status | null>(null);
   const [opts, setOpts] = useState<Opts | null>(null);
-  const [look, setLook] = useState<'after' | 'before'>('after');
+  const [look, setLook] = useState<'after' | 'before' | 'sample'>('after');
   const [pinView, setPinView] = useState<ViewName | SkinView | string | null>(null);   // (a head close-up too)
   const [paint, setPaint] = useState<Stroke3D[] | null>(null);   // (the brush on the model: its strokes while open)
   const [fcut, setFcut] = useState(false);   // (the fingers' gaps marked on the model)
@@ -242,6 +244,35 @@ export default function ModelImprove({ go, sub }: { go: (r: Route) => void; sub?
     const r = await post<{ ok: boolean; log?: string }>('/api/models/improve/run', { category: m.category, stem: m.stem, ...opts });
     notifications.show({ color: r.ok ? 'patina' : 'red', message: r.ok ? t('web.imp_queued') : r.log || '' });
   };
+  // «Draw a reference» (ImproveSample.tsx): a new drawing opens on the stage by itself, once it is on the model - the model
+  const smpTask = m && Object.values(liveTasks).find((x) => (x.status === 'queued' || x.status === 'running') && x.meta?.stem === m.stem && x.meta?.category === m.category);
+  const smpBusy = !smpTask ? null : ((smpTask.meta?.sample as 'draw' | 'accept' | undefined) || 'other');
+  const [smpN, setSmpN] = useState<number | null>(null);
+  const smpItems = st?.sample?.items || [];
+  const smpCur = smpItems.find((x) => x.n === smpN) || smpItems[smpItems.length - 1];
+  const smpSeen = useRef<{ sel: string | null; last: number; on: number | null }>({ sel: null, last: 0, on: null });
+  useEffect(() => {
+    if (!st?.sample) return;
+    const last = smpItems[smpItems.length - 1]?.n || 0, on = st.sample.accepted ?? null, was = smpSeen.current;
+    if (was.sel === sel) {
+      if (last > was.last) { setSmpN(last); setPinView(null); setLook('sample'); }
+      else if (on !== was.on) { setLook('after'); setOpts({ ...st.defaults, ...st.options }); }
+    } else setSmpN(null);
+    smpSeen.current = { sel, last, on };
+  }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
+  const smpSend = async (what: string, body: object) => {
+    if (!m) return;
+    await savePending();
+    const r = await post<{ ok: boolean; log?: string }>(`/api/models/improve/${what}`, { category: m.category, stem: m.stem, ...body });
+    notifications.show({ color: r.ok ? 'patina' : 'red', message: r.ok ? t('web.imp_queued') : r.log || '' });
+  };
+  const smpDrop = async () => {
+    if (!m || !window.confirm(t('web.imp_smp_drop_ask'))) return;
+    setPaint(null); setPinView(null); setAlign(null);
+    const r = await post<Status & { ok: boolean }>('/api/models/improve/sample_drop', { category: m.category, stem: m.stem });
+    setSt(r); loadList();
+    notifications.show({ color: r.ok ? 'gray' : 'red', message: t(r.ok ? 'web.imp_smp_dropped' : 'web.imp_nothing_to_undo') });
+  };
   const [heads, setHeads] = useState<string[]>(['head_front']);
   const [headColour, setHeadColour] = useState('concept');   // (the head: the concept's hair and skin colours)
   // the fingers cut apart: the gaps marked on the model, saved, cut (a task), the uncut model back
@@ -263,7 +294,7 @@ export default function ModelImprove({ go, sub }: { go: (r: Route) => void; sub?
   const toStep = (s: string) => { goStep(s); go({ section: 'models', step: 'improve', sub: s }); };
   useEffect(() => {
     if (!sub || !st) return;
-    const s = ({ fingers: 'uv', holes: null, detail: 'run', retex: 'run' } as Record<string, string | null>)[sub] ?? sub;
+    const s = ({ sample: 'pics', fingers: 'uv', holes: null, detail: 'run', retex: 'run' } as Record<string, string | null>)[sub] ?? sub;
     if (s && s !== step) goStep(s);
     const el = () => ({ holes: holesRef, fingers: fingersRef, detail: detailRef, retex: retexRef } as Record<string, typeof stepsRef>)[sub]?.current
       ?? stepsRef.current;
@@ -517,13 +548,15 @@ export default function ModelImprove({ go, sub }: { go: (r: Route) => void; sub?
           onSave={savePaint} onClose={() => setPaint(null)} drop={paintDrop} onAiView={aiView} frames={aiFrames} /> : pinView ? (align ? <PinEditor key={`${sel}/${pinView}`} data={align} onSave={savePins} onMark3d={moveMark3d} pending={pinsUnsaved} tools={skinTools} onClose={() => { setPinView(null); setAlign(null); }} />
           : <div className="stage-wait"><Text c="dimmed" size="sm">{aligning ? t('web.imp_fitting') : ''}</Text></div>) : (
           <>
-            <Viewer3D url={m ? fileUrl(look === 'before' && st?.before ? st.before : m.glb, m.time) : null} empty={t('web.check_empty')} />
+            {look === 'sample' && smpCur ? <SampleStage item={smpCur} />
+              : <Viewer3D url={m ? fileUrl(look === 'before' && st?.before ? st.before : m.glb, m.time) : null} empty={t('web.check_empty')} />}
             <div className="stage-look">
               {m && <Tooltip label={t('web.imp_p3_tip')} multiline w={320}>
                 <Button size="compact-xs" variant="default" leftSection={<IconBrush size={14} />} onClick={openPaint}>
                   {t('web.imp_p3')}{st?.brush3d ? ` · ${st.brush3d}` : ''}</Button></Tooltip>}
-              {st?.can_undo && <SegmentedControl size="xs" value={look} onChange={(x) => setLook(x as any)}
-                data={[{ value: 'after', label: t('web.imp_after') }, { value: 'before', label: t('web.imp_before') }]} />}
+              {(st?.can_undo || smpCur) && <SegmentedControl size="xs" value={look === 'sample' && !smpCur ? 'after' : look} onChange={(x) => setLook(x as any)}
+                data={[...(smpCur ? [{ value: 'sample', label: t('web.imp_smp_look') }] : []), { value: 'after', label: t('web.imp_after') },
+                  ...(st?.can_undo ? [{ value: 'before', label: t('web.imp_before') }] : [])]} />}
             </div>
           </>)}
       </div>
@@ -581,7 +614,14 @@ export default function ModelImprove({ go, sub }: { go: (r: Route) => void; sub?
               </Group>
             </div>}
 
-            {step === 'pics' && <div className="imp-block">
+            {step === 'pics' && show('sample') && <div className="imp-block">
+              {char && st.sample ? <SamplePanel data={st.sample} cur={smpCur} onCur={setSmpN} busy={smpBusy} rigged={!!rel?.rigged && !rel.rig_old}
+                ai={ai} onAi={setAi} aiOk={!aiNow || aiNow.ok} aiModel={prov.find((x) => x.id === 'openrouter')?.model} label={(v) => t(LABEL[v] || v)}
+                onDraw={(o: SampleOrder) => smpSend('sample', { ...o, provider: ai })} onAccept={(n) => smpSend('sample_accept', { n })}
+                onDrop={smpDrop} onLook={() => { setPinView(null); setAlign(null); setLook('sample'); }} />
+                : <Text size="sm" c="dimmed">{t('web.imp_smp_char')}</Text>}
+            </div>}
+            {step === 'pics' && only !== 'sample' && <div className="imp-block">
               <div className="imp-head">{t('web.imp_pictures')}</div>
               <div className="field-note">{t('web.imp_pictures_note')}</div>
               {VIEWS.map((v) => viewRow(v))}
@@ -607,7 +647,7 @@ export default function ModelImprove({ go, sub }: { go: (r: Route) => void; sub?
               {char && !Object.keys(st.pictures).length && <Text size="xs" c="dimmed">{t('web.imp_step_tex_need_pics')}</Text>}
             </div>}
 
-            {step === 'pics' && missing.length > 0 && st.pictures.front && (
+            {step === 'pics' && only !== 'sample' && missing.length > 0 && st.pictures.front && (
               <div className="imp-block">
                 <div className="imp-head">{t('web.imp_codex')}</div>
                 <div className="field-note">{t('web.imp_codex_note')}</div>

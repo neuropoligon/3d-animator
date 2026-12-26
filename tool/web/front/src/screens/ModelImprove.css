@@ -46,3 +46,12 @@
 .brush-src circle, .brush-src line { fill: none; stroke: #ffa94d; stroke-width: 1.6; pointer-events: none; }
 .tone-swatch { display: inline-block; width: 16px; height: 16px; border-radius: 3px; border: 1px solid var(--seam); }
 .ft-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+
+/* «Draw a reference»: the drawing's two halves, small in the panel and large on the stage */
+.smp-thumbs { display: flex; gap: 6px; }
+.smp-thumbs img { flex: 1 1 0; min-width: 0; max-width: 50%; aspect-ratio: 1; object-fit: contain; border: 1px solid var(--seam); border-radius: 4px; background: var(--lift); }
+.smp-stage { position: absolute; inset: 52px 12px 12px; display: flex; gap: 12px; }
+.smp-stage > div { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: center; justify-content: center; }
+.smp-stage img { max-width: 100%; max-height: 100%; width: auto; height: auto; border-radius: 6px; }
+@container (max-width: 780px) { .smp-stage { top: 92px; } }
+@container (max-width: 640px) { .smp-stage { flex-direction: column; } .smp-stage > div { min-height: 0; height: auto; } }

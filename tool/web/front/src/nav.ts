@@ -14,6 +14,7 @@ export const SECTIONS: Section[] = [
     { id: 'improve', key: 'web.step_improve', about: 'web.about_improve', subs: [
       // (the shape first, then the texture's three ways - its pictures by pins, a new one by a picture, the brush -,
       // the run last)
+      { id: 'sample', key: 'web.imp_sub_sample' },
       { id: 'uv', key: 'web.imp_sub_uv' }, { id: 'fingers', key: 'web.imp_sub_fingers' }, { id: 'holes', key: 'web.imp_sub_holes' },
       { id: 'detail', key: 'web.imp_sub_detail' },
       { id: 'pics', key: 'web.imp_sub_pics' }, { id: 'retex', key: 'web.imp_sub_retex' }, { id: 'tex', key: 'web.imp_sub_tex' },

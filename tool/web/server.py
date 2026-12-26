@@ -629,6 +629,23 @@ async def improve_codex(req: Request):
     return {"ok": True, "task": t.summary()}
 
 
+@app.post("/api/models/improve/sample")
+async def improve_sample(req: Request):
+    """«Draw a reference»: a clean drawing of the character, for the user to look at"""
+    return {"ok": True, "task": tasks.submit(IM.sample_task(await req.json())).summary()}
+
+
+@app.post("/api/models/improve/sample_accept")
+async def improve_sample_accept(req: Request):
+    return {"ok": True, "task": tasks.submit(IM.sample_accept_task(await req.json())).summary()}
+
+
+@app.post("/api/models/improve/sample_drop")
+async def improve_sample_drop(req: Request):
+    p = await req.json()
+    return await asyncio.to_thread(IM.sample_drop, p["category"], p["stem"])
+
+
 @app.get("/api/models/improve/align")
 async def improve_align(category: str, stem: str, view: str):
     return await asyncio.to_thread(IM.align, category, stem, view)
