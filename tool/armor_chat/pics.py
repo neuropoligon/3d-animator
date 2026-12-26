@@ -123,6 +123,14 @@ def likeness(ref, view, n=72):
     return float(iou * min(wa / wb, wb / wa) ** 0.5), float(np.nan_to_num(cor))
 
 
+# (a symmetric piece may be drawn from its other side, a view from above with its front any way round)
+TURNS = {"left": ("", "mirror"), "right": ("", "mirror"), "top": ("", 180, 90, 270)}
+
+
+def turned(c, turn):
+    return c if not turn else ImageOps.mirror(c) if turn == "mirror" else c.rotate(turn, expand=True)
+
+
 def align(path, folder, tag, symmetric=True):
     """a reference picture -> [{view, file, iou}] laid over our views (folder/view_<name>.png); [] = just a picture"""
     folder = Path(folder)
@@ -138,17 +146,17 @@ def align(path, folder, tag, symmetric=True):
     pairs = []
     for i, c in enumerate(cuts):
         for v, o in ours.items():
-            for flip in (False, True) if symmetric and v in ("left", "right") else (False,):
-                iou, cor = likeness(ImageOps.mirror(c) if flip else c, o)
+            for turn in TURNS.get(v if symmetric or v == "top" else "", ("",)):
+                iou, cor = likeness(turned(c, turn), o)
                 if iou > 0.7:
-                    pairs.append((iou + 0.6 * cor - 0.02 * flip, i, v, flip, iou))
+                    pairs.append((iou + 0.6 * cor - 0.02 * bool(turn), i, v, turn, iou))
     out, used, seen = [], set(), set()
-    for s, i, v, flip, iou in sorted(pairs, reverse=True):
+    for s, i, v, turn, iou in sorted(pairs, reverse=True):
         if i in used or v in seen:
             continue
         used.add(i)
         seen.add(v)
-        c = ImageOps.mirror(cuts[i]) if flip else cuts[i]
+        c = turned(cuts[i], turn)
         k = 1.5   # (1500 px for the kit's 1000: fine enough to paint with)
         q = ours[v].getbbox()
         s_ = UNIT * k / ours[v].width
@@ -185,7 +193,7 @@ def close_middle(folder, refs, program):
     said, seen = [], {}
     for p in program.get("parts", []):
         v = p.get("view")
-        if p["type"] != "plate" or p["side"] != "both" or v not in ("front", "back", "top") or v not in refs or p.get("around") or any(len(q) == 3 for q in p["outline"]):
+        if p["type"] != "plate" or p.get("cells") or p["side"] != "both" or v not in ("front", "back", "top") or v not in refs or p.get("around") or any(len(q) == 3 for q in p["outline"]):
             continue
         ln = p["outline"]
         near = [abs(x - 500) <= 24 for x, _ in ln]
@@ -212,11 +220,79 @@ def close_middle(folder, refs, program):
     return said
 
 
-def judge(folder, refs, smooth):
+def follow(folder, refs, symmetric=True, inward=60.0, inset=14.0, name="follow.npz"):
+    """follow.npz: how far the smooth base moves in every view so that the plates on it end at the drawing's silhouette.
+    The generator's shape is a little off the drawing (a wider jaw, a longer chin), and plates laid on it are off with it.
+    inward: a piece already worn by a character may not be drawn into its head. inset: the plates' height, 0 for a base that
+    carries the drawing itself"""
+    from scipy.ndimage import distance_transform_edt as edt, gaussian_filter, map_coordinates
+    folder = Path(folder)
+    out, off = {}, {}
+    side = lambda m: edt(m) - edt(~m)   # (inside is positive)
+    k = 4
+    for v, f in refs.items():
+        y, own = luma(folder / f), luma(folder / f"first_view_{v}.png")
+        goal, now = ~np.isnan(y), ~np.isnan(own)
+        # (a plate stands over the base by its height; a dark neck has none)
+        lit = gaussian_filter(np.where(goal, np.nan_to_num(y), 0.0), 14) / np.maximum(gaussian_filter(goal.astype(float), 14), 0.05)
+        room = gaussian_filter(np.where(lit > 1.15 * np.nanmedian(y) * 0.6, inset, min(3.0, inset)), 10)
+        g = gaussian_filter(side(goal), 2)
+        s = gaussian_filter(side(now), 2)
+        gy, gx = np.gradient(g)
+        sy, sx = np.gradient(s)
+        p = np.argwhere(now & (np.abs(s) < 1.0))[::5][:, ::-1].astype(float)
+        at = lambda a, q: map_coordinates(a, [q[:, 1], q[:, 0]], order=1, mode="nearest")
+        n0 = np.stack([at(sx, p), at(sy, p)], 1)
+        n0 /= np.linalg.norm(n0, axis=1, keepdims=True) + 1e-9
+        q, field = p.copy(), np.zeros((UNIT // k, UNIT // k, 2))
+        for _ in range(4):
+            d = at(g, q) - at(room, q)
+            n = np.stack([at(gx, q), at(gy, q)], 1)
+            n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+            step = -d[:, None] * n
+            total = q + step - p
+            # (what the drawing does not show, a neck behind a chin, stays where it is)
+            ok = ((n * n0).sum(1) > 0.6) & (np.linalg.norm(total, axis=1) < 60)
+            w, m = np.zeros(field.shape[:2]), np.zeros_like(field)
+            c = np.clip((p / k).astype(int), 0, UNIT // k - 1)
+            np.add.at(w, (c[ok, 1], c[ok, 0]), 1.0)
+            np.add.at(m, (c[ok, 1], c[ok, 0]), step[ok])
+            blur = lambda a, r: gaussian_filter(a, r / k, truncate=5)
+            near, far = blur(w, 22), blur(w, 75)
+            add = np.stack([(blur(m[..., i], 22) * 3 + blur(m[..., i], 75)) / (near * 3 + far + 1e-5) for i in (0, 1)], -1)
+            if symmetric and v in ("front", "back", "top"):
+                add = (add + add[:, ::-1] * [-1, 1]) / 2
+            field += add
+            q = p + np.stack([at(field[..., i], p / k) for i in (0, 1)], 1)
+        # (no farther into the piece than allowed)
+        n = np.stack([a[::k, ::k] for a in (sx, sy)], -1)
+        n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9
+        deep = (field * n).sum(-1)
+        field -= np.maximum(deep - inward, 0)[..., None] * n
+        out[v] = field.astype(np.float32)
+        off[v] = [round(float(np.median(np.abs(at(g, z)[ok] - at(room, z)[ok]))), 1) for z in (p, q)]
+    np.savez(folder / name, **out)
+    return off
+
+
+def inside(folder, view, box):
+    """the drawing's cells in a box, in words"""
+    import cells
+    z = cells.load(folder, view)
+    if not z:
+        return ""
+    k = cells.K
+    got = np.bincount(z["w"][round(box[1] * k):round(box[3] * k), round(box[0] * k):round(box[2] * k)].ravel())
+    all_ = np.bincount(z["w"].ravel())
+    ids = [i for i in np.argsort(-got) if i and got[i] > 500 and got[i] > 0.3 * all_[i]][:4]
+    return f" (cells {', '.join(map(str, ids))})" if ids else ""
+
+
+def judge(folder, refs, base):
     """the build against the drawing, by measure: plates still missing, parts past the silhouette
     -> (words, {view: [boxes of bare places]})"""
     from scipy import ndimage
-    said, boxes = [], {}
+    said, boxes, smooth = [], {}, base == "smooth"   # (a carved base has the drawing's plates on it: nothing is bare)
     if not refs or not (folder / "cover.npz").exists():
         return said, boxes
     cover = np.load(folder / "cover.npz")
@@ -242,13 +318,14 @@ def judge(folder, refs, smooth):
                     box = [s[1].start * k, s[0].start * k, s[1].stop * k, s[0].stop * k]
                     bare.append((m * k * k, v, box))
         # (the drawing's proportions are a little off the piece's: past the silhouette is past both)
-        off = ndimage.distance_transform_edt(np.isnan(y) & np.isnan(luma(folder / f"first_view_{v}.png")))
+        bent = base in ("smooth", "drawn") and (folder / "follow.npz").exists()   # (the base was taken to the drawing's silhouette: nothing else counts)
+        off = ndimage.distance_transform_edt(np.isnan(y) if bent else np.isnan(y) & np.isnan(luma(folder / f"first_view_{v}.png")))
         for name, line in rims.get(v, []):
             d = [off[min(max(q[1], 0), UNIT - 1), min(max(q[0], 0), UNIT - 1)] for q in line]
-            if max(d) > 26 and v != "top" and max(d) > past.get(name, (0,))[0]:
+            if max(d) > (16 if bent else 26) and v != "top" and max(d) > past.get(name, (0,))[0]:
                 past[name] = (max(d), v)
     for m, v, box in sorted(bare, reverse=True)[:8]:
-        said.append(f"NOTHING IS BUILT in the {v} view between x {box[0]}-{box[2]} and y {box[1]}-{box[3]}, the bare dark base shows there like a hole, but the drawing is lit: if it has a plate there, add it (red boxes in the picture); a soft neck or a recess stays bare")
+        said.append(f"NOTHING IS BUILT in the {v} view between x {box[0]}-{box[2]} and y {box[1]}-{box[3]}{inside(folder, v, box)}, the bare dark base shows there like a hole, but the drawing is lit: if it has a plate there, add it (red boxes in the picture); a soft neck or a recess stays bare")
         boxes.setdefault(v, []).append(box)
     for name, (d, v) in sorted(past.items(), key=lambda q: -q[1][0])[:6]:
         said.append(f"{name} stands {round(d)} units out past the drawing's silhouette in the {v} view: make it lower or smaller")
@@ -315,7 +392,13 @@ def glance(folder, out, size=420):
     row([flat(Image.open(folder / f"view_{v}.png"), size) for v in views], 4).save(out, quality=88)
 
 
-def model_sheet(folder, out, size=760):
-    """front, side and back on one flat dark picture: what a clean reference is drawn from"""
+def model_sheet(folder, out, top=False, size=760):
+    """front, side and back on one flat dark picture: what a clean reference is drawn from. With the top: two rows of two"""
     folder = Path(folder)
-    row([flat(Image.open(folder / f"view_{v}.png"), size, (21, 25, 33)) for v in ("front", "left", "back")], 0).save(out)
+    t = [flat(Image.open(folder / f"view_{v}.png"), size, (21, 25, 33)) for v in ("front", "left", "back", "top")[:4 if top else 3]]
+    if not top:
+        return row(t, 0).save(out)
+    o = Image.new("RGB", (2 * size, 2 * size))
+    for i, q in enumerate(t):
+        o.paste(q, (i % 2 * size, i // 2 * size))
+    o.save(out)

@@ -204,7 +204,8 @@ def _codex_models():
     return [m for m in order if m not in _codex_refused] or order
 
 
-def _codex_run(prompt, images, out_dir, timeout=900):
+def _codex_run(prompt, images, out_dir, timeout=900, session=None):
+    """session: a list that gets the id of Codex's session (its folder in generated_images)"""
     exe = codex_exe()
     if not exe:
         raise RuntimeError(_t("ref.codex_cli_not_found_install_it_and"))
@@ -223,6 +224,8 @@ def _codex_run(prompt, images, out_dir, timeout=900):
         text = last.read_text(encoding="utf-8", errors="replace").strip() if last.exists() else ""
         last.unlink(missing_ok=True)
         said = (r.stderr or "") + (r.stdout or "")
+        if session is not None:
+            session[:] = re.findall(r"^session id: ([0-9a-f-]{36})\s*$", said, re.M)[:1]
         if r.returncode == 0 or text or not ("model_not_found" in said or "model is not supported" in said):
             break
         _codex_refused.add(model)   # (refused at once, nothing spent: the next one)
@@ -239,7 +242,13 @@ def codex_image(prompt, images, out_png, timeout=900):
     full = (f"Generate ONE image with your image generation tool and save it as the PNG file \"{out_png}\". "
             "Do not write or run any other code and do not change any other files. "
             "When done, reply with the full path of the saved file only.\n\n" + prompt)
-    _codex_run(full, images, out_png.parent, timeout)
+    session = []
+    _codex_run(full, images, out_png.parent, timeout, session)
+    if session and not out_png.exists():   # (now and then it draws the picture and does not copy it)
+        made = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "generated_images" / session[0]
+        made = sorted(made.glob("*.png"), key=lambda p: p.stat().st_mtime)
+        if made:
+            shutil.copyfile(made[-1], out_png)
     if not out_png.exists() or out_png.stat().st_size < 1000:
         raise RuntimeError(_t("ref.codex_did_not_save_a_picture_the"))
     return out_png

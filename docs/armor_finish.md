@@ -16,16 +16,24 @@
 
 ## Помощник
 
-Вкладка **Помощник** правит вещь по вашим словам и картинкам. Он строит ровные пластины в Blender там, где у модели из Tripo всё оплыло.
+Вкладка **Помощник** правит вещь по вашим словам и картинкам. С рисунком он вырезает его линии прямо на готовой модели, без рисунка строит ровные пластины в Blender там, где у модели из Tripo всё оплыло.
 
 1. Выберите модель и откройте **Помощник**. Если сейчас открыта улучшенная версия, работа начнётся с неё.
-2. Напишите, что исправить. Картинки можно приложить кнопкой, перетащить или вставить через Ctrl+V. Лист с видами вещи спереди, сбоку и сзади на ровном фоне накладывается на модель, и линии пластин берутся прямо с него. Остальные картинки помощник видит как пояснение.
-3. Рисунка нет? Отметьте **Сначала нарисовать чистый образец**: Codex перерисует вашу вещь с трёх сторон, а пластины построятся по рисунку.
+2. Напишите, что исправить. Картинки можно приложить кнопкой, перетащить или вставить через Ctrl+V. Лист с видами вещи спереди, сбоку, сзади и, для шлема, сверху на ровном фоне накладывается на модель и вырезается на ней. Остальные картинки помощник видит как пояснение.
+3. Рисунка нет? Отметьте **Сначала нарисовать чистый образец**: Codex перерисует вашу вещь со всех сторон, шлем ещё и сверху, и рисунок вырежется на модели. Если вы приложили свой рисунок, главным остаётся он: Codex дорисует в том же стиле только недостающие виды.
 4. Выберите, кто работает. **Claude** и **Codex** тратят лимит вашей подписки, программа должна быть установлена и войти в аккаунт (`claude auth login`, `codex login`). **OpenRouter** оплачивается за каждый проход, нужен ключ в настройках и модель, которая видит картинки.
 5. **Проходов** — сколько раз помощник смотрит на свой результат и правит его.
 6. Готовая версия получает развёртку, карты цвета, металла и нормалей, веса скелета и новую маску тела. Её можно сохранить кнопками ниже, перерисовать через Codex или написать следующую правку. **Вернуться к ней** возвращает к любой прошлой версии.
 
-Каждую сборку приложение проверяет само. Пластины, налезшие друг на друга, раздвигаются с ровным зазором, вторая копия той же пластины убирается. Две половинки со щелью посередине соединяются, если на рисунке щели нет. Помощнику показываются места, где по рисунку пластина есть, а на модели её нет, и детали, которые торчат за силуэт. Если рисунок сбоку отличается от модели пропорциями, силуэт остаётся модельным: вещь уже подогнана к персонажу.
+Каждую сборку приложение проверяет само. Пластины, налезшие друг на друга, раздвигаются с ровным зазором, вторая копия той же пластины убирается. Две половинки со щелью посередине соединяются, если на рисунке щели нет. Помощнику показываются места, где по рисунку пластина есть, а на модели её нет, и детали, которые торчат за силуэт. Силуэт отдельной модели идёт за рисунком. У вещи, надетой на персонажа, он почти не меняется: она уже подогнана к телу.
+
+**Лепка по рисунку.** Когда рисунок лёг на виды модели, приложение само, без ИИ, переносит на неё его линии: силуэт, грани, сгибы, щели между пластинами и цвет. Форма между линиями выравнивается. ИИ после этого сверяет результат с рисунком и добавляет только то, что выступает: коробку, антенну, болт. Каждое место берётся с того вида, который смотрит на него прямее. Чего рисунок не показывает, например макушку без вида сверху, остаётся от модели, а цвет подгоняется под тон рисунка. Поэтому вид сверху на листе полезен.
+
+**Дефект или задумка.** Смятый край модели приложение отличает от задуманного по рисунку. Если на рисунке левая и правая стороны одинаковы, а у модели одна сторона заметно корявее, вырезается ровная половина и отражается на другую. Если знак или деталь нарисованы только с одной стороны, вещь остаётся несимметричной. Когда рисует Codex, его просят исправить явный брак генератора: смятый или рваный край, погнутый угол, оплывшую заклёпку. Заметили брак сами, напишите о нём в сообщении.
+
+**Рог, кожа, ткань** сохраняют свою округлую форму. Если кольца на рисунке сбоку и сзади не сходятся, остаётся узор самой модели: он идёт вокруг рога непрерывно, а с рисунка берётся только тон.
+
+Лепка занимает около минуты, готовая модель получает до 14 тысяч треугольников.
 
 Помощник не запускает код: он отвечает списком деталей (пластина, полоса, круглая деталь, заклёпки), а строит их приложение. Исходный файл не меняется. Проверка в движениях для таких версий не проводится, посмотрите вещь в примерочной. Требования к GLB те же, что у обработки. Разговоры лежат в рабочей папке приложения, в подкаталоге armor_chat, и через две недели без изменений уходят в Корзину.
 
@@ -45,11 +53,19 @@ For rigged items selected from a character's wardrobe, the final geometry trigge
 
 ### Assistant
 
-The **Assistant** tab corrects a piece from your words and pictures: it builds clean plates in Blender where the generated model is melted. Write what to correct and attach, drop or paste pictures. A sheet with the front, side and back on a flat background is laid over the model, and plate lines are read straight off it; other pictures are shown as they are. With no drawing, tick **Draw a clean reference first** and Codex redraws your piece from three sides.
+The **Assistant** tab corrects a piece from your words and pictures: with a drawing it carves the drawing's lines into the ready model, without one it builds clean plates in Blender where the generated model is melted. Write what to correct and attach, drop or paste pictures. A sheet with the front, side, back and, for a helmet, the top on a flat background is laid over the model and carved into it; other pictures are shown as they are. With no drawing, tick **Draw a clean reference first** and Codex redraws your piece from every side, a helmet from above too. If you attached a drawing of your own, it stays the main one: Codex adds only the missing views in the same style.
 
 Choose who works. **Claude** and **Codex** spend your subscription's limit; the program must be installed and signed in (`claude auth login`, `codex login`). **OpenRouter** is paid by the pass and needs a key in the settings and a model that reads pictures. **Passes** is how many times the assistant looks at its result and corrects it.
 
-A finished version gets an unwrap, color, metal and normal maps, the rig's weights and a new body mask. Save it, repaint it, write the next correction or go back to an earlier version. The app checks every build itself. Plates that lie over one another are parted to an even gap and a second copy of a plate is dropped. Two halves with a slot between them are joined where the drawing shows no gap. The assistant is shown the places where the drawing has a plate and the model has none, and parts that stand out past the silhouette. Where the drawing's proportions differ from the model's, the model's silhouette stays: the piece is already fitted to the character.
+A finished version gets an unwrap, color, metal and normal maps, the rig's weights and a new body mask. Save it, repaint it, write the next correction or go back to an earlier version. The app checks every build itself. Plates that lie over one another are parted to an even gap and a second copy of a plate is dropped. Two halves with a slot between them are joined where the drawing shows no gap. The assistant is shown the places where the drawing has a plate and the model has none, and parts that stand out past the silhouette. The silhouette of a model on its own follows the drawing. A piece worn by a character nearly keeps its own: it is already fitted to the body.
+
+**Carving by the drawing.** Once a drawing lies over the model's views, the app itself, without an AI, takes its lines onto the model: the silhouette, facets, folds, the gaps between plates and the colors. The surface between the lines is evened. The AI then checks the result against the drawing and adds only what stands out: a box, an antenna, a bolt. Every place follows the view that looks at it most squarely. What no drawing shows, such as a crown without a top view, stays as the model has it, toned to the drawing, so a top view on the sheet helps.
+
+**A defect or the design.** The app tells a crumpled edge from an intended one by the drawing. If the drawing is the same on the left and the right while one side of the model is clearly rougher, the even half is carved and mirrored to the other side. If a badge or a part is drawn on one side only, the piece stays asymmetric. When Codex draws, it is asked to repair the generator's plain faults: a crumpled or torn rim, a bent corner, a melted rivet. If you see a fault yourself, name it in your message.
+
+**Horn, leather and cloth** keep their own round shape. If the rings drawn from the side and from the back do not meet, the model's own pattern stays, since it runs all the way round the horn, and only the tone comes from the drawing.
+
+Carving takes about a minute; the finished model has up to 14,000 triangles.
 
 The assistant runs no code: it answers with a list of parts (plate, strip, turned piece, rivets) and the app builds them. The source file is not changed. These versions are not checked in motion: look at them in the fitting room. The GLB requirements are the same as above. Talks are kept in the armor_chat working folder and go to the Recycle Bin after two weeks without changes.
 

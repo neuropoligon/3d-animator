@@ -63,6 +63,24 @@ class Answers(unittest.TestCase):
         prog, bad = P.merge(None, {"base": "smooth", "base_material": "steel", "materials": STEEL})
         self.assertEqual((prog["base"], bad), ("smooth", []))
 
+    def test_a_carved_base_is_only_for_a_piece_with_a_drawing(self):
+        prog, bad = P.merge(None, {"base": "drawn"})
+        self.assertEqual((prog["base"], len(bad)), ("keep", 1))
+        carved = {**P.EMPTY, "base": "drawn", "drawing": 2}
+        prog, bad = P.merge(carved, {"done": True})   # (the usual right answer: nothing to add)
+        self.assertEqual((prog["base"], prog["drawing"], prog["parts"], bad), ("drawn", 2, [], []))
+        prog, bad = P.merge(carved, {"materials": STEEL, "set": [PLATE], "drawing": 7})   # (which drawing it is is not the AI's to say)
+        self.assertEqual((prog["base"], prog["drawing"], len(prog["parts"]), bad), ("drawn", 2, 1, []))
+        prog, _ = P.merge(P.merge(carved, {"base": "keep"})[0], {"base": "drawn"})   # (away from it and back)
+        self.assertEqual((prog["base"], prog["drawing"]), ("drawn", 2))
+
+    def test_cells_stand_in_for_an_outline(self):
+        plate = {"id": "p", "type": "plate", "material": "steel"}
+        prog, bad = P.merge(None, {"materials": STEEL, "set": [{**plate, "view": "front", "cells": [3, 4]}, {**plate, "id": "q", "cells": {"front": [1], "left": [7, 8]}}]})
+        self.assertEqual(([p["cells"] for p in prog["parts"]], bad), ([[3, 4], {"front": [1], "left": [7, 8]}], []))
+        _, bad = P.merge(None, {"materials": STEEL, "set": [{**plate, "view": "front", "cells": ["a"]}, {**plate, "view": "front", "cells": [True]}, {**plate, "cells": {"behind": [1]}}]})
+        self.assertEqual(len(bad), 3)
+
     def test_details_come_after_the_parts_they_lie_on(self):
         a, b, c = {**PLATE, "id": "a", "on": "b"}, {**PLATE, "id": "b", "on": "c"}, {**PLATE, "id": "c"}
         prog, bad = P.merge(None, {"materials": STEEL, "set": [a, b, c]})

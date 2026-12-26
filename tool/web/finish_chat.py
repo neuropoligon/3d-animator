@@ -5,6 +5,7 @@ OpenRouter) answers with a program of parts, Blender builds it, the AI looks at 
         session.json           what was said, the program, the versions
         source.glb base.npz    the piece as the talk took it (tool/armor_chat/pack.py)
         view_*.png clay_*.png  the piece now; ref_*.png the user's drawing laid over the same grid
+        drawn_<n>/             the piece carved by the n-th drawing (tool/armor_chat/carve.py)
     work/armor_finish/<id>/    every finished version: an ordinary run of the step, so the preview, saving beside the model
                                or in its place and repainting work as for any improvement
 
@@ -29,12 +30,16 @@ from finish_lang import label
 ROOT = Path(__file__).resolve().parents[1] / "armor_chat"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+import carve as carving  # noqa: E402
+import cells  # noqa: E402
 import engines  # noqa: E402
+import pics  # noqa: E402
 import program as PG  # noqa: E402
 
 PASSES = (1, 6)
 PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 KEEP_DAYS = 14
+BODIES = ("smooth", "drawn")   # (bases that differ from the piece as it came)
 _write = threading.Lock()
 
 
@@ -69,17 +74,26 @@ def history(s, most=14):
 
 def question(s, first, report, wrong, last_pass):
     prog = {k: v for k, v in s["program"].items() if v}
+    if prog.get("parts"):   # (what was read off the drawing by the cells' numbers is not repeated)
+        prog["parts"] = [{k: v for k, v in p.items() if k not in (("outline", "folds", "soft", "inset", "views", "lifts") if p.get("cells") else ("inset",))} for p in prog["parts"]]
     out = ["# The piece\n" + f"{s['kind']}; " + ("symmetric: describe the piece's own left, the twin is made by itself."
                                                 if s["symmetric"] else "NOT symmetric: every part is built as given, once.")]
     out.append("# The talk\n" + history(s))
-    out.append("# The program so far\n" + (json.dumps(prog, ensure_ascii=False, separators=(",", ":")) if prog.get("parts") or prog.get("shape") or prog.get("base") == "smooth"
+    out.append("# The program so far\n" + (json.dumps(prog, ensure_ascii=False, separators=(",", ":")) if prog.get("parts") or prog.get("shape") or prog.get("base") in BODIES
                                           else "empty: the piece is as the generator made it"))
+    if s["refs"] and s["program"].get("base") != "drawn":
+        out.append("# The drawing's cells\nNumbered in the close-ups of the " + ", ".join(s["refs"]) + " view" + "s" * (len(s["refs"]) > 1) + "."
+                   + ("\n" + "\n".join(s["rounds"]) if s.get("rounds") else ""))
     if report:
         out.append(f"# The last build\n{report['triangles']} triangles, {len(report['built'])} parts built."
                    + ("\nTo correct:\n- " + "\n- ".join([*wrong, *report["notes"]][:40]) if wrong or report["notes"] else "\nEvery part was built."))
     elif wrong:
         out.append("# Your last answer\n- " + "\n- ".join(wrong[:20]))
-    if first:
+    if s["program"].get("base") == "drawn" and not prog.get("parts"):
+        out.append("The program has just carved the piece by the drawing; the pictures show it so. Do what the user's last message asks beyond that. "
+                   "If it is only to follow the drawing, look whether something that stands out from the body is flat or torn in the clay, and leave the rest alone: "
+                   "no parts and \"done\": true is a good answer. In \"say\" tell the user what now follows the drawing and what still differs. Answer with the JSON object only.")
+    elif first:
         out.append("Do what the user's last message asks. Answer with the JSON object only.")
     else:
         out.append("Compare the piece now with the drawing" + (" and with what the user asked" if s["refs"] else ": there is no drawing, so with what the user asked")
@@ -120,13 +134,28 @@ def mount(app, tasks, Task, allowed, FA):
     def pack(t, folder, what):
         FA.execute(t, folder, [sys.executable, "-I", "-u", str(ROOT / "pack.py"), what, str(folder)])
 
+    def carve(t, folder, s):
+        """the piece carved by the drawing, the talk's program from now on; False: it did not come out, plates it is"""
+        n = 1 + max([int(p.name[6:]) for p in folder.glob("drawn_*") if p.is_dir() and p.name[6:].isdigit()], default=0)
+        try:
+            if not (folder / "hull.npz").is_file():   # (a talk from before there was carving)
+                kit(t, folder, "views")
+            FA.execute(t, folder, [sys.executable, "-u", str(ROOT / "carve.py"), str(folder), f"drawn_{n}"])
+        except Exception as e:
+            t.check()
+            print("armor_chat: the drawing is not carved in:", repr(e)[:300], flush=True)
+            return False
+        s["program"] = {**PG.EMPTY, "base": "drawn", "drawing": n, "symmetric": s["symmetric"]}
+        (folder / "program.json").write_text(json.dumps(s["program"]), encoding="utf-8")
+        return True
+
     def pictures(s, folder, boxes=None):
-        import pics
-        return pics.sheet(folder, s["refs"], bool(s["program"].get("parts") or s["program"].get("shape") or s["program"].get("base") == "smooth"), boxes) + [("a picture from the user, not laid over the grid", folder / f) for f in s["loose"][-3:]]
+        built = bool(s["program"].get("parts") or s["program"].get("shape") or s["program"].get("base") in BODIES)
+        close = [q for v in s["refs"] for q in cells.tiles(folder, s["refs"], v, built)] if s["program"].get("base") != "drawn" else []
+        return pics.sheet(folder, s["refs"], built, boxes) + close + [("a picture from the user, not laid over the grid", folder / f) for f in s["loose"][-3:]]
 
     def take(s, folder, files):
         """the user's pictures: laid over our views when they show the piece's views on a flat background"""
-        import pics
         laid = 0
         for f in files:
             tag = Path(f).stem
@@ -137,6 +166,10 @@ def mount(app, tasks, Task, allowed, FA):
                 got = []
             for g in got:
                 s["refs"][g["view"]] = g["file"]
+                for p in s["program"].get("parts", []):   # (the numbers were those of the drawing before)
+                    if g["view"] in (p["cells"] if isinstance(p.get("cells"), dict) else (p.get("view"),)):
+                        p.pop("cells", None)
+                (folder / f"cells_{g['view']}.npz").unlink(missing_ok=True)
             if got:
                 laid += 1
             else:
@@ -145,20 +178,30 @@ def mount(app, tasks, Task, allowed, FA):
         return laid
 
     def draw(t, s, folder):
-        """a clean drawing of the piece by Codex, from our own renders of it"""
-        import pics
+        """a clean drawing of the piece by Codex, from our own renders of it and the user's pictures"""
         import refgen
         own, n = folder / "_sheet.png", sum(m.get("drawn", 0) for m in s["messages"]) + 1
-        pics.model_sheet(folder, own)
+        top = carving.closed_above(folder)
+        pics.model_sheet(folder, own, top)
         out = folder / f"drawn_{n}.png"
         wish = "\n".join(m["text"] for m in s["messages"] if m["who"] == "you")[-1500:]
+        theirs = [folder / p for m in s["messages"] if m["who"] == "you" for p in m.get("pics", []) if (folder / p).is_file()][-2:]
         refgen.codex_image(
-            "The attached picture shows one piece of game equipment three times: from the front, from its left side, from the back. "
-            "Redraw the same sheet as a clean hard-surface concept: the same three views in the same places, the same size, "
+            f"The {'first ' if theirs else ''}attached picture shows one piece of game equipment "
+            + ("four times: from the front (top left), from its left side (top right), from the back (bottom left) and from straight "
+               "above with its front towards the bottom edge (bottom right). Redraw the same sheet as a clean hard-surface concept: "
+               "the same four views" if top else "three times: from the front, from its left side, from the back. "
+               "Redraw the same sheet as a clean hard-surface concept: the same three views")
+            + " in the same places, all of them showing the same details, the same size, "
             "silhouette, proportions, plates, openings and colours on the same flat dark background. Every plate gets straight or evenly curved crisp "
             "edges with a thin worn bevel, flat even surfaces, clean dark gaps between plates, and small details drawn sharply. No dents, "
-            "no melted shapes, no new parts, no text, no shadows on the background."
-            + (f"\nWhat the user wants: {wish}" if wish else ""), [own], out)
+            "no melted shapes, no new parts, no text, no shadows on the background. The model came out of a generator, so it has defects "
+            "that are not the design: a crumpled, torn or sagging rim, a bent corner, a rivet melted or missing in a row, a place that differs "
+            "from its twin on the other side. Repair them: the left and the right side are the same unless they are clearly meant to differ."
+            + ("\nThe other attached pictures are the user's. Where they show the piece drawn anew, that is the design: keep exactly its "
+               "plates, lines, details and colours in every view, and work out the views it does not show so that they fit it. Where they are "
+               "screenshots of the piece with marks, the marked places are what to put right (do not draw the marks)." if theirs else "")
+            + (f"\nWhat the user wants: {wish}" if wish else ""), [own, *theirs], out)
         return out.name
 
     def finish(t, s, folder, a):
@@ -201,22 +244,41 @@ def mount(app, tasks, Task, allowed, FA):
             name = draw(t, s, folder)
             t.check()
             say(folder, s, "app", label("aiDrawn"), pics=[name], drawn=1)
-            files = [*files, name]
+            files = [name, *files]
+        mine = {v: f for v, f in s["refs"].items() if not f.startswith("ref_drawn_")}
         if files:
             for f in folder.glob("first_view_*.png"):
                 shutil.copyfile(f, folder / f.name[6:])
             laid = take(s, folder, files)
+            if wants_drawing:   # (the user's own views stay the main ones, Codex adds those that are missing)
+                s["refs"].update({v: f for v, f in mine.items() if s["refs"].get(v, "").startswith("ref_drawn_")})
+                store(folder, s)
             if laid:
                 say(folder, s, "app", label("aiLaid"))
             if s["program"].get("parts") or s["program"].get("shape"):   # (the views again show the piece as it is now)
                 kit(t, folder, "build", 0.04, 0.06)
-        system = (ROOT / "rules.md").read_text(encoding="utf-8")
-        import pics
         report, wrong, built, cost, dud, boxes = None, [], False, 0.0, 0, {}
-        step = 0.76 / passes
+        if s["refs"] and not all((folder / f"cells_{v}.npz").is_file() for v in s["refs"]):
+            stage(t, folder, s, label("aiCarves"))
+            worn = json.loads((folder / "piece.json").read_text(encoding="utf-8")).get("rigged")
+            cells.make(folder, s["refs"], s["symmetric"])
+            pics.follow(folder, s["refs"], s["symmetric"], 12.0 if worn else 60.0)
+            s["rounds"] = cells.words(folder, s["refs"])
+            t.set_progress(0.06)
+            if carve(t, folder, s):
+                report = kit(t, folder, "build", 0.12, 0.2)
+                built = True
+                shot = f"shot_{len(s['messages'])}.jpg"
+                pics.glance(folder, folder / shot)
+                bare = "top" not in s["refs"] and carving.closed_above(folder)
+                say(folder, s, "app", label("aiCarved") + (" " + label("aiNoTop") if bare else ""), pics=[shot])
+            store(folder, s)
+        system = (ROOT / "rules.md").read_text(encoding="utf-8")
+        start = 0.2 if built else 0.08
+        step = (0.84 - start) / passes
         n = 0
         while n < passes:
-            a = 0.08 + step * n
+            a = start + step * n
             t.set_progress(a)
             stage(t, folder, s, label("aiLooks").format(n + 1, passes))
             text, more = engines.ask(engine, system, question(s, n == 0, report, wrong, n == passes - 1), pictures(s, folder, boxes), folder, model)
@@ -238,11 +300,12 @@ def mount(app, tasks, Task, allowed, FA):
             words = str(got.get("say") or "").strip()[:1500]
             if changed:
                 wrong += pics.close_middle(folder, s["refs"], s["program"])
+                wrong += cells.apply(folder, s["refs"], s["program"], s["symmetric"])
                 stage(t, folder, s, label("aiBuilds").format(n + 1, passes))
                 (folder / "program.json").write_text(json.dumps(s["program"], ensure_ascii=False), encoding="utf-8")
                 report = kit(t, folder, "build", a + step * 0.7, a + step)
                 built = True
-                missing, boxes = pics.judge(folder, s["refs"], s["program"].get("base") == "smooth")
+                missing, boxes = pics.judge(folder, s["refs"], s["program"].get("base"))
                 wrong += missing
                 shot = f"shot_{len(s['messages'])}.jpg"
                 pics.glance(folder, folder / shot)

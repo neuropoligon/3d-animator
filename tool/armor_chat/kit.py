@@ -16,11 +16,13 @@ import sys
 from collections import deque
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import delaunay_2d_cdt
+from mathutils.kdtree import KDTree
 
 SIZE = 1000
 # view -> (towards the camera, the picture's right, its up)
@@ -171,6 +173,18 @@ def plainer(poly, tol):
     return [q for i, q in enumerate(out) if np.linalg.norm(q - out[i - 1]) > 3.0]
 
 
+def line_plain(p, tol):
+    """an open line without the points that lie within tol of it (its first and last points stay)"""
+    p = np.asarray(p, float)
+    if len(p) < 3:
+        return list(p)
+    u = p[-1] - p[0]
+    ln = np.linalg.norm(u)
+    d = np.abs(u[0] * (p[:, 1] - p[0, 1]) - u[1] * (p[:, 0] - p[0, 0])) / ln if ln > 1 else np.linalg.norm(p - p[0], axis=1)
+    i = int(d.argmax())
+    return [p[0], p[-1]] if d[i] <= tol else line_plain(p[:i + 1], tol)[:-1] + line_plain(p[i:], tol)
+
+
 def soften(pts, closed=True, corner=38):
     """a line through points: gentle turns become a curve, corners stay (Hermite, the corner's end straight)"""
     p = [np.array(q, float) for q in pts]
@@ -205,6 +219,40 @@ def soften(pts, closed=True, corner=38):
     if not closed:
         out.append(p[-1])
     return out
+
+
+def zero_line(sd):
+    """the line round the biggest area above zero of a grid of numbers -> (n,2) x, y in grid steps"""
+    s = np.pad(np.asarray(sd, float), 1, constant_values=-1.0)
+    s = np.where(s == 0, 1e-9, s)
+    pos, link = s > 0, {}
+    some = pos[:-1, :-1].astype(int) + pos[:-1, 1:] + pos[1:, 1:] + pos[1:, :-1]
+    for i, j in np.argwhere((some > 0) & (some < 4)):
+        a, b, c, d = pos[i, j], pos[i, j + 1], pos[i + 1, j + 1], pos[i + 1, j]
+        top, right, bottom, left = (0, i, j), (1, i, j + 1), (0, i + 1, j), (1, i, j)
+        e = [q for q, k in ((top, a != b), (right, b != c), (bottom, c != d), (left, a != d)) if k]
+        if len(e) == 4:
+            e = [top, right, bottom, left] if (s[i:i + 2, j:j + 2].mean() > 0) == a else [top, left, right, bottom]
+        for p, q in zip(e[::2], e[1::2]):
+            link.setdefault(p, []).append(q)
+            link.setdefault(q, []).append(p)
+    best, seen = None, set()
+    for start in link:
+        if start in seen:
+            continue
+        loop, now = [], start
+        while now is not None:
+            seen.add(now)
+            loop.append(now)
+            now = next((q for q in link[now] if q not in seen), None)
+        p = []
+        for k, i, j in loop:
+            a, b = s[i, j], s[i + k, j + 1 - k]
+            x = a / (a - b)
+            p.append((j - 1 + (0 if k else x), i - 1 + (x if k else 0)))
+        if len(p) > 3 and (best is None or abs(area(p)) > abs(area(best))):
+            best = np.array(p)
+    return best
 
 
 def dense(pts, step):
@@ -303,6 +351,7 @@ class Kit:
         self.moved = np.zeros(len(self.v), bool)
         self.prog = json.loads((self.dir / "program.json").read_text(encoding="utf-8")) if (self.dir / "program.json").exists() else {}
         self.sym = self.prog.get("symmetric", True)
+        self.wraps, self.drawn = {}, None
         self.notes, self.parts = [], []   # (what the assistant is told; the parts built)
 
     def to_px(self, v):
@@ -324,7 +373,44 @@ class Kit:
                 w[ok] = np.maximum(w[ok], np.clip(to_edge(uv[ok], op["outline"]) / feather, 0.05, 1))
         return w
 
+    def follow(self):
+        """the smooth base taken to the drawing's silhouettes (pics.follow): each view moves what it sees"""
+        f = self.dir / "follow.npz"
+        if self.prog.get("base") != "smooth" or not f.is_file():
+            return
+        z = np.load(f)
+        total, count = np.zeros_like(self.v), np.zeros_like(self.v)
+        for name in z.files:
+            dom, g = ViewDom(name), z[name].astype(float)
+            uv, dep = dom.coords(self.v)
+            # (the front speaks for the front half, the back for the back one: a neck does not go with the chin before it)
+            t = np.clip((dep + 60) / 120, 0.02, 1)[:, None]
+            n = len(g)
+            q = np.clip(uv / 1000 * n, 0, n - 1.001)
+            i = q.astype(int)
+            a = q - i
+            m = sum(g[i[:, 1] + dy, i[:, 0] + dx] * (np.abs(1 - dx - a[:, 0]) * np.abs(1 - dy - a[:, 1]))[:, None] for dx in (0, 1) for dy in (0, 1))
+            total += (m[:, :1] * dom.r - m[:, 1:] * dom.u) * t
+            count += (np.abs(dom.r) + np.abs(dom.u)) * t
+        move = total / np.maximum(count, 1e-6)
+        self.v = self.v + move
+        self.moved |= np.linalg.norm(move, axis=1) > 0.05
+        self.n = np.where(self.moved[:, None], vertex_normals(self.v, self.f, weld(self.v)), self.n)
+
+    def carved(self):
+        """the piece carved by the drawing (carve.py) in place of the original"""
+        z = np.load(self.drawn / "drawn.npz")
+        self.v, self.f = z["v"].astype(float), z["f"].astype(np.int64)
+        self.n = vertex_normals(self.v, self.f, np.arange(len(self.v)))
+        self.uv, self.moved = np.zeros((len(self.v), 2)), np.zeros(len(self.v), bool)
+        self.paint = [str(n) for n in z["views"]], z["w"].astype(float)
+
     def shape(self):
+        at = self.dir / f"drawn_{self.prog.get('drawing') or 0}"
+        if self.prog.get("base") == "drawn" and (at / "drawn.npz").is_file():
+            self.drawn = at
+            self.carved()
+        self.follow()
         for op in self.prog.get("shape", []):
             try:
                 kind = op["type"]
@@ -393,6 +479,7 @@ class Kit:
         # (what is shown as a new smooth base is evened harder than what the plates are measured on)
         self.hull = g.smooth(v, np.ones(len(v)), 20 + 3 * round(self.prog.get("base_smooth", 40)), 0.507), t
         v = g.smooth(v, np.ones(len(v)), 45, 0.52)
+        self.even = v, t
         self.tree = BVHTree.FromPolygons(v.tolist(), t.tolist())
         c = (v.min(0) + v.max(0)) / 2
         self.axis_c = np.array([0.0, c[1], c[2]])
@@ -518,84 +605,230 @@ class Kit:
 
         return depth, normal, rough
 
-    def facets(self, dom, pts, folds, tree, smooth):
-        """a plate bent along lines: flat facets between its outline and its folds, each laid on the surface under it
+    def sheet(self, dom, pts, folds, tree, smooth, near=22.0, lifts=(), stiff=0.02):
+        """a plate like bent sheet metal: even between its folds, free to turn at them, laid on the surface under it
         -> depth(uv), the folds as they run inside the outline"""
-        n = len(pts)
-        q = [Vector(p) for p in pts]
-        edges = []
-        for ln in folds:
+        s = float(np.clip(math.sqrt(abs(area(pts))) / 9, 16, 45))
+        rim = dense(pts, s)
+        n, q, edges, lines, up = len(rim), list(rim), [], [], []
+        for m, ln in enumerate(folds):
             ln = np.array(ln, float)
             # (an end meant to lie on the rim is taken past it, so that the fold really reaches the rim)
             for i, k in ((0, 1), (-1, -2)):
-                if to_edge(ln[i:i + 1] if i == 0 else ln[-1:], pts)[0] < 22:
+                if to_edge(ln[i][None], pts)[0] < 22:
                     u = ln[i] - ln[k]
                     ln[i] = ln[i] + u / (np.linalg.norm(u) + 1e-9) * 30
+            ln = np.vstack([dense([a, b], s)[:max(1, round(float(np.linalg.norm(b - a)) / s))] for a, b in zip(ln, ln[1:])] + [ln[-1:]])
             edges += [(len(q) + i, len(q) + i + 1) for i in range(len(ln) - 1)]
-            q += [Vector(p) for p in ln]
-        vv, ee, ff, _, eo, _ = delaunay_2d_cdt(q, edges, [list(range(n))], 1, 1e-4)
+            lines += list(zip(ln, ln[1:]))
+            up += [lifts[m] if m < len(lifts) else 0.0] * (len(ln) - 1)
+            q += list(ln)
+        off = lambda p: np.min([to_edge(p, [a, b]) for a, b in lines], axis=0) if lines else np.full(len(p), 1e9)
+        lo, hi = rim.min(0), rim.max(0)
+        g = np.stack(np.meshgrid(np.arange(lo[0] + s / 2, hi[0], s), np.arange(lo[1] + s / 2, hi[1], s)), -1).reshape(-1, 2)
+        g = g[in_polygon(g, rim)]
+        if len(g):
+            g = g[(to_edge(g, rim) > s * 0.5) & (off(g) > s * 0.5)]
+        q += list(g)
+        vv, ee, ff, _, eo, _ = delaunay_2d_cdt([Vector(p) for p in q], edges, [list(range(n))], 1, 1e-4)
         vv = np.array([tuple(p) for p in vv])
-        ff = [t for t in ff if in_polygon(vv[list(t)].mean(0)[None], pts)[0] and abs(area(vv[list(t)])) > 1e-3]
+        ff = [t for t in ff if in_polygon(vv[list(t)].mean(0)[None], rim)[0] and abs(area(vv[list(t)])) > 1e-3]
         if not ff:
             return smooth, []
-        fold = {tuple(sorted(e)) for e, o in zip(ee, eo) if any(k < len(edges) for k in o)}
         # (Blender numbers the constraint edges first, the face's sides after them)
-        rim = [tuple(sorted((a, b))) for t in ff for a, b in zip(t, t[1:] + t[:1])]
-        count = {}
-        for e in rim:
-            count[e] = count.get(e, 0) + 1
-        fold = {e for e in fold if count.get(e) == 2}
-        # triangles joined over every edge that is no fold are one facet
-        own = list(range(len(ff)))
-
-        def root(i):
-            while own[i] != i:
-                i = own[i]
-            return i
-
-        first = {}
-        for i, t in enumerate(ff):
-            for a, b in zip(t, t[1:] + t[:1]):
-                e = tuple(sorted((a, b)))
-                if e in fold:
-                    continue
-                if e in first:
-                    own[root(i)] = root(first[e])
-                first[e] = i
-        groups = {}
-        for i in range(len(ff)):
-            groups.setdefault(root(i), []).append(i)
-        S, W = np.zeros(len(vv)), np.zeros(len(vv))
-        for g in groups.values():
-            s = []
-            for i in g:
-                t = vv[list(ff[i])]
-                w = np.array([(a, b, 1 - a - b) for a in np.linspace(0.08, 0.84, 7) for b in np.linspace(0.08, 0.84, 7) if a + b < 0.95])
-                s.append(w @ t)
-            s = np.vstack(s)
-            size = sum(abs(area(vv[list(ff[i])])) for i in g)
-            try:
-                d, _, _ = self.fit(dom, s, tree, 1)
-            except Bad:
-                d = smooth
-            ids = sorted({k for i in g for k in ff[i]})
-            S[ids] += d(vv[ids]) * size
-            W[ids] += size
-        z = S / np.maximum(W, 1e-9)
-        T = np.array(ff)
+        fold = {tuple(sorted(e)) for e, o in zip(ee, eo) if any(k < len(edges) for k in o)}
+        sides = {}
+        for t in ff:
+            for i in range(3):
+                sides.setdefault(tuple(sorted((t[i], t[i - 2]))), []).append(t[i - 1])
+        fold = {e for e in fold if len(sides.get(e, ())) == 2}
+        hinge = np.array([(a, b, *o) for (a, b), o in sides.items() if len(o) == 2 and (a, b) not in fold]).reshape(-1, 4)
+        N = len(vv)
+        t = self.cast(dom, vv, tree)
+        z0 = smooth(vv)
+        ok = ~np.isnan(t)
+        # (a ray past the body's edge meets something far behind it: that says nothing about the plate)
+        ok &= np.abs(np.nan_to_num(t) - z0) < 90
+        y = np.where(ok, np.nan_to_num(t), z0)
+        # (the body under a fold is rounded off: the facets meet above it, the higher the clearer the drawn light turns there)
+        far = off(vv)
+        w0 = np.where(ok, np.where(far < near, 0.12, 1.0), 0.03) / 7.0
+        if lines and max(up):
+            d = np.array([to_edge(vv, [a, b]) for a, b in lines])
+            on = d.min(0) < 1.0
+            y = y + np.where(on, np.array(up)[d.argmin(0)], 0.0)
+            w0 = np.where(ok & on, 0.6 / 7.0, w0)
+        # flat in space, whatever the way the surface is unrolled: the fourth corner of each two triangles lies in the plane
+        # of the other three
+        o3, out3 = dom.pos(vv, 0.0), dom.out(vv)
+        w, z = w0.copy(), z0
+        for _ in range(10):
+            p3 = o3 + out3 * z[:, None]
+            if len(hinge):
+                a, b, c, d = p3[hinge].transpose(1, 0, 2)
+                nn = np.cross(b - a, c - a) - np.cross(b - a, d - a)
+                nn /= np.linalg.norm(nn, axis=1, keepdims=True) + 1e-9
+                u = b - a
+                ln = np.linalg.norm(u, axis=1) + 1e-9
+                u = u / ln[:, None]
+                side = np.cross(nn, u)
+                hc, hd = ((c - a) * side).sum(1), -((d - a) * side).sum(1)
+                hc, hd = np.maximum(np.abs(hc), 2.0), np.maximum(np.abs(hd), 2.0)
+                sc, sd = ((c - a) * u).sum(1) / ln, ((d - a) * u).sum(1) / ln
+                # (the turn at the side a-b: the two far corners' heights over their distances)
+                lam = np.stack([-(1 - sc) / hc - (1 - sd) / hd, -sc / hc - sd / hd, 1 / hc, 1 / hd], 1)
+                k = np.sqrt(ln * np.minimum(hc, hd)) / s / stiff
+                lam *= k[:, None]
+                B = np.zeros((len(hinge), N))
+                np.add.at(B, (np.arange(len(hinge))[:, None], hinge), lam * np.einsum("ij,ikj->ik", nn, out3[hinge]))
+                r = -(lam * np.einsum("ij,ikj->ik", nn, o3[hinge])).sum(1)
+            else:
+                B, r = np.zeros((0, N)), np.zeros(0)
+            z = np.linalg.lstsq(np.vstack([B, np.diag(w)]), np.concatenate([r, y * w]), rcond=None)[0]
+            e = y - z
+            w = w0 / np.sqrt(1 + (e / np.where(e < 0, 7, 12)) ** 2)
+        z = np.clip(z, z0 - 60, z0 + 60)
+        T = np.array([t[:3] for t in ff])
         a, b, c = vv[T].transpose(1, 0, 2)
         det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
 
         def depth(uv):
-            uv = np.atleast_2d(uv)[:, None]
-            l1 = ((b[:, 0] - uv[..., 0]) * (c[:, 1] - uv[..., 1]) - (c[:, 0] - uv[..., 0]) * (b[:, 1] - uv[..., 1])) / det
-            l2 = ((c[:, 0] - uv[..., 0]) * (a[:, 1] - uv[..., 1]) - (a[:, 0] - uv[..., 0]) * (c[:, 1] - uv[..., 1])) / det
-            l3 = 1 - l1 - l2
-            k = np.minimum(np.minimum(l1, l2), l3).argmax(1)
-            i = np.arange(len(uv))
-            return l1[i, k] * z[T[k, 0]] + l2[i, k] * z[T[k, 1]] + l3[i, k] * z[T[k, 2]]
+            uv = np.atleast_2d(uv)
+            out = np.empty(len(uv))
+            for at in range(0, len(uv), 2000):
+                p = uv[at:at + 2000, None]
+                l1 = ((b[:, 0] - p[..., 0]) * (c[:, 1] - p[..., 1]) - (c[:, 0] - p[..., 0]) * (b[:, 1] - p[..., 1])) / det
+                l2 = ((c[:, 0] - p[..., 0]) * (a[:, 1] - p[..., 1]) - (a[:, 0] - p[..., 0]) * (c[:, 1] - p[..., 1])) / det
+                l3 = 1 - l1 - l2
+                k = np.minimum(np.minimum(l1, l2), l3).argmax(1)
+                i = np.arange(len(p))
+                out[at:at + 2000] = l1[i, k] * z[T[k, 0]] + l2[i, k] * z[T[k, 1]] + l3[i, k] * z[T[k, 2]]
+            return out
 
         return depth, [(vv[a], vv[b]) for a, b in fold]
+
+    def wrap(self, spec, dom, step=6.0):
+        """a plate the drawing shows in several views: on the unrolled body every place belongs to the views that look at it
+        squarely, the outlines run into one another between them -> its outline, its folds"""
+        middle = spec.get("side") == "middle"
+        polys, some = {}, []
+        for name, s in spec["views"].items():
+            v = ViewDom(name)
+            p = np.array(self.complete(s["outline"], v, spec) if s.get("middle") else s["outline"], float)
+            polys[name] = v, p
+            lo, hi = p.min(0), p.max(0)
+            g = np.stack(np.meshgrid(np.linspace(lo[0], hi[0], 20), np.linspace(lo[1], hi[1], 20)), -1).reshape(-1, 2)
+            g = np.vstack([dense(p, 20.0), g[in_polygon(g, p)]])
+            d = self.cast(v, g)
+            q = v.pos(g[~np.isnan(d)], d[~np.isnan(d)])
+            some.append(q)
+        some = np.vstack(some)
+        if len(some) < 8:
+            raise Bad("most of it lies off the piece")
+        if middle:
+            some = some[some[:, 0] > -5]
+        uv, _ = dom.coords(some)
+        lo, hi = np.percentile(uv, 1, axis=0) - 30, np.percentile(uv, 99, axis=0) + 30
+        U = np.arange(dom.mid + step / 2 if middle else lo[0], hi[0], step)
+        V = np.arange(lo[1], hi[1], step)
+        if len(U) < 3 or len(V) < 3 or len(U) * len(V) > 60000:
+            raise Bad("its views do not fit together")
+        q = np.stack(np.meshgrid(U, V), -1).reshape(-1, 2)
+        o, out = dom.pos(q, 3000.0), dom.out(q)
+        P, n = np.zeros((len(q), 3)), np.zeros((len(q), 3))
+        hit = np.zeros(len(q), bool)
+        for k, (a, b) in enumerate(zip(o, out)):
+            h = self.tree.ray_cast(Vector(a), Vector(-b))
+            if h[0]:
+                P[k], n[k], hit[k] = h[0], h[1], True
+        n *= np.sign((n * out).sum(1, keepdims=True) + 1e-9)
+        n = n.reshape(len(V), len(U), 3)
+        for _ in range(3):
+            m = np.pad(n, ((1, 1), (1, 1), (0, 0)), mode="edge")
+            n = (m[1:-1, 1:-1] * 2 + m[:-2, 1:-1] + m[2:, 1:-1] + m[1:-1, :-2] + m[1:-1, 2:]) / 6
+        n = n.reshape(-1, 3)
+        n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+        weight, dist = {}, {}
+        for name, (v, p) in polys.items():
+            c, at = v.coords(P)
+            # (what the view does not see there - a neck behind a chin - it says nothing about)
+            top = np.nan_to_num(self.cast(v, c), nan=1e9)
+            weight[name] = np.where(np.abs(top - at) < 30, np.clip(n @ v.d, 0, 1) ** 6 + 1e-7, 1e-12)
+            dist[name] = to_edge(c, p) * np.where(in_polygon(c, p), 1, -1)
+        all_ = sum(weight.values())
+        # (far inside one view's outline says no more than near inside: else it would outweigh the view that looks squarely)
+        sd = sum(weight[k] * np.clip(dist[k], -16, 16) for k in polys) / all_
+        sd = np.where(hit & (all_ > 5e-8), sd, -6.0).reshape(len(V), len(U))
+        for _ in range(3):
+            m = np.pad(sd, 1, mode="edge")
+            sd = (m[1:-1, 1:-1] * 2 + m[:-2, 1:-1] + m[2:, 1:-1] + m[1:-1, :-2] + m[1:-1, 2:]) / 6
+        if middle:
+            sd = np.hstack([sd[:, ::-1], sd])
+            U = np.concatenate([2 * dom.mid - U[::-1], U])
+        ln = zero_line(sd)
+        if ln is None:
+            raise Bad("nothing of it lies on the piece")
+        ln = np.stack([U[0] + ln[:, 0] * step, V[0] + ln[:, 1] * step], 1)
+        # the corners the drawing gives come back sharp where their view looks squarely
+        keep, w = {}, len(U) // 2 if middle else len(U)
+        for name, (v, p) in polys.items():
+            for i, q in enumerate(p):
+                a, b = q - p[i - 1], p[(i + 1) % len(p)] - q
+                if abs(math.degrees(math.atan2(a[0] * b[1] - a[1] * b[0], a @ b))) < 18:
+                    continue
+                m = p.mean(0)
+                d = self.cast(v, np.array([q, q + (m - q) / (np.linalg.norm(m - q) + 1e-9) * 5]))
+                d = d[~np.isnan(d)]
+                if not len(d):
+                    continue
+                c = dom.coords(v.pos(q[None], d[:1]))[0][0]
+                x = abs(c[0] - dom.mid) if middle else c[0] - U[0]
+                k = int(np.clip(round((c[1] - V[0]) / step), 0, len(V) - 1)) * w + int(np.clip(round(x / step - (0.5 if middle else 0)), 0, w - 1))
+                r = np.linalg.norm(ln - c, axis=1)
+                if weight[name][k] / all_[k] > 0.7 and r.min() < 16:
+                    i = int(r.argmin())
+                    if i not in keep or keep[i][0] > r[i]:
+                        keep[i] = r[i], c
+        if len(keep) > 1:
+            at, pts = sorted(keep), []
+            for i, j in zip(at, at[1:] + [at[0] + len(ln)]):
+                run = np.vstack([keep[i][1], ln[np.arange(i + 1, j) % len(ln)], keep[j % len(ln)][1]])
+                pts += line_plain(run, 4.0)[:-1]
+        else:
+            pts = plainer(ln, 3.2)
+        if spec.get("soft"):
+            pts = soften(pts, True, 30)
+        folds, lifts, kept = [], [], np.zeros((0, 2))
+        for name, s in spec["views"].items():
+            v = polys[name][0]
+            for f, up in zip(s.get("folds", []), s.get("lifts") or [0.0] * 99):
+                f = np.vstack([dense([a, b], 9.0)[:max(1, round(float(np.linalg.norm(np.subtract(b, a))) / 9))] for a, b in zip(f, f[1:])] + [np.array(f[-1:], float)])
+                d = self.cast(v, f)
+                good = ~np.isnan(d)
+                q3 = v.pos(f, np.nan_to_num(d))
+                c, _ = dom.coords(q3)
+                k = np.clip(np.round((c - [U[-1] - (len(U) - 1) * step, V[0]]) / step).astype(int), 0, [len(U) - 1, len(V) - 1])
+                if middle:   # (the weights were laid out on one half)
+                    k[:, 0] = np.clip(np.round((np.abs(c[:, 0] - dom.mid) - step / 2) / step).astype(int), 0, len(U) // 2 - 1)
+                w = len(U) // 2 if middle else len(U)
+                at = k[:, 1] * w + k[:, 0]
+                good &= weight[name][at] / all_[at] > 0.42
+                if len(kept):
+                    good &= np.linalg.norm(c[:, None] - kept[None], axis=2).min(1) > 20
+                run = []
+                for p, g in list(zip(c, good)) + [(None, False)]:
+                    if g:
+                        run.append(p)
+                        continue
+                    if len(run) > 3:
+                        r = np.array(run)
+                        folds.append(r[[0, *[int(x) for x in np.linspace(0, len(r) - 1, max(2, round(len(r) / 6)))][1:]]])
+                        lifts.append(up)
+                    run = []
+            kept = np.vstack([kept, *folds]) if folds else kept
+        if middle:
+            folds += [np.array([[2 * dom.mid - a, b] for a, b in f]) for f in folds]
+        return pts, folds, lifts * 2
 
     # -------------------------------------------------------------- parts
     def grain(self, dom, depth, uv):
@@ -615,6 +848,8 @@ class Kit:
         if spec.get("side") == "middle":
             pts = self.complete(pts, dom, spec)
         pts = untangle(pts)
+        if spec.get("inset"):
+            pts = untangle(inset(np.array(pts), spec["inset"]))
         x = crosses(pts)
         if x:
             raise Bad(f"the outline crosses itself (its sides {x[0] + 1} and {x[1] + 1}); give the points in order round the edge")
@@ -628,19 +863,21 @@ class Kit:
         if spec.get("on") and not on:
             raise Bad(f"\"on\": there is no part {spec['on']} before it")
         depth, normal, rough = self.fit(dom, seen, on and on["tree"], 3 if not on else 2)
-        if rough > 14 and not on:
+        if rough > 14 and not on and not spec.get("cells"):
             self.notes.append(f"{spec['id']}: the surface under it is bent ({round(rough)} px off a smooth sheet): split it or flatten that place")
         step = self.grain(dom, depth, seen)
         creases = []
-        if spec.get("folds"):
-            lines = [self.outline({**spec, "soft": False}, ln, dom, closed=False) for ln in spec["folds"]]
+        if spec.get("folds") or spec.get("_folds") or rough > 9 and not on:
+            lines = list(spec.get("_folds") or []) or [self.outline({**spec, "soft": False}, ln, dom, closed=False) for ln in spec.get("folds") or []]
+            lifts = list(spec.get("lifts") or [0.0] * len(lines))
             if spec.get("side") == "middle" and dom.mid is not None:   # (given on one half, like the outline)
-                for ln in list(lines):
+                for ln, up in list(zip(lines, lifts)):
                     twin = [np.array([2 * dom.mid - q[0], q[1]]) for q in ln]
                     if max(abs(q[0] - dom.mid) for q in ln) > 3:
                         lines.append(twin)
-            depth, creases = self.facets(dom, np.array(pts), lines, on and on["tree"], depth)
-            step = max(step, 85.0) if len(creases) else step
+                        lifts.append(up)
+            depth, creases = self.sheet(dom, np.array(pts), lines, on and on["tree"], depth, lifts=lifts)
+            step = max(step, 62.0)
         line = dense(pts, step * 0.7)
         if area(line) < 0:   # (one way round, so the walls face outside with the top)
             line = line[::-1]
@@ -665,14 +902,16 @@ class Kit:
             if on:
                 return d
             t = self.cast(dom, q)
-            low = np.minimum(d, np.nan_to_num(t) + 12.0 / square(q))
+            low = np.minimum(d, np.nan_to_num(t) + (24.0 if creases else 12.0) / square(q))
             return np.where(np.isnan(t), d, np.maximum(low, d - 40.0))   # (a ray past the body's edge meets something far behind it)
 
         loose = not on and float(((depth(line) - hug(line)) * square(line)).max()) > 8
         k, N = len(inn), len(line)
-        if creases:   # (the flat facets need no grid, only their folds)
+        if creases:
             f_ = np.array([q for e in creases for q in e]).reshape(-1, 2)
-            g = np.vstack([f_, g]) if loose else f_
+            if len(g):
+                g = g[np.min([to_edge(g, e) for e in creases], axis=0) > step * 0.35]
+            g = np.vstack([f_, g])
         vv, _, ff, *_ = delaunay_2d_cdt([Vector(q) for q in np.vstack([inn, g])], [(k + 2 * i, k + 2 * i + 1) for i in range(len(creases))], [list(range(k))], 1, 1e-6)
         vv = np.array([tuple(q) for q in vv])
         if len(vv) < k or np.abs(vv[:k] - inn).max() > 1e-3 or not ff:
@@ -792,7 +1031,15 @@ class Kit:
 
     def build_part(self, spec):
         kind = spec["type"]
+        if kind == "plate" and spec.get("views"):
+            dom = RoundDom(spec.get("around") or "vertical", self.axis_c, self.R)
+            if spec["id"] not in self.wraps:
+                self.wraps[spec["id"]] = self.wrap(spec, dom)
+            pts, folds, lifts = self.wraps[spec["id"]]
+            return self.finished(self.plate({**spec, "side": "one", "_folds": folds, "lifts": lifts}, pts if spec.get("_cut") is None else spec["_cut"], dom), spec)
         if kind == "plate":
+            if not spec["outline"]:
+                raise Bad("it has no outline")
             dom = self.dom_of(spec, spec["outline"])
             if spec.get("_cut") is not None:
                 return self.finished(self.plate({**spec, "side": "one"}, spec["_cut"], dom), spec)
@@ -1207,10 +1454,18 @@ class Kit:
             m["color"] = "#" + "".join("%02x" % min(255, round(x + up)) for x in c)
             self.plain_mat = make("plain", {**m, "glow": 0}, False)
             self.mats["\0plain"] = (self.plain_mat, self.plain_mat)
+        self.clay = bpy.data.materials.new("clay")
+        self.clay.use_nodes = True
+        b = next(x for x in self.clay.node_tree.nodes if x.type == "BSDF_PRINCIPLED")
+        b.inputs["Base Color"].default_value = (0.32, 0.33, 0.35, 1)
+        b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = 0.1, 0.5
         mat = bpy.data.materials.new("base")
         mat.use_nodes = True
         nt = mat.node_tree
         b = next(x for x in nt.nodes if x.type == "BSDF_PRINCIPLED")
+        if self.drawn:
+            self.base_mat, self.base_nodes = mat, self.projected(nt, b)
+            return
         uv = nt.nodes.new("ShaderNodeUVMap")
         uv.uv_map = "old"
         imgs = {}
@@ -1231,11 +1486,98 @@ class Kit:
         nt.links.new(imgs["normal"].outputs[0], nm.inputs["Color"])
         nt.links.new(nm.outputs[0], b.inputs["Normal"])
         self.base_mat, self.base_nodes = mat, imgs
-        self.clay = bpy.data.materials.new("clay")
-        self.clay.use_nodes = True
-        b = next(x for x in self.clay.node_tree.nodes if x.type == "BSDF_PRINCIPLED")
-        b.inputs["Base Color"].default_value = (0.32, 0.33, 0.35, 1)
-        b.inputs["Metallic"].default_value, b.inputs["Roughness"].default_value = 0.1, 0.5
+
+    def projected(self, nt, b):
+        """the drawing thrown onto the carved piece from its views, each where it looks most squarely"""
+        new, link = nt.nodes.new, nt.links.new
+
+        def vec(op, *given):
+            n = new("ShaderNodeVectorMath")
+            n.operation = op
+            for i, x in enumerate(given):
+                if hasattr(x, "links"):
+                    link(x, n.inputs[i])
+                else:
+                    n.inputs[i].default_value = x
+            return n
+
+        p = new("ShaderNodeTexCoord").outputs["Object"]
+        if self.paint[1].shape[1] > len(self.paint[0]) + 7:   # (carved from its evener half: the points say where they are drawn)
+            p = new("ShaderNodeAttribute")
+            p.attribute_name = "at"
+            p = p.outputs["Vector"]
+        elif self.sym:   # (the drawing's own left half serves both)
+            away = vec("ABSOLUTE", p).outputs[0]
+            p = vec("ADD", vec("MULTIPLY", away, (1, 0, 0)).outputs[0], vec("MULTIPLY", p, (0, 1, 1)).outputs[0]).outputs[0]
+        out = {}
+        for what in ("color", "metal"):
+            total = None
+            for name in self.paint[0]:
+                _, r, u = VIEWS[name]
+                at = new("ShaderNodeCombineXYZ")
+                for i, axis in enumerate((r, u)):
+                    link(vec("DOT_PRODUCT", vec("ADD", vec("SCALE", p).outputs[0], tuple(axis * 0.5)).outputs[0], tuple(axis)).outputs[1], at.inputs[i])
+                for ln in at.inputs[0].links[0], at.inputs[1].links[0]:
+                    ln.from_node.inputs[0].links[0].from_node.inputs[0].links[0].from_node.inputs["Scale"].default_value = 0.001
+                t = new("ShaderNodeTexImage")
+                t.image = bpy.data.images.load(str(self.drawn / f"{'paint' if what == 'color' else 'metal'}_{name}.png"))
+                t.extension = "EXTEND"
+                if what != "color":
+                    t.image.colorspace_settings.name = "Non-Color"
+                link(at.outputs[0], t.inputs[0])
+                w = new("ShaderNodeAttribute")
+                w.attribute_name = "see_" + name
+                s = vec("SCALE", t.outputs[0])
+                link(w.outputs["Fac"], s.inputs["Scale"])
+                total = vec("ADD", total.outputs[0], s.outputs[0]) if total else s
+            # (seen edge-on a drawing only smears: there the colour round it)
+            sure, near = new("ShaderNodeAttribute"), new("ShaderNodeAttribute")
+            sure.attribute_name, near.attribute_name = "sure", "near_" + what
+            rest = new("ShaderNodeMath")
+            rest.operation = "SUBTRACT"
+            rest.inputs[0].default_value = 1.0
+            link(sure.outputs["Fac"], rest.inputs[1])
+            a, s = vec("SCALE", total.outputs[0]), vec("SCALE", near.outputs["Vector"])
+            link(sure.outputs["Fac"], a.inputs["Scale"])
+            link(rest.outputs[0], s.inputs["Scale"])
+            out[what] = vec("ADD", a.outputs[0], s.outputs[0])
+        link(out["color"].outputs[0], b.inputs["Base Color"])
+        sep = new("ShaderNodeSeparateColor")
+        link(out["metal"].outputs[0], sep.inputs[0])
+        link(sep.outputs[1], b.inputs["Roughness"])
+        link(sep.outputs[2], b.inputs["Metallic"])
+        return out
+
+    def see(self, me, w):
+        """how much of its colour each vertex takes from each of the drawing's views, and what it has where none shows it"""
+        n = len(self.paint[0])
+        for name, x in [*(("see_" + v, w[:, i]) for i, v in enumerate(self.paint[0])), ("sure", w[:, n]), ("near_color", w[:, n + 1:n + 4]), ("near_metal", w[:, n + 4:n + 7]), ("at", w[:, n + 7:n + 10])]:
+            if not x.size:
+                continue
+            a = me.attributes.new(name, "FLOAT" if x.ndim == 1 else "FLOAT_VECTOR", "POINT")
+            full = np.zeros((len(me.vertices), *x.shape[1:]), np.float32)
+            full[:len(x)] = x
+            a.data.foreach_set("value" if x.ndim == 1 else "vector", full.ravel())
+
+    def thick(self, slots):
+        """the carved piece in full, for the light one's maps to be baked from"""
+        me = bpy.data.meshes.new("high")
+        n, m = len(self.v), len(self.f)
+        me.vertices.add(n)
+        me.vertices.foreach_set("co", self.v.astype(np.float32).ravel())
+        me.loops.add(3 * m)
+        me.loops.foreach_set("vertex_index", self.f.astype(np.int32).ravel())
+        me.polygons.add(m)
+        me.polygons.foreach_set("loop_start", np.arange(0, 3 * m, 3, dtype=np.int32))
+        me.update(calc_edges=True)
+        for s in slots:
+            me.materials.append(s)
+        me.shade_smooth()
+        me.set_sharp_from_angle(angle=math.radians(35))
+        self.see(me, self.paint[1])
+        o = bpy.data.objects.new("high", me)
+        bpy.context.scene.collection.objects.link(o)
+        return o
 
     def thin(self, v, f, budget):
         """a mesh of no more than so many triangles, both sides alike -> v, f"""
@@ -1268,12 +1610,33 @@ class Kit:
             self.uv = np.zeros((len(self.v), 2))
             self.n = vertex_normals(self.v, self.f, np.arange(len(self.v)))
             self.moved = np.zeros(len(self.v), bool)
+        self.high = None
+        if self.drawn:
+            self.high = [self.thick(slots)]
+            v, w = self.v, self.paint[1]
+            self.v, self.f = self.thin(self.v, self.f, heavy)
+            t = KDTree(len(v))
+            for i, q in enumerate(v):
+                t.insert(q, i)
+            t.balance()
+            self.paint = self.paint[0], w[[t.find(q)[1] for q in self.v]]
+            self.uv, self.moved = np.zeros((len(self.v), 2)), np.zeros(len(self.v), bool)
+            self.n = vertex_normals(self.v, self.f, np.arange(len(self.v)))
         self.press()
         base = order["\0plain"] if plain else 0
-        self.high = None
         self.ob, tris = self.join(slots, order, base)
-        if not plain and len(self.f) > heavy:
-            self.high = self.ob
+        if self.drawn:
+            if self.parts:
+                self.high.append(self.ob.copy())
+                bpy.context.scene.collection.objects.link(self.high[1])
+                self.high[1].data = self.ob.data.copy()
+                bm = bmesh.new()
+                bm.from_mesh(self.high[1].data)
+                bmesh.ops.delete(bm, geom=[q for q in bm.faces if q.verts[0].index < self.nbase], context="FACES")
+                bm.to_mesh(self.high[1].data)
+                bm.free()
+        elif not plain and len(self.f) > heavy:
+            self.high = [self.ob]
             _, first, ids = np.unique(np.round(self.v / 1e-3).astype(np.int64), axis=0, return_index=True, return_inverse=True)
             f = ids.ravel()[self.f]
             f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
@@ -1360,6 +1723,8 @@ class Kit:
         ob = bpy.data.objects.new("piece", me)
         bpy.context.scene.collection.objects.link(ob)
         self.nbase = nb
+        if self.drawn:
+            self.see(me, self.paint[1][used[: len(self.v)]])
         me.calc_loop_triangles()
         return ob, len(me.loop_triangles)
 
@@ -1397,14 +1762,15 @@ class Kit:
             rig.append((q, d))
         if self.high:   # (its light twin has no picture before the bake)
             self.ob.hide_render = True
-        me = (self.high or self.ob).data
+        shown = [o.data for o in self.high or [self.ob]]
         for what in ("view", "clay"):
             # (dark metal shows what it mirrors: a dim room for the colour, an even one for the clay)
             bg.inputs[1].default_value = 0.45 if what == "view" else 0.7
             if what == "clay":
-                keep = list(me.materials)
-                for i in range(len(keep)):
-                    me.materials[i] = self.clay
+                keep = [list(me.materials) for me in shown]
+                for me in shown:
+                    for i in range(len(me.materials)):
+                        me.materials[i] = self.clay
             for n in names:
                 d, r, u = VIEWS[n]
                 m = np.eye(4)
@@ -1415,8 +1781,9 @@ class Kit:
                 sc.render.filepath = str(self.dir / f"{what}_{n}.png")
                 bpy.ops.render.render(write_still=True)
             if what == "clay":
-                for i, x in enumerate(keep):
-                    me.materials[i] = x
+                for me, own in zip(shown, keep):
+                    for i, x in enumerate(own):
+                        me.materials[i] = x
 
     # -------------------------------------------------------------- the finished piece: one unwrap, new maps
     def bake(self, res=2048):
@@ -1441,7 +1808,30 @@ class Kit:
         me.vertices.foreach_set("select", np.zeros(len(me.vertices), bool))
         bpy.context.tool_settings.mesh_select_mode = (False, False, True)
         bpy.ops.object.mode_set(mode="EDIT")
-        if base.any():
+        if base.any() and self.high:   # (a carved or a dense piece is all small steps: cut at each of them it falls to crumbs)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            me = ob.data
+            tri, ends = np.empty(len(me.polygons) * 3, np.int64), np.empty(len(me.edges) * 2, np.int64)
+            me.polygons.foreach_get("vertices", tri)
+            me.edges.foreach_get("vertices", ends)
+            co = np.empty(len(me.vertices) * 3)
+            me.vertices.foreach_get("co", co)
+            me.edges.foreach_set("use_seam", seams(co.reshape(-1, 3), tri.reshape(-1, 3), ends.reshape(-1, 2), base))
+            tri, ends, co = tri.reshape(-1, 3), ends.reshape(-1, 2), co.reshape(-1, 3)
+            for _ in range(3):
+                bpy.ops.object.mode_set(mode="EDIT")
+                bpy.ops.uv.unwrap(method="ANGLE_BASED", fill_holes=True, margin=0.0015)
+                bpy.ops.object.mode_set(mode="OBJECT")
+                me = ob.data
+                uv, seam = np.empty(len(me.loops) * 2), np.empty(len(me.edges), bool)
+                me.uv_layers["new"].data.foreach_get("uv", uv)
+                me.edges.foreach_get("use_seam", seam)
+                more = squeezed(co, tri, ends, uv.reshape(-1, 3, 2), base) & ~seam
+                if not more.any():
+                    break
+                me.edges.foreach_set("use_seam", seam | more)
+            bpy.ops.object.mode_set(mode="EDIT")
+        elif base.any():
             bpy.ops.uv.smart_project(angle_limit=math.radians(72), island_margin=0.0015, area_weight=0.2)
         # (seen along its own direction a horn's curl lies over the wall behind it: both would get one colour)
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -1466,7 +1856,9 @@ class Kit:
         sc.render.bake.margin = 12
         sc.render.bake.use_clear = True
         if self.high:
-            self.high.select_set(True)
+            for o in self.high:
+                o.hide_render = False
+                o.select_set(True)
             sc.render.bake.use_selected_to_active = True
             sc.render.bake.cage_extrusion, sc.render.bake.max_ray_distance = 8, 24
         targets = []
@@ -1519,7 +1911,7 @@ class Kit:
             for mat, out in pair:
                 flat[mat.name] = (out, mat["sf3d"])
         for what, name in (("color", "new_color.png"), ("metal", "new_metal.png")):
-            for mat in (self.high or ob).data.materials:
+            for mat in (self.high[0] if self.high else ob).data.materials:
                 nt = mat.node_tree
                 o = next(x for x in nt.nodes if x.type == "OUTPUT_MATERIAL")
                 e = nt.nodes.get("sf3d_emit") or nt.nodes.new("ShaderNodeEmission")
@@ -1552,6 +1944,101 @@ class Kit:
         np.savez(self.dir / "mesh.npz", v=self.from_px(co[lv[first]]).astype(np.float32), n=(cn[first] * [1, -1, 1])[:, [0, 2, 1]].astype(np.float32),
                  uv=np.stack([uv[first, 0], 1 - uv[first, 1]], 1).astype(np.float32), f=inv.ravel().reshape(-1, 3).astype(np.uint32),
                  part=(lv[first] >= self.nbase))
+
+
+def squeezed(v, f, edges, uv, base, least=0.4):
+    """a curl laid flat in one piece may shrink to nothing at its end, and with it the picture there: cut round such places
+    -> a flag for every edge"""
+    area = lambda a, b: np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+    size = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
+    share = np.sqrt(area(uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]) / (size + 1e-12))
+    n = len(f)
+    key = lambda e: np.minimum(e[:, 0], e[:, 1]) * len(v) + np.maximum(e[:, 0], e[:, 1])
+    k = key(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]))
+    order = np.argsort(k, kind="stable")
+    same = np.nonzero(k[order][1:] == k[order][:-1])[0]
+    a, b, at = order[same] % n, order[same + 1] % n, k[order][same]
+    ok = base[a] & base[b]
+    a, b, at = a[ok], b[ok], at[ok]
+    ln = np.linalg.norm(v[at // len(v)] - v[at % len(v)], axis=1)
+    mid = np.sort(share[base])[int(base.sum() * 0.5)] if base.any() else 1.0
+    low = (share < least * mid).astype(float)
+    for _ in range(6):   # (whole places, not single slivers)
+        t = 0.5 * low * size
+        w = 0.5 * size
+        for i, j in ((a, b), (b, a)):
+            np.add.at(t, i, low[j] * ln * np.sqrt(size[i]))
+            np.add.at(w, i, ln * np.sqrt(size[i]))
+        low = t / np.maximum(w, 1e-12)
+    low = (low > 0.5) & base
+    if size[low].sum() < 0.002 * size[base].sum():
+        return np.zeros(len(edges), bool)
+    return np.isin(key(edges), at[low[a] != low[b]])
+
+
+def seams(v, f, edges, base, least=0.004):
+    """where a carved piece is cut for its unwrap: into large patches by the side they look to -> a flag for every edge"""
+    n = len(f)
+    key = lambda e: np.minimum(e[:, 0], e[:, 1]) * len(v) + np.maximum(e[:, 0], e[:, 1])
+    k = key(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]))
+    order = np.argsort(k, kind="stable")
+    same = np.nonzero(k[order][1:] == k[order][:-1])[0]
+    a, b, at = order[same] % n, order[same + 1] % n, k[order][same]
+    ok = base[a] & base[b]
+    a, b, at = a[ok], b[ok], at[ok]
+    ln = np.linalg.norm(v[at // len(v)] - v[at % len(v)], axis=1)
+    c = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) / 2
+    size = np.linalg.norm(c, axis=1)
+
+    def spread(x):   # (what the neighbours have, by the length of the edge between)
+        out = np.zeros_like(x)
+        np.add.at(out, a, x[b] * ln[:, None])
+        np.add.at(out, b, x[a] * ln[:, None])
+        return out
+
+    whole = np.maximum(spread(np.ones((n, 1))), 1e-9)
+    m = c / np.sqrt(size[:, None] + 1e-9)
+    for _ in range(40):
+        m = 0.4 * m + 0.6 * spread(m) / whole
+    lab = np.concatenate([m, -m], 1).argmax(1)
+    for _ in range(12):   # (no frayed borders)
+        lab = (spread(np.eye(6)[lab]) + 0.34 * whole * np.eye(6)[lab]).argmax(1)
+
+    def pieces():
+        own = np.arange(n)
+        i, j = a[lab[a] == lab[b]], b[lab[a] == lab[b]]
+        while True:
+            low = np.minimum(own[i], own[j])
+            new = own.copy()
+            np.minimum.at(new, i, low)
+            np.minimum.at(new, j, low)
+            new = new[new]
+            if (new == own).all():
+                return np.unique(own, return_inverse=True)[1].ravel()
+            own = new
+
+    for _ in range(8):   # (a crumb goes to the neighbour it touches most)
+        own = pieces()
+        area = np.bincount(own, size)
+        small = area < least * size[base].sum()
+        i, j = np.r_[own[a], own[b]], np.r_[own[b], own[a]]
+        w = np.r_[ln, ln]
+        out = small[i] & (i != j)
+        if not out.any():
+            break
+        pair, inv = np.unique(np.stack([i[out], j[out]], 1), axis=0, return_inverse=True)
+        w = np.bincount(inv.ravel(), w[out])
+        to = {}
+        for q in np.argsort(w):   # (the longest border last: it stays; two crumbs do not swap)
+            s, d = pair[q]
+            if not small[d] or (area[d], d) > (area[s], s):
+                to[int(s)] = int(d)
+        first = np.unique(own, return_index=True)[1]
+        for s in sorted(to, key=lambda s: -area[s]):
+            lab[own == s] = lab[first[to[s]]]
+    own = pieces()
+    cut = np.unique(at[own[a] != own[b]])
+    return np.isin(key(edges), cut)
 
 
 def layers(uv, ids, res=2048):
@@ -1656,6 +2143,7 @@ def main():
     if mode == "views":
         k.prog = {}
         k.make_hull()
+        np.savez(k.dir / "hull.npz", v=k.even[0].astype(np.float32), f=k.even[1].astype(np.int32))   # (what carve.py works on)
     else:
         k.build()
     print("PROGRESS 20", flush=True)

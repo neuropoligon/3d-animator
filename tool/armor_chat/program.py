@@ -8,7 +8,7 @@ import re
 VIEWS = ("front", "left", "back", "right", "top")
 SIDES = ("both", "middle", "one")
 MAX_PARTS, MAX_POINTS, MAX_SHAPE = 90, 60, 24
-EMPTY = {"base": "keep", "base_material": None, "materials": {}, "shape": [], "parts": []}
+EMPTY = {"base": "keep", "drawing": 0, "base_material": None, "materials": {}, "shape": [], "parts": []}
 
 
 def extract(text):
@@ -85,7 +85,20 @@ def part(p, materials):
         out["on"] = str(p["on"])[:40]
     if kind in ("plate", "strip"):
         key = "outline" if kind == "plate" else "line"
-        out[key] = _points(p.get(key), view, 3 if kind == "plate" else 2)
+        if kind == "plate" and p.get("cells"):   # (its outline and folds are read off the drawing: cells.py)
+            got = p["cells"] if isinstance(p["cells"], dict) else {view: p["cells"]}
+            if not all(v in VIEWS for v in got):
+                raise ValueError('"cells" need a "view", or are {"front": [...], "left": [...]}')
+            for ids in got.values():
+                if not isinstance(ids, list) or not 1 <= len(ids) <= 40 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+                    raise ValueError("cells is a list of cell numbers")
+            out.update(cells=dict(got) if len(got) > 1 else next(iter(got.values())), plain=p.get("plain") is True, outline=[])
+            if len(got) == 1:
+                out["view"] = next(iter(got))
+            around = p.get("around") if len(got) > 1 else None
+            p = {k: v for k, v in p.items() if k not in ("folds", "around")} | ({"around": around} if around else {})
+        else:
+            out[key] = _points(p.get(key), view, 3 if kind == "plate" else 2)
         if len({q[0] for q in out[key] if len(q) == 3}) + any(len(q) == 2 for q in out[key]) > 1 or p.get("around"):
             out["around"] = p.get("around") if p.get("around") in ("vertical", "across") else "vertical"
         out["height"] = _num(p.get("height", 22), 1, 90)
@@ -165,10 +178,12 @@ def merge(old, a):
             new["materials"][str(name)[:30]] = material(m)
         except (ValueError, AttributeError, TypeError) as e:
             bad.append(f"material {name}: {e}")
-    if a.get("base") in ("keep", "smooth"):
+    if a.get("base") == "drawn" and not new["drawing"]:   # ("drawing": which carved piece, 0 none; the app sets it)
+        bad.append('base "drawn" is for a piece with a drawing laid over its views')
+    elif a.get("base") in ("keep", "smooth", "drawn"):
         new["base"] = a["base"]
     elif a.get("base") is not None:
-        bad.append('base is "keep" or "smooth"')
+        bad.append('base is "keep", "smooth" or "drawn"')
     if a.get("base_material") is not None:
         if a["base_material"] in new["materials"]:
             new["base_material"] = a["base_material"]
