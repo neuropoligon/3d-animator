@@ -196,8 +196,9 @@ def even(z0, lab, gaps, stiff=26.0, meet=1.0):
 
 
 class View:
-    def __init__(self, folder, ref, view, v, f, body, symmetric=False, out=None, own=None):
+    def __init__(self, folder, ref, view, v, f, body, symmetric=False, out=None, own=None, hole=None):
         self.d, self.r, self.u = (np.array(q, float) for q in VIEWS[view])
+        self.hole = np.zeros((200, 200), bool) if hole is None else hole
         z = cells.load(folder, view)
         chains = lines(z["w"])
         self.w = w = even_labels(z["w"], chains)
@@ -354,6 +355,11 @@ class View:
     def flat(self, p):
         return np.stack([500 + p @ self.r, 500 - p @ self.u], 1)
 
+    def into(self, p):
+        """the points this view would show through an opening of the piece"""
+        i = np.clip((self.flat(p) / 1000 * len(self.hole)).astype(int), 0, len(self.hole) - 1)
+        return self.hole[i[:, 1], i[:, 0]]
+
     def label(self, x):
         i = np.clip((x * K).astype(int), 0, cells.S - 1)
         return self.wide[i[:, 1], i[:, 0]]
@@ -392,7 +398,7 @@ class View:
         n = len(self.near)
         i = np.clip((x / 1000 * n).astype(int), 1, n - 2)
         top = np.max([self.near[i[:, 1] + a, i[:, 0] + b] for a in (-1, 0, 1) for b in (-1, 0, 1)], 0)
-        return top - p @ self.d < deep
+        return (top - p @ self.d < deep) & ~self.into(p)
 
 
 def gently(z, k, times=8, step=10.0):
@@ -720,13 +726,28 @@ def quarrel(views, look, symmetric):
 
 def closed_above(folder):
     """does a view from above show the piece's outside (a helmet, a pauldron) and not into it (a cuirass, a greave)"""
+    return hollow(folder, "top") < 0.12
+
+
+RING = 16.0   # (how far round an opening its edge goes, in view units)
+
+
+def inside(folder, view):
+    """where a view looks into the piece - a sleeve's end, a boot's top, an armhole, a knee cop from behind - and where the piece
+    is at all: two masks of 200 x 200"""
     from skimage.morphology import reconstruction
     v, f = taken(Path(folder))
-    z = depth_map(v, f, "top", 200)
+    z = depth_map(v, f, view, 200)
     solid = nd.binary_fill_holes(np.isfinite(z))
     z = np.where(np.isfinite(z), z, v[:, 2].min())
     seed = np.where(nd.binary_erosion(solid, border_value=0), z.max(), z)
-    return bool((reconstruction(seed, z, method="erosion") - z > 60)[solid].mean() < 0.12)
+    return (reconstruction(seed, z, method="erosion") - z > 60) & solid, solid
+
+
+def hollow(folder, view):
+    """how much of a view looks into the piece"""
+    hole, solid = inside(folder, view)
+    return float(hole[solid].mean())
 
 
 def surface(folder, bent=True, count=500000):
@@ -804,9 +825,16 @@ def make(folder, refs, symmetric, out=None, reach=70.0):
         s = s + 0.52 * (a @ s - s)
         s = s - 0.53 * (a @ s - s)
     own_look = surface(folder)
-    if "top" in refs and len(refs) > 1 and not closed_above(folder):   # (it would be laid on the piece's inside)
-        refs = {k: r for k, r in refs.items() if k != "top"}
-    views = {n: View(folder, refs[n], n, v, f, (s, g), symmetric, out, own_look) for n in refs if n in VIEWS and (folder / f"cells_{n}.npz").is_file()}
+    # (a view that looks mostly into the piece would be laid on its inside; of the others only the opening is left out, so
+    # a boot keeps its toe from above and a cuirass its shoulders. An eye's slot is no opening)
+    holes = {k: inside(folder, k) for k in refs if k in VIEWS}
+    refs = {k: r for k, r in refs.items() if k in holes and holes[k][0].sum() < 0.28 * holes[k][1].sum()} or refs
+    for k, (hole, solid) in holes.items():
+        lab, n = nd.label(hole)
+        big = np.bincount(lab.ravel(), minlength=n + 1) > 0.012 * solid.sum()
+        big[0] = False
+        holes[k] = nd.binary_dilation(big[lab], iterations=2)
+    views = {n: View(folder, refs[n], n, v, f, (s, g), symmetric, out, own_look, holes[n]) for n in refs if n in VIEWS and (folder / f"cells_{n}.npz").is_file()}
     if not views:
         raise ValueError("no drawing")
     if own_look is not None and len(views) > 1:
@@ -830,12 +858,26 @@ def make(folder, refs, symmetric, out=None, reach=70.0):
     def unseen(p):
         """1 where no drawing looks at the piece more than edge-on (a crown without a drawing from above)"""
         m = broad[1][broad[0].query(p)[1]]
-        return np.clip((0.62 - np.max([m @ w.d for w in looks], 0)) / 0.17, 0, 1)
+        return np.clip((0.62 - np.max([np.where(w.into(p), -1, m @ w.d) for w in looks], 0)) / 0.17, 0, 1)
 
     def kept(p, share=None):
         """1 where the piece keeps its own pattern"""
         k = [w.own[w.label(w.flat(p))] for w in looks]
         return np.any([a & w.sees(p) for a, w in zip(k, looks)], 0) if share is None else (np.stack(k, 1) * share).sum(1)
+
+    def rim(p):
+        """1 on the edge of an opening (an armhole, a collar): every view sees it edge-on and would tear it its own way, so it
+        goes with what is beside it"""
+        out = np.zeros(len(p))
+        for name, hole in holes.items():
+            if hole.any():
+                d, r, u = (np.array(q, float) for q in VIEWS[name])
+                far = nd.distance_transform_edt(~hole) * 1000 / len(hole)
+                x = np.stack([500 - p @ u, 500 + p @ r]) / 1000 * len(hole) - 0.5
+                near = nd.map_coordinates(far, x, order=1, mode="nearest")
+                top = nd.map_coordinates(nd.maximum_filter(heights(*piece, name), 9), [(500 - p @ u) / 2 - 0.5, (500 + p @ r) / 2 - 0.5], order=0, mode="nearest")
+                out = np.maximum(out, np.clip((RING - near) / 6, 0, 1) * (top - p @ d < 70))
+        return out
 
     def want(m):
         d = np.full(len(m), 99.0)
@@ -884,6 +926,7 @@ def make(folder, refs, symmetric, out=None, reach=70.0):
     firm = np.clip((np.minimum(c.max(1), 1) - 0.35) / 0.3, 0, 1) * np.clip((steep - 0.3) / 0.3, 0, 1) * (total > 0) * ~off
     for _ in range(4):   # (a wall and a little on both sides of it)
         firm = np.minimum(firm, a @ firm)
+    firm = firm * (1 - rim(v))
     hold = 14 * firm[:, None] ** 2
     for _ in range(80):
         move = (hold * own + a @ move) / (hold + 1)
@@ -966,11 +1009,12 @@ def make(folder, refs, symmetric, out=None, reach=70.0):
     sure = (share * np.stack([np.clip(n @ w.d, 0, 1) for w in looks], 1)).sum(1) * (weight > 0)
     off, own = torn(own, a, 14.0)
     sure = sure * ~off
-    hold = 14 * np.clip((sure - 0.25) / 0.3, 0, 1)[:, None] ** 2
+    firm = sure * (1 - rim(v))
+    hold = 14 * np.clip((firm - 0.25) / 0.3, 0, 1)[:, None] ** 2
     for _ in range(120):
         move = (hold * own + a @ move) / (hold + 1)
         move[mid, 0] = 0
-    v = iron(v + move, a, 1 - np.clip((sure - 0.2) / 0.25, 0, 1), mid)
+    v = iron(v + move, a, 1 - np.clip((firm - 0.2) / 0.25, 0, 1), mid)
     lone, same = unseen(v), kept(v, share)
     for _ in range(3):
         same = a @ same

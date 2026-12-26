@@ -180,6 +180,7 @@ def build_prompt(obj, category, style_text, view="front", has_style_refs=False, 
 
 # ------------------------------------------------------------------ providers
 _codex_refused = set()   # (models this account was refused, "" - Codex's own default: not asked for again in this process)
+_codex_busy = {}         # (model: when it said it was at capacity; for ten minutes it is asked last)
 
 
 def _codex_models():
@@ -201,11 +202,38 @@ def _codex_models():
     except (OSError, ValueError):
         own = None
     order = shown + [""] if own and known and own.group(1) not in known else [""] + shown
-    return [m for m in order if m not in _codex_refused] or order
+    order = [m for m in order if m not in _codex_refused] or order
+    return sorted(order, key=lambda m: time.time() - _codex_busy.get(m, 0) < 600)
 
 
-def _codex_run(prompt, images, out_dir, timeout=900, session=None):
-    """session: a list that gets the id of Codex's session (its folder in generated_images)"""
+def codex_refusal(said, model=None):
+    """why Codex gave nothing, by what it printed: "model" - the account does not hold it, "busy" - it is at capacity (both:
+    another one may answer, and this one is remembered), "limit", "login" or "". The connectors of the user's own Codex
+    print their sign-in troubles there too (Tripo's, 2026-12-26: it read as «Codex is not signed in»): not looked at."""
+    own = "\n".join(x for x in re.sub(r"\x1b\[[0-9;]*m", "", said).splitlines() if "rmcp" not in x and "mcp_" not in x).lower()
+    if "model_not_found" in own or "model is not supported" in own:
+        _codex_refused.add(model)
+        return "model"
+    if "usage limit" in own or "rate limit" in own:
+        return "limit"
+    if any(w in own for w in ("at capacity", "overloaded", "too many requests")):
+        _codex_busy[model] = time.time()
+        return "busy"
+    if any(w in own for w in ("codex login", "not logged in", "not signed in", "log in again", "sign in again", "401 unauthorized")):
+        return "login"
+    return ""
+
+
+def _codex_made(sessions):
+    """the newest picture these sessions of Codex drew, or None"""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "generated_images"
+    made = [p for s in sessions for p in (home / s).glob("*.png")]
+    return max(made, key=lambda p: p.stat().st_mtime, default=None)
+
+
+def _codex_run(prompt, images, out_dir, timeout=900, sessions=None, told=None):
+    """sessions: a list that gets the id of every session run here (its folder in generated_images; one a model, when
+    several are tried); told: a list that gets what each of them printed"""
     exe = codex_exe()
     if not exe:
         raise RuntimeError(_t("ref.codex_cli_not_found_install_it_and"))
@@ -213,9 +241,10 @@ def _codex_run(prompt, images, out_dir, timeout=900, session=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     last = out_dir / f"_codex_{int(time.time() * 1000)}.txt"
     cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "workspace-write", "-C", str(out_dir),
-           "-o", str(last)]
+           "--color", "never", "-o", str(last)]
     for im in images:
         cmd += ["--image", str(im)]
+    why = ""
     for model in _codex_models():
         # (the prompt comes on stdin, "-": --image would swallow it otherwise)
         r = subprocess.run(cmd + (["-m", model] if model else []) + ["-"], input=prompt, capture_output=True, text=True,
@@ -223,15 +252,22 @@ def _codex_run(prompt, images, out_dir, timeout=900, session=None):
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         text = last.read_text(encoding="utf-8", errors="replace").strip() if last.exists() else ""
         last.unlink(missing_ok=True)
-        said = (r.stderr or "") + (r.stdout or "")
-        if session is not None:
-            session[:] = re.findall(r"^session id: ([0-9a-f-]{36})\s*$", said, re.M)[:1]
-        if r.returncode == 0 or text or not ("model_not_found" in said or "model is not supported" in said):
+        # (colours, forced by FORCE_COLOR in the surroundings, stood inside «session id: ...» and hid it: 2026-12-26)
+        said = re.sub(r"\x1b\[[0-9;]*m", "", (r.stderr or "") + (r.stdout or ""))
+        if told is not None:
+            told.append(f"model {model or 'default'}, code {r.returncode}\n{said[-4000:]}")
+        if sessions is not None:
+            sessions += re.findall(r"session id: ([0-9a-f-]{36})", said)[:1]
+            if _codex_made(sessions):   # (the picture is there, whatever the run ended with)
+                break
+        why = "" if r.returncode == 0 or text else codex_refusal(said, model)
+        if why not in ("model", "busy"):   # (these two spend nothing: the next one)
             break
-        _codex_refused.add(model)   # (refused at once, nothing spent: the next one)
-    if r.returncode != 0 and not text:
-        tail = (r.stderr or r.stdout)[-400:]
-        if "login" in tail.lower() or "auth" in tail.lower():
+    if r.returncode != 0 and not text and not (sessions and _codex_made(sessions)):
+        tail = said[-400:]
+        if why == "busy":
+            raise RuntimeError(_t("ref.codex_is_busy"))
+        if why == "login":
             raise RuntimeError(_t("ref.codex_is_not_signed_in_run_codex") + tail)
         raise RuntimeError(_t("ref.codex_ended_with_an_error") + tail)
     return text
@@ -242,14 +278,12 @@ def codex_image(prompt, images, out_png, timeout=900):
     full = (f"Generate ONE image with your image generation tool and save it as the PNG file \"{out_png}\". "
             "Do not write or run any other code and do not change any other files. "
             "When done, reply with the full path of the saved file only.\n\n" + prompt)
-    session = []
-    _codex_run(full, images, out_png.parent, timeout, session)
-    if session and not out_png.exists():   # (now and then it draws the picture and does not copy it)
-        made = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "generated_images" / session[0]
-        made = sorted(made.glob("*.png"), key=lambda p: p.stat().st_mtime)
-        if made:
-            shutil.copyfile(made[-1], out_png)
+    sessions, told = [], []
+    _codex_run(full, images, out_png.parent, timeout, sessions, told)
+    if not out_png.exists() and (made := _codex_made(sessions)):   # (now and then it draws the picture and does not copy it)
+        shutil.copyfile(made, out_png)
     if not out_png.exists() or out_png.stat().st_size < 1000:
+        out_png.with_name(out_png.stem + "_codex.txt").write_text("\n\n".join(told), encoding="utf-8")   # (why: kept beside it)
         raise RuntimeError(_t("ref.codex_did_not_save_a_picture_the"))
     return out_png
 

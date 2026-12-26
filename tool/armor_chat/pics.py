@@ -57,8 +57,26 @@ def row(tiles, gap=8):
     return o
 
 
-def objects(im):
-    """the boxes of the separate drawings on a sheet with a flat background; [] when it is not one"""
+def grouped(boxes, sheet, views=0):
+    """which patches of a sheet are one drawing: a belt that hangs apart from its cuirass behind a black opening is no view of
+    its own. Boxes that overlap go together, and what lies in one cell when that gives just the views that were asked for"""
+    n, group = len(boxes), list(range(len(boxes)))
+    for _ in range(n):
+        for i in range(n):
+            for j in range(i):
+                a, b = ([f(boxes[k][c] for k in range(n) if group[k] == group[q]) for c, f in enumerate((min, min, max, max))] for q in (i, j))
+                if group[i] != group[j] and a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]:
+                    group = [group[j] if g == group[i] else g for g in group]
+    if views:
+        k = 2 if views < 5 else 3
+        cell = [min(int((b[1] + b[3]) / sheet[1]), 1) * k + min(int((b[0] + b[2]) / 2 / sheet[0] * k), k - 1) for b in boxes]
+        if len(set(cell)) == views:
+            return cell
+    return group
+
+
+def objects(im, views=0):
+    """the boxes of the separate drawings on a sheet with a flat background; [] when it is not one. views: how many were asked for"""
     from scipy.ndimage import binary_closing, binary_fill_holes, find_objects, label
     k = min(1.0, 900 / max(im.size))
     a = np.asarray(im.convert("RGB").resize((round(im.width * k), round(im.height * k)), Image.BILINEAR)).astype(int)
@@ -69,12 +87,15 @@ def objects(im):
     m = np.abs(a - bg).max(2) > 16
     m = binary_fill_holes(binary_closing(m, iterations=4))
     lab, n = label(m)
-    out = []
-    for i, s in enumerate(find_objects(lab)):
-        h, w = s[0].stop - s[0].start, s[1].stop - s[1].start
-        if (lab[s] == i + 1).sum() > 0.025 * m.size and min(h, w) > 60:
-            box = tuple(round(x / k) for x in (s[1].start, s[0].start, s[1].stop, s[0].stop))
-            out.append((box, Image.fromarray(((lab == i + 1) * 255).astype(np.uint8)).resize(im.size, Image.BILINEAR)))
+    out, size = [], np.bincount(lab.ravel(), minlength=n + 1)
+    parts = [(i, (s[1].start, s[0].start, s[1].stop, s[0].stop)) for i, s in enumerate(find_objects(lab), 1) if size[i] > 0.002 * m.size]
+    group = grouped([b for _, b in parts], m.shape[::-1], views)
+    for g in sorted(set(group)):
+        own = [p for p, q in zip(parts, group) if q == g]
+        box = [f(b[c] for _, b in own) for c, f in enumerate((min, min, max, max))]
+        if sum(size[i] for i, _ in own) > 0.025 * m.size and min(box[2] - box[0], box[3] - box[1]) > 60:
+            one = np.isin(lab, [i for i, _ in own])
+            out.append((tuple(round(x / k) for x in box), Image.fromarray((one * 255).astype(np.uint8)).resize(im.size, Image.BILINEAR)))
     return sorted(out, key=lambda x: x[0])
 
 
@@ -123,6 +144,7 @@ def likeness(ref, view, n=72):
     return float(iou * min(wa / wb, wb / wa) ** 0.5), float(np.nan_to_num(cor))
 
 
+ONE_SIDED = 0.75   # (how alike a piece's two sides look at most when both have to be drawn)
 # (a symmetric piece may be drawn from its other side, a view from above with its front any way round)
 TURNS = {"left": ("", "mirror"), "right": ("", "mirror"), "top": ("", 180, 90, 270)}
 
@@ -131,25 +153,30 @@ def turned(c, turn):
     return c if not turn else ImageOps.mirror(c) if turn == "mirror" else c.rotate(turn, expand=True)
 
 
-def align(path, folder, tag, symmetric=True):
-    """a reference picture -> [{view, file, iou}] laid over our views (folder/view_<name>.png); [] = just a picture"""
+def align(path, folder, tag, symmetric=True, ours="view_", views=()):
+    """a reference picture -> [{view, file, iou}] laid over our views (folder/view_<name>.png); [] = just a picture.
+    views: how they lie when it was drawn from our own sheet (model_sheet)"""
     folder = Path(folder)
     im = Image.open(path).convert("RGB")
-    boxes = objects(im)
+    boxes = objects(im, len(views))
     if not 1 <= len(boxes) <= 5:
         return []
-    ours = {v: Image.open(p).convert("RGBA") for v in ("front", "left", "back", "right", "top") if (p := folder / f"view_{v}.png").exists()}
+    ours = {v: Image.open(p).convert("RGBA") for v in ("front", "left", "back", "right", "top") if (p := folder / f"{ours}{v}.png").exists()}
     cuts, session = [], None
     for b, m in boxes:
         c, session = cut(im, b, m, folder, session)
         cuts.append(c)
     pairs = []
+    n = 2 if len(views) < 5 else 3
     for i, c in enumerate(cuts):
+        x0, y0, x1, y1 = boxes[i][0]
+        cell = min(int((y0 + y1) / im.height), 1) * n + min(int((x0 + x1) / 2 / im.width * n), n - 1)
+        hint = views[cell] if cell < len(views) else None
         for v, o in ours.items():
             for turn in TURNS.get(v if symmetric or v == "top" else "", ("",)):
                 iou, cor = likeness(turned(c, turn), o)
                 if iou > 0.7:
-                    pairs.append((iou + 0.6 * cor - 0.02 * bool(turn), i, v, turn, iou))
+                    pairs.append((iou + 0.6 * cor - 0.02 * bool(turn) + 0.4 * (v == hint), i, v, turn, iou))
     out, used, seen = [], set(), set()
     for s, i, v, turn, iou in sorted(pairs, reverse=True):
         if i in used or v in seen:
@@ -385,6 +412,17 @@ def sheet(folder, refs, built, boxes=None, big=1000, small=680):
     return out
 
 
+def tidy(path, most=2400):
+    """a generated picture as an ordinary PNG of a sensible size (a model may send a JPEG of 4096) -> the path"""
+    im = Image.open(path)
+    im.load()
+    if im.format != "PNG" or im.mode != "RGB" or max(im.size) > most:
+        im = im.convert("RGB")
+        im.thumbnail((most, most), Image.LANCZOS)
+        im.save(path)
+    return path
+
+
 def glance(folder, out, size=420):
     """a small strip for the chat: what a pass has built"""
     folder = Path(folder)
@@ -392,13 +430,23 @@ def glance(folder, out, size=420):
     row([flat(Image.open(folder / f"view_{v}.png"), size) for v in views], 4).save(out, quality=88)
 
 
-def model_sheet(folder, out, top=False, size=760):
-    """front, side and back on one flat dark picture: what a clean reference is drawn from. With the top: two rows of two"""
+def sheet_views(folder):
+    """the sides a clean reference is drawn from: front, side, back and top; both sides of a piece worn on one side (a
+    pauldron's outside is not its inside)"""
     folder = Path(folder)
-    t = [flat(Image.open(folder / f"view_{v}.png"), size, (21, 25, 33)) for v in ("front", "left", "back", "top")[:4 if top else 3]]
-    if not top:
-        return row(t, 0).save(out)
-    o = Image.new("RGB", (2 * size, 2 * size))
-    for i, q in enumerate(t):
-        o.paste(q, (i % 2 * size, i // 2 * size))
+    out = ["front", "left", "back", "top"]
+    if (folder / "view_right.png").exists():   # (only an uneven piece has it)
+        other = ImageOps.mirror(Image.open(folder / "view_right.png").convert("RGBA"))
+        box = other.getbbox()
+        if box and likeness(other.crop(box), Image.open(folder / "view_left.png").convert("RGBA"))[1] < ONE_SIDED:
+            out.insert(3, "right")
+    return out
+
+
+def model_sheet(folder, out, views, size=760):
+    """the piece's views on one flat dark picture in two rows: what a clean reference is drawn from"""
+    folder, n = Path(folder), 2 if len(views) < 5 else 3
+    o = Image.new("RGB", (n * size, 2 * size), (21, 25, 33))
+    for i, v in enumerate(views):
+        o.paste(flat(Image.open(folder / f"view_{v}.png"), size, (21, 25, 33)), (i % n * size, i // n * size))
     o.save(out)

@@ -1926,6 +1926,7 @@
  "ref.codex_cli_not_found_install_it_and": "Codex CLI not found. Install it and sign in with codex login.",
  "ref.codex_did_not_save_a_picture_the": "Codex did not save a picture (the subscription's image limit may be used up).",
  "ref.codex_ended_with_an_error": "Codex ended with an error: ",
+ "ref.codex_is_busy": "Codex is at capacity right now. Try again in a few minutes.",
  "ref.codex_is_not_signed_in_run_codex": "Codex is not signed in: run codex login in a terminal. ",
  "ref.model_returned_no_picture_answer": "Model {0} returned no picture. Answer: {1}",
  "ref.no_openrouter_key_set_menu_options": "No OpenRouter key set (menu «Options» → «Settings»).",

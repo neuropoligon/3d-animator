@@ -19,6 +19,7 @@ from PIL import Image  # noqa: E402
 from asset import Asset  # noqa: E402
 
 MAX_TRIANGLES = 250_000
+FLIP = np.array([-1.0, 1, 1])
 
 
 def node_matrix(n):
@@ -58,15 +59,45 @@ def symmetric(v):
     return float(np.median(d) / np.ptp(v, 0).max()), float(np.percentile(d, 90) / np.ptp(v, 0).max())
 
 
+def pair(src):
+    """a worn pair (bracers, boots, greaves): two meshes, one the mirror image of the other, on one unwrap -> which of them
+    is worked on (the character's left), which is made from it; None: not a pair"""
+    if len(src.parts) != 2:
+        return None
+    (_, v, f, uv), (_, w, g, ow) = src.parts
+    if v.shape != w.shape or f.shape != g.shape or np.abs(uv - ow).max() > 1e-4 or (np.sort(f, 1) != np.sort(g, 1)).any():
+        return None
+    return (0, 1) if v[:, 0].mean() > w[:, 0].mean() else (1, 0)
+
+
+def twin(src, one, other, v, n):
+    """the worked piece as its twin on the other arm or leg: mirrored, then laid as the old twin lay (each was fitted to its
+    own limb, some millimetres and degrees off an exact mirror image)"""
+    import igl
+    import trimesh
+    _, a, f, _ = src.parts[one]
+    a, b = a.astype(float), src.parts[other][1].astype(float)
+    m = a * FLIP
+    U, _, W = np.linalg.svd((b - b.mean(0)).T @ (m - m.mean(0)))
+    turn = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ W))]) @ W
+    move = b.mean(0) - turn @ m.mean(0)
+    left = b - (m @ turn.T + move)
+    _, hit, at = igl.point_mesh_squared_distance(v.astype(float), a, f.astype(np.int64))
+    tri = f[hit]
+    share = trimesh.triangles.points_to_barycentric(a[tri], at).clip(0, 1)
+    return (v * FLIP) @ turn.T + move + (left[tri] * share[:, :, None]).sum(1), (n * FLIP) @ turn.T
+
+
 def prepare(folder):
     src = Asset(folder / "source.glb")
     rigged = bool(src.g.get("skins"))
-    if rigged and len(src.parts) > 1:
+    two = pair(src) if rigged else None
+    if rigged and len(src.parts) > 1 and not two:
         raise ValueError("a rigged piece of several meshes")
     if sum(len(p[2]) for p in src.parts) > MAX_TRIANGLES:
         raise ValueError("unsupported mesh size")
     V, N, U, F, off = [], [], [], [], 0
-    for i, m in [(0, np.eye(4))] if rigged else placed(src):
+    for i, m in [(two[0] if two else 0, np.eye(4))] if rigged else placed(src):
         att, v, f, uv = src.parts[i]
         r = m[:3, :3]
         n = src.arr(att["NORMAL"]) @ np.linalg.inv(r)
@@ -81,7 +112,7 @@ def prepare(folder):
         Image.fromarray(a).save(folder / (k + ".png"))
     mid, far = symmetric(v)
     (folder / "piece.json").write_text(json.dumps({
-        "triangles": sum(len(f) for f in F), "rigged": rigged, "symmetric": mid < 0.012 and far < 0.05, "mirror": [mid, far],
+        "triangles": sum(len(f) for f in F) * (2 if two else 1), "rigged": rigged, "pair": bool(two), "symmetric": mid < 0.012 and far < 0.05, "mirror": [mid, far],
         "size": np.ptp(v, 0).tolist()}), encoding="utf8")
 
 
@@ -141,18 +172,27 @@ def publish(folder):
         acc.append(dict(bufferView=view(a.tobytes(), target=34963 if kind == "SCALAR" else 34962), componentType=ctype, count=len(a), type=kind, **k))
         return len(acc) - 1
 
-    att = {"POSITION": access(v.astype("<f4"), 5126, "VEC3", min=v.min(0).tolist(), max=v.max(0).tolist()),
-           "NORMAL": access(n.astype("<f4"), 5126, "VEC3"), "TEXCOORD_0": access(uv.clip(0, 1).astype("<f4"), 5126, "VEC2")}
     doc = {"asset": {"version": "2.0", "generator": "SF3D"}, "scene": 0}
+    two = pair(src) if src.g.get("skins") else None
+    made = {two[0] if two else 0: (v, n, f)}
+    if two:
+        made[two[1]] = *twin(src, *two, v, n), f[:, ::-1]
+    where, meshes = access(uv.clip(0, 1).astype("<f4"), 5126, "VEC2"), []
+    for i in sorted(made):
+        p, q, t = made[i]
+        p, q = p.astype("<f4"), q.astype("<f4")
+        att = {"POSITION": access(p, 5126, "VEC3", min=p.min(0).tolist(), max=p.max(0).tolist()), "NORMAL": access(q, 5126, "VEC3"), "TEXCOORD_0": where}
+        if src.g.get("skins"):
+            j, w = skin.transfer(src, i, p)
+            att["JOINTS_0"] = access(j.astype("<u2"), 5123, "VEC4")
+            att["WEIGHTS_0"] = access(w.astype("<f4"), 5126, "VEC4")
+        meshes.append({"name": "piece" if not i else f"piece_{i}",
+                       "primitives": [{"attributes": att, "indices": access(t.astype("<u4").ravel(), 5125, "SCALAR"), "material": 0}]})
     if src.g.get("skins"):
-        j, w = skin.transfer(src, 0, v)
-        att["JOINTS_0"] = access(j.astype("<u2"), 5123, "VEC4")
-        att["WEIGHTS_0"] = access(w.astype("<f4"), 5126, "VEC4")
         doc.update({k: json.loads(json.dumps(src.g[k])) for k in ("scenes", "scene", "nodes", "skins", "animations") if k in src.g})
         skin.rebind(doc, src, acc, view)
     else:
         doc.update(scenes=[{"nodes": [0]}], nodes=[{"mesh": 0, "name": "piece"}])
-    prim = {"attributes": att, "indices": access(f.astype("<u4").ravel(), 5125, "SCALAR"), "material": 0}
     images = []
     for a in pics:
         b = io.BytesIO()
@@ -160,7 +200,7 @@ def publish(folder):
         images.append({"mimeType": "image/png", "bufferView": view(b.getvalue())})
     # (seen from both sides: a plate's end that turns under itself on a sharp bend must not be see-through)
     mat = {"name": "piece", "doubleSided": True, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}, "metallicFactor": 1, "roughnessFactor": 1}, "normalTexture": {"index": 2}}
-    doc.update(meshes=[{"name": "piece", "primitives": [prim]}], materials=[mat], images=images, samplers=[{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+    doc.update(meshes=meshes, materials=[mat], images=images, samplers=[{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
                textures=[{"source": i, "sampler": 0} for i in range(3)], accessors=acc, bufferViews=views, buffers=[{"byteLength": len(blob)}])
     blob.extend(b"\0" * (-len(blob) % 4))
     doc["buffers"][0]["byteLength"] = len(blob)
@@ -175,17 +215,19 @@ def publish(folder):
     np.savez(out / "piece" / "mesh.npz", position=v, faces=f, uv=uv * [1, -1] + [0, 1], normal=n)
     with (out / "edit.obj").open("w", encoding="utf8") as fp:
         fp.write("mtllib edit.mtl\no Armor\n")
-        fp.writelines(f"v {x:.7g} {y:.7g} {w:.7g}\n" for x, y, w in v)
-        fp.writelines(f"vt {x:.7g} {1 - y:.7g}\n" for x, y in uv)
-        fp.writelines(f"vn {x:.5g} {y:.5g} {w:.5g}\n" for x, y, w in n)
         fp.write("usemtl Armor\n")
-        fp.writelines("f " + " ".join(f"{i + 1}/{i + 1}/{i + 1}" for i in q) + "\n" for q in f)
+        for k, i in enumerate(sorted(made)):
+            p, q, t = made[i]
+            fp.writelines(f"v {x:.7g} {y:.7g} {w:.7g}\n" for x, y, w in p)
+            fp.writelines(f"vt {x:.7g} {1 - y:.7g}\n" for x, y in uv)
+            fp.writelines(f"vn {x:.5g} {y:.5g} {w:.5g}\n" for x, y, w in q)
+            fp.writelines("f " + " ".join(f"{i + 1}/{i + 1}/{i + 1}" for i in c) + "\n" for c in t + k * len(v))
     (out / "edit.mtl").write_text("newmtl Armor\nKd 1 1 1\nmap_Kd color.png\n", encoding="utf8")
     n_islands = islands(uv, f)
-    (out / "uv.json").write_text(json.dumps(dict(islands=n_islands, after=len(f))), encoding="utf8")
+    (out / "uv.json").write_text(json.dumps(dict(islands=n_islands, after=len(f) * len(made))), encoding="utf8")
     (out / "stats.json").write_text(json.dumps(dict(
-        before=json.loads((folder / "piece.json").read_text(encoding="utf8"))["triangles"], after=len(f), mirrored=False, guarded=False, details=False,
-        caps=0, pits=0, lines=0, arcs=0, seams=None, rigged=bool(src.g.get("skins")), meshes=1, canTailor=False, tailored=True, islands=n_islands,
+        before=json.loads((folder / "piece.json").read_text(encoding="utf8"))["triangles"], after=len(f) * len(made), mirrored=False, guarded=False, details=False,
+        caps=0, pits=0, lines=0, arcs=0, seams=None, rigged=bool(src.g.get("skins")), meshes=len(made), canTailor=False, tailored=True, islands=n_islands,
         assistant=True)), encoding="utf8")
 
 

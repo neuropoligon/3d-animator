@@ -187,10 +187,26 @@ class Asking(unittest.TestCase):
         self.assertEqual((text, len(seen)), ('{"done": true}', 2))
         self.assertEqual(seen[0][seen[0].index("--sandbox") + 1], "read-only")
 
+    def test_a_busy_model_gives_way_and_another_s_sign_in_is_not_codex_s(self):
+        noise = 'ERROR rmcp::transport::worker: worker quit with fatal: AuthRequired(resource "https://a/oauth") login\n'
+        for said, key, tried in (("ERROR: Selected model is at capacity. Please try a different model.", "codexBusy", ["a", "b"]),
+                                 ("ERROR: exceeded retry limit, last status: 429 Too Many Requests", "codexBusy", ["a", "b"]), ("\x1b[31mNot logged in\x1b[0m", "codexLogin", ["a"]),
+                                 ("You've hit your usage limit", "limitOver", ["a"]), ("strange", "aiFailed", ["a"])):
+            seen = []
+
+            def run(cmd, **k):
+                seen.append(cmd[cmd.index("-m") + 1])
+                return types.SimpleNamespace(stdout="", stderr=noise + said, returncode=1)
+            with mock.patch.object(E.R, "codex_exe", lambda: "codex"), mock.patch.object(E.R, "_codex_models", lambda: ["a", "b"]), \
+                    mock.patch.object(E.R, "_codex_refused", set()), mock.patch.object(E.R, "_codex_busy", {}) as busy, mock.patch.object(E.subprocess, "run", run):
+                with self.assertRaises(E.Refused) as got:
+                    E.ask("codex", "RULES", "question", [], self.dir)
+                self.assertEqual((got.exception.key, seen, sorted(busy)), (key, tried, tried if key == "codexBusy" else []))
+
     def test_the_texts_of_every_refusal_exist(self):
         sys.path.insert(0, str(TOOL / "web"))
         import finish_lang
-        for k in ("noClaude", "noCodex", "noRouter", "claudeLogin", "codexLogin", "limitOver", "aiFailed", "aiSlow", "aiWords", "aiBusy", "aiPicture", "aiEmpty"):
+        for k in ("noClaude", "noCodex", "noRouter", "claudeLogin", "codexLogin", "limitOver", "codexBusy", "aiFailed", "aiSlow", "aiUnchecked", "aiWords", "aiBusy", "aiPicture", "aiEmpty"):
             self.assertTrue(all(finish_lang.TEXTS[k]), k)
 
 

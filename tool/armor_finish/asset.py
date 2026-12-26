@@ -35,6 +35,11 @@ class Asset:
         n = struct.unpack_from("<I", raw, 12)[0]
         self.g = g = json.loads(raw[20 : 20 + n])
         self.data = bytearray(raw[28 + n :])
+        # (Tripo names extensions it does not use, and those of a material's glass and shine: the mesh reads the same without)
+        if not g.get("extensionsRequired") and all(e.startswith("KHR_materials_") or e == "FB_ngon_encoding" for e in g.get("extensionsUsed", [])):
+            g.pop("extensionsUsed", None)
+            for m in g.get("materials", []):
+                m.pop("extensions", None)
         if g.get("extensionsUsed") or len(g.get("buffers", [])) != 1 or "uri" in g["buffers"][0]:
             raise ValueError("unsupported GLB layout")
         if any("targets" in p or p.get("mode", 4) != 4 for m in g["meshes"] for p in m["primitives"]):

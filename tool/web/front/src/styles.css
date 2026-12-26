@@ -316,6 +316,8 @@ body { overflow: hidden; font-variant-numeric: tabular-nums; background: var(--r
 .fchat-row.app { background: none; padding: 0 2px; color: var(--ash); }
 .fchat-row.bad { color: var(--mantine-color-red-5); }
 .fchat-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.fchat-sample img { display: block; width: 100%; border-radius: 3px; cursor: zoom-in; }
+.fsample { padding: 10px; border: 1px solid var(--seam); border-radius: 4px; }
 .fchat-pics img { display: block; max-width: 100%; max-height: 130px; border-radius: 3px; cursor: zoom-in; }
 /* the whole file name, wrapped: «knight armor 3d model.glb» and «… (1).glb» were both «knight armor 3d m…» */
 .mpick-name { text-align: center; overflow-wrap: anywhere; line-height: 1.25; }

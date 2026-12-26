@@ -1926,6 +1926,7 @@
  "ref.codex_cli_not_found_install_it_and": "Codex CLI не найден. Установите его и войдите командой codex login.",
  "ref.codex_did_not_save_a_picture_the": "Codex не сохранил картинку (возможно, исчерпан лимит подписки на картинки).",
  "ref.codex_ended_with_an_error": "Codex завершился с ошибкой: ",
+ "ref.codex_is_busy": "Codex сейчас перегружен. Попробуйте через несколько минут.",
  "ref.codex_is_not_signed_in_run_codex": "Codex не авторизован: выполните codex login в терминале. ",
  "ref.model_returned_no_picture_answer": "Модель {0} не вернула картинку. Ответ: {1}",
  "ref.no_openrouter_key_set_menu_options": "Не задан ключ OpenRouter (меню «Опции» → «Настройки»).",

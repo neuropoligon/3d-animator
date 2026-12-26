@@ -1,45 +1,50 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionIcon, Alert, Button, Checkbox, CloseButton, FileButton, Group, Loader, Modal, NumberInput, Select, Stack, Text, Textarea } from '@mantine/core';
+import { ActionIcon, Alert, Button, CloseButton, FileButton, Group, Loader, Modal, NumberInput, Select, Stack, Text, Textarea } from '@mantine/core';
 import { IconArrowBackUp, IconPhotoPlus, IconSend } from '@tabler/icons-react';
 import { useLocalStorage } from '@mantine/hooks';
 import { get, post, upload, type TaskSummary } from '../api';
 import { ZoomImage } from '../components/Zoom';
 import type { Result } from './EquipmentFinish';
+import { SampleCard, SampleOrder, type OrImage, type Order } from './FinishSample';
 
-type Message = { who: 'you' | 'ai' | 'app'; text: string; time: string; pics?: string[]; parts?: number; triangles?: number; version?: number; error?: boolean };
+type Message = { who: 'you' | 'ai' | 'app'; text: string; time: string; pics?: string[]; parts?: number; triangles?: number; version?: number; error?: boolean;
+  proposal?: number; sheet?: string; views?: string[]; missing?: string[] };
 type Talk = { id: string; folder: string; messages: Message[]; cost?: number; stage?: string; versions: { n: number; triangles: number; result: Result | null }[] };
-type Ways = { claude: boolean; codex: boolean; openrouter: boolean; openrouter_model: string; signed_out?: string[] };
+type Ways = { claude: boolean; codex: boolean; openrouter: boolean; openrouter_model: string; openrouter_image_model?: string; signed_out?: string[] };
 type Engine = 'claude' | 'codex' | 'openrouter';
 type Setup = { engine?: Engine; model?: string; passes: number };
 type OrModel = { id: string; name: string };
 const names = { claude: 'Claude', codex: 'Codex', openrouter: 'OpenRouter' };
 
 // The assistant of «Improve equipment»: words and pictures in, versions of the piece out (tool/web/finish_chat.py).
-export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJob, onShow, onCancel, onReset }: {
+export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJob, onShow, onSample, onCancel, onReset }: {
   path: string; kind: string; chat?: string; run?: string; busy: boolean; task?: TaskSummary;
   tr: (key: string, ...args: unknown[]) => string;
-  onJob: (job: { id: string; token: string }, chat: string) => void; onShow: (r: Result) => void; onCancel: () => void; onReset: () => void;
+  onJob: (job: { id: string; token: string }, chat: string) => void; onShow: (r: Result) => void; onSample: (picture: string) => void; onCancel: () => void; onReset: () => void;
 }) {
   const [talk, setTalk] = useState<Talk>();
   const [ways, setWays] = useState<Ways>();
   const [models, setModels] = useState<OrModel[]>([]);
+  const [painters, setPainters] = useState<OrImage[]>([]);
   const [setup, setSetup] = useLocalStorage<Setup>({ key: 'sf3d.finish.ai', defaultValue: { passes: 3 }, getInitialValueInEffect: false });
   // until the user picks one: the first program that is signed in (OpenRouter is paid, never by itself)
   const engine = setup.engine || (['claude', 'codex'] as const).find(e => ways?.[e] && !ways.signed_out?.includes(e)) || 'claude';
   const [text, setText] = useState('');
   const [files, setFiles] = useState<{ file: File; url: string }[]>([]);
-  const [draw, setDraw] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const said = useCallback((e: unknown) => { const m = (e as Error).message; setError(m.startsWith('finish.') ? tr(m.slice(7)) : m); }, [tr]);
 
+  const catalogue = () => {
+    get<{ text: OrModel[]; image: OrImage[] }>('/api/settings/openrouter_models').then(r => { setModels(r.text); setPainters(r.image); }).catch(() => {});
+  };
   useEffect(() => { get<Ways>('/api/equip/finish/engines').then(setWays).catch(() => {}); }, []);
   useEffect(() => {
     if (engine === 'openrouter' && ways?.openrouter && !models.length)
-      get<{ text: OrModel[] }>('/api/settings/openrouter_models').then(r => setModels(r.text)).catch(() => {});
-  }, [engine, ways, models.length]);
+      catalogue();
+  }, [engine, ways, models.length]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the talk is on the server: read again while it works, and once it has ended
   useEffect(() => {
     if (!chat) { setTalk(undefined); return; }
@@ -50,24 +55,31 @@ export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJo
     return () => { off = true; clearInterval(timer); };
   }, [chat, busy]);   // eslint-disable-line react-hooks/exhaustive-deps
   const count = talk?.messages.length || 0;
-  useEffect(() => { list.current?.scrollTo({ top: 1e6 }); }, [count, busy]);
+  useEffect(() => {
+    const box = list.current, down = () => box?.scrollTo({ top: 1e6 });
+    down();
+    box?.addEventListener('load', down, true);   // (a new message's pictures come after it and push it out of sight)
+    const timer = setTimeout(() => box?.removeEventListener('load', down, true), 4000);
+    return () => { clearTimeout(timer); box?.removeEventListener('load', down, true); };
+  }, [count, busy]);
 
   const add = (more: File[]) => setFiles(old => [...old, ...more.filter(f => /^image\/(png|jpeg|webp)$/.test(f.type)).map(file => ({ file, url: URL.createObjectURL(file) }))].slice(0, 6));
   const drop = (i: number) => setFiles(old => { URL.revokeObjectURL(old[i].url); return old.filter((_, k) => k !== i); });
-  const send = async () => {
-    if (busy || sending || !(text.trim() || files.length || draw)) return;
+  // what: nothing = the message as it is; draw = a reference first; accept = the correction by a reference the user has looked at
+  const ask = async (what: { draw?: true; again?: number; accept?: number } & Partial<Order>, words = text, own = true) => {
+    if (busy || sending) return;
     setSending(true); setError('');
     try {
-      const images = files.length ? (await upload(files.map(f => f.file))).map(f => f.path) : [];
+      const images = own && files.length ? (await upload(files.map(f => f.file))).map(f => f.path) : [];
       const r = await post<{ id: string; token: string; chat: string }>('/api/equip/finish/chat', {
-        chat: talk?.id, path, run, kind, text, images, engine, passes: setup.passes, draw,
-        model: engine === 'openrouter' ? setup.model || ways?.openrouter_model : undefined,
+        chat: talk?.id, path, run, kind, text: words, images, engine, passes: setup.passes,
+        model: engine === 'openrouter' ? setup.model || ways?.openrouter_model : undefined, ...what,
       });
-      files.forEach(f => URL.revokeObjectURL(f.url));
-      setText(''); setFiles([]); setDraw(false);
+      if (own) { files.forEach(f => URL.revokeObjectURL(f.url)); setText(''); setFiles([]); }
       onJob({ id: r.id, token: r.token }, r.chat);
     } catch (e) { said(e); } finally { setSending(false); }
   };
+  const send = () => { if (text.trim() || files.length) ask({}); };
   const back = async (version: number) => {
     setError('');
     try {
@@ -76,6 +88,9 @@ export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJo
     } catch (e) { said(e); }
   };
   const last = talk?.versions.length || 0;
+  const drawn = [...(talk?.messages || [])].reverse().find(m => m.proposal), sample = drawn?.proposal || 0;
+  // the step the user is at: nothing drawn yet, or a drawing no version was made after
+  const waits = !last || !!drawn && talk!.messages.indexOf(drawn) > talk!.versions.length && !talk!.messages.slice(talk!.messages.indexOf(drawn)).some(m => m.version);
 
   return <Stack gap="sm">
     <div className="fchat" ref={list}>
@@ -85,7 +100,10 @@ export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJo
         const v = m.version ? talk.versions[m.version - 1] : undefined;
         return <div key={i} className={'fchat-row ' + m.who + (m.error ? ' bad' : '')}>
           {m.text && <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.text}</Text>}
-          {!!m.pics?.length && <div className="fchat-pics">
+          {!!m.proposal && <SampleCard tr={tr} folder={talk.folder} pic={m.pics![0]} sheet={m.sheet} views={m.views || []} missing={m.missing || []}
+            last={m.proposal === sample} busy={busy || sending} onShow={() => onSample(talk.folder + '/' + m.pics![0])}
+            onAccept={() => ask({ accept: m.proposal }, '', false)} />}
+          {!m.proposal && !!m.pics?.length && <div className="fchat-pics">
             {m.pics.map(p => <ZoomImage key={p} src={talk.folder + '/' + p} group={m.pics!.map(q => talk.folder + '/' + q)} />)}
           </div>}
           {m.parts !== undefined && !v && <Text size="xs" c="dimmed">{tr('aiParts', m.parts, m.triangles!.toLocaleString())}</Text>}
@@ -100,6 +118,9 @@ export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJo
         <Text size="xs" c="dimmed" style={{ minWidth: 0 }}>{talk?.stage || tr('busy')} · {Math.round((task?.progress || 0) * 100)}%</Text>
         <Button variant="subtle" size="compact-xs" onClick={onCancel}>{tr('cancel')}</Button></Group>}
     </div>
+    <SampleOrder tr={tr} busy={busy || sending} main={waits} sample={sample} fits={!!drawn?.views?.length} ways={ways} models={painters}
+      onNeedModels={() => { if (!painters.length) catalogue(); }} onAccept={() => ask({ accept: sample }, '', false)}
+      onDraw={(o, remark) => sample ? ask({ draw: true, again: sample, ...o }, remark, false) : ask({ draw: true, ...o })} />
     {error && <Alert color="red" onClose={() => setError('')} withCloseButton>{error}</Alert>}
     <div onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); add([...e.dataTransfer.files]); }}>
       {files.length > 0 && <div className="fchat-pics" style={{ marginBottom: 6 }}>
@@ -114,10 +135,9 @@ export default function FinishChat({ path, kind, chat, run, busy, task, tr, onJo
         <FileButton accept="image/png,image/jpeg,image/webp" multiple onChange={f => add(f)}>
           {props => <ActionIcon {...props} variant="default" size={30} disabled={busy} title={tr('aiAttach')} aria-label={tr('aiAttach')}><IconPhotoPlus size={17} /></ActionIcon>}
         </FileButton>
-        <Button style={{ flex: 1 }} size="xs" loading={sending} disabled={busy || !(text.trim() || files.length || draw)} leftSection={<IconSend size={15} />} onClick={send}>{tr('aiSend')}</Button>
+        <Button style={{ flex: 1 }} size="xs" loading={sending} disabled={busy || !(text.trim() || files.length)} leftSection={<IconSend size={15} />} onClick={send}>{tr('aiSend')}</Button>
       </Group>
     </div>
-    <Checkbox label={tr('aiDraw')} description={tr('aiDrawHelp')} disabled={busy || !ways?.codex} checked={draw} onChange={e => setDraw(e.currentTarget.checked)} />
     <Group grow align="flex-start" gap="xs">
       <Select size="xs" label={tr('aiEngine')} allowDeselect={false} disabled={busy} value={engine}
         data={(Object.keys(names) as Engine[]).map(value => ({ value, label: names[value] + (ways && !ways[value] ? ` (${tr('aiMissing')})` : ''), disabled: !!ways && !ways[value] }))}

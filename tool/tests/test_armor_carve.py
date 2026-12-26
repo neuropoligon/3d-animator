@@ -265,6 +265,22 @@ class FromAbove(unittest.TestCase):
             np.savez(Path(d) / "base.npz", v=v, f=f[(v[f, 1] < 0.5).all(1)])   # (an open neck)
             self.assertFalse(carve.closed_above(d))
 
+    def test_a_view_into_the_piece_is_told_from_its_outside(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            v, f = ball(64, 40)
+            np.savez(Path(d) / "base.npz", v=v, f=f[(np.abs(v[f, 1]) < 0.6).all(1)])   # (a sleeve standing on its end)
+            self.assertGreater(carve.hollow(d, "top"), 0.3)
+            hole, solid = carve.inside(d, "top")   # (the opening itself, not the wall round it)
+            y, x = np.nonzero(hole)
+            r = np.hypot(x - 99.5, y - 99.5).max()
+            self.assertLess(r, np.hypot(*(np.nonzero(solid)[k] - 99.5 for k in (1, 0))).max() - 2)
+            self.assertTrue(hole[100, 100])
+            for view in ("front", "left", "back", "right"):
+                self.assertLess(carve.hollow(d, view), 0.05, view)
+            np.savez(Path(d) / "base.npz", v=v, f=f[(v[f, 2] > -0.3).all(1)])   # (a knee cop: a bowl open behind)
+            self.assertGreater(carve.hollow(d, "back"), 0.28)
+            self.assertLess(carve.hollow(d, "front"), 0.05)
+
     def test_a_view_from_above_is_known_any_way_round(self):
         def shape(points):
             im = Image.new("RGBA", (1000, 1000), (0, 0, 0, 0))

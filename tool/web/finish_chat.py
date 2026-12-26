@@ -1,10 +1,14 @@
 """«Improve equipment» -> Assistant: the user writes what to correct and shows pictures, an AI (Claude, Codex or a model of
 OpenRouter) answers with a program of parts, Blender builds it, the AI looks at the renders and corrects itself.
 
+The reference is a step of its own (the user, 2026-12-26): the app takes the piece from every side, Codex or a picture model
+of OpenRouter draws it clean, the user looks at the proposal and only his button carves it into the piece.
+
     work/armor_chat/<id>/      a talk about one model
         session.json           what was said, the program, the versions
         source.glb base.npz    the piece as the talk took it (tool/armor_chat/pack.py)
         view_*.png clay_*.png  the piece now; ref_*.png the user's drawing laid over the same grid
+        sample_<n>.png         the n-th proposal of the artist, sample_<n>_sheet.png what it was drawn from
         drawn_<n>/             the piece carved by the n-th drawing (tool/armor_chat/carve.py)
     work/armor_finish/<id>/    every finished version: an ordinary run of the step, so the preview, saving beside the model
                                or in its place and repainting work as for any improvement
@@ -25,7 +29,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 
 import sf3d_tool as T
-from finish_lang import label
+from finish_lang import TEXTS, label
 
 ROOT = Path(__file__).resolve().parents[1] / "armor_chat"
 if str(ROOT) not in sys.path:
@@ -37,6 +41,15 @@ import pics  # noqa: E402
 import program as PG  # noqa: E402
 
 PASSES = (1, 6)
+PAINTERS = ("codex", "openrouter")
+# what the drawing should be like, unless the user wrote his own (finish_lang: aiBrief, the same in his language)
+BRIEF = ("A clean hard-surface concept. Every plate gets straight or evenly curved crisp edges with a thin worn bevel, flat even surfaces, clean "
+         "dark gaps between plates, and small details drawn sharply. No dents, no melted shapes, no new parts. The model came out of a "
+         "generator, so it has defects that are not the design: a crumpled, torn or sagging rim, a bent corner, a rivet melted or missing in a "
+         "row, a place that differs from its twin on the other side. Repair them.")
+SIDES = {"front": "from the front", "left": "from its left side", "back": "from the back", "right": "from its right side",
+         "top": "from straight above with its front towards the bottom edge"}
+COUNT = {4: "four", 5: "five"}
 PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 KEEP_DAYS = 14
 BODIES = ("smooth", "drawn")   # (bases that differ from the piece as it came)
@@ -70,6 +83,34 @@ def history(s, most=14):
     """the talk so far, for an AI that sees each question afresh"""
     rows = [f"{'User' if m['who'] == 'you' else 'You'}: {m['text'][:700]}" for m in s["messages"] if m["who"] in ("you", "ai") and m["text"]]
     return "\n".join(rows[-most:])
+
+
+def order(s, views, brief="", theirs=0, again=False, remark=""):
+    """what the artist is told: the sheet as it is taken, how it should look, what the user wants"""
+    cells_ = ("top left", "top right", "bottom left", "bottom right") if len(views) < 5 else (
+        "top left", "top middle", "top right", "bottom left", "bottom middle")
+    out = [f"The first attached picture shows one piece of game equipment{'' if s['kind'] == 'other' else ' (' + s['kind'].replace('_', ' ') + ')'} "
+           f"{COUNT[len(views)]} times: " + ", ".join(f"{SIDES[v]} ({c})" for v, c in zip(views, cells_)) + ". Redraw the same sheet: the same "
+           f"{COUNT[len(views)]} views in the same places, turned the same way, all of them showing the same details, the same size, silhouette, "
+           "proportions, plates, openings and colours on the same flat dark background. No text, no frames, no shadows on the background, "
+           "nothing but the piece." + (" The left and the right side are the same unless they are clearly meant to differ." if "right" not in views else
+                                       " It is worn on one side of the body: its left and its right side differ, keep each as it is.")]
+    own = brief.strip()
+    out.append("What the drawing should be like: " + (BRIEF if not own or own in TEXTS["aiBrief"] else own))
+    n = 2
+    if again:
+        out.append("The second attached picture is your drawing of it from before. Keep it as it is, in every view, and change only what the user asks now.")
+        n = 3
+    if theirs:
+        out.append(f"The attached picture{'s' * (theirs > 1)} from number {n} on are the user's. Where they show the piece drawn anew, that is the design: "
+                   "keep exactly its plates, lines, details and colours in every view, and work out the views it does not show so that they fit it. Where "
+                   "they are screenshots of the piece with marks, the marked places are what to put right (do not draw the marks).")
+    wish = "\n".join(m["text"] for m in s["messages"] if m["who"] == "you" and m["text"] and not m.get("own"))[-1500:]
+    if remark:
+        out.append("What the user asks to change now: " + remark[-1500:])
+    elif wish:
+        out.append("What the user wants: " + wish)
+    return "\n\n".join(out)
 
 
 def question(s, first, report, wrong, last_pass):
@@ -154,13 +195,14 @@ def mount(app, tasks, Task, allowed, FA):
         close = [q for v in s["refs"] for q in cells.tiles(folder, s["refs"], v, built)] if s["program"].get("base") != "drawn" else []
         return pics.sheet(folder, s["refs"], built, boxes) + close + [("a picture from the user, not laid over the grid", folder / f) for f in s["loose"][-3:]]
 
-    def take(s, folder, files):
-        """the user's pictures: laid over our views when they show the piece's views on a flat background"""
+    def take(s, folder, files, views=()):
+        """the user's pictures: laid over our views when they show the piece's views on a flat background. views: how they lie on
+        a drawing made from our own sheet"""
         laid = 0
         for f in files:
             tag = Path(f).stem
             try:
-                got = pics.align(folder / f, folder, tag, s["symmetric"])
+                got = pics.align(folder / f, folder, tag, s["symmetric"], views=views)
             except Exception as e:   # (no cutter's weights, a broken file: it is still shown as a picture)
                 print("armor_chat: a picture is not laid over the views:", repr(e)[:200], flush=True)
                 got = []
@@ -177,32 +219,52 @@ def mount(app, tasks, Task, allowed, FA):
         store(folder, s)
         return laid
 
-    def draw(t, s, folder):
-        """a clean drawing of the piece by Codex, from our own renders of it and the user's pictures"""
+    def ready(t, folder, s):
+        """the piece taken apart and seen from every side, once for a talk"""
+        if (folder / "base.npz").is_file():
+            return
+        try:
+            pack(t, folder, "prepare")
+        except Exception:
+            t.check()
+            raise RuntimeError(label("unsupported")) from None
+        info = json.loads((folder / "piece.json").read_text(encoding="utf-8"))
+        s["symmetric"], s["program"]["symmetric"] = info["symmetric"], info["symmetric"]
+        (folder / "program.json").write_text(json.dumps(s["program"]), encoding="utf-8")
+        kit(t, folder, "views", 0.01, 0.04)
+        for f in folder.glob("view_*.png"):   # (the references are laid over the piece as it came)
+            shutil.copyfile(f, folder / f"first_{f.name}")
+        store(folder, s)
+
+    def propose(t, folder, painter, model, brief, again, remark):
+        """a clean drawing of the piece from our own renders of it and the user's pictures; it waits for the user's word"""
         import refgen
-        own, n = folder / "_sheet.png", sum(m.get("drawn", 0) for m in s["messages"]) + 1
-        top = carving.closed_above(folder)
-        pics.model_sheet(folder, own, top)
-        out = folder / f"drawn_{n}.png"
-        wish = "\n".join(m["text"] for m in s["messages"] if m["who"] == "you")[-1500:]
+        s = load(folder)
+        t.set_progress(0.01)
+        ready(t, folder, s)
+        n = 1 + max([m["proposal"] for m in s["messages"] if m.get("proposal")], default=0)
+        views, sheet, out = pics.sheet_views(folder), folder / f"sample_{n}_sheet.png", folder / f"sample_{n}.png"
+        pics.model_sheet(folder, sheet, views)
         theirs = [folder / p for m in s["messages"] if m["who"] == "you" for p in m.get("pics", []) if (folder / p).is_file()][-2:]
-        refgen.codex_image(
-            f"The {'first ' if theirs else ''}attached picture shows one piece of game equipment "
-            + ("four times: from the front (top left), from its left side (top right), from the back (bottom left) and from straight "
-               "above with its front towards the bottom edge (bottom right). Redraw the same sheet as a clean hard-surface concept: "
-               "the same four views" if top else "three times: from the front, from its left side, from the back. "
-               "Redraw the same sheet as a clean hard-surface concept: the same three views")
-            + " in the same places, all of them showing the same details, the same size, "
-            "silhouette, proportions, plates, openings and colours on the same flat dark background. Every plate gets straight or evenly curved crisp "
-            "edges with a thin worn bevel, flat even surfaces, clean dark gaps between plates, and small details drawn sharply. No dents, "
-            "no melted shapes, no new parts, no text, no shadows on the background. The model came out of a generator, so it has defects "
-            "that are not the design: a crumpled, torn or sagging rim, a bent corner, a rivet melted or missing in a row, a place that differs "
-            "from its twin on the other side. Repair them: the left and the right side are the same unless they are clearly meant to differ."
-            + ("\nThe other attached pictures are the user's. Where they show the piece drawn anew, that is the design: keep exactly its "
-               "plates, lines, details and colours in every view, and work out the views it does not show so that they fit it. Where they are "
-               "screenshots of the piece with marks, the marked places are what to put right (do not draw the marks)." if theirs else "")
-            + (f"\nWhat the user wants: {wish}" if wish else ""), [own, *theirs], out)
-        return out.name
+        before = [folder / f"sample_{again}.png"] if again else []
+        words = order(s, views, brief, len(theirs), bool(before), remark)
+        (folder / f"sample_{n}.txt").write_text(words, encoding="utf-8")
+        who = "Codex" if painter == "codex" else model
+        s["messages"].append({"who": "app", "text": label("aiSheet").format(who), "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "pics": [sheet.name]})
+        stage(t, folder, s, label("aiDraws").format(who))
+        t.set_progress(0.1)
+        if painter == "codex":
+            refgen.codex_image(words, [sheet, *before, *theirs], out)
+        else:
+            refgen.openrouter_image(T.load_config().get("openrouter_key"), model, words, [sheet, *before, *theirs], out, "1:1" if len(views) < 5 else "3:2")
+            s["cost"] = round((s.get("cost") or 0) + (refgen.spent(model)["last"] or 0), 4)
+        t.check()
+        t.set_progress(0.9)
+        # laid over the views at once: one that does not fit is told now, not after the user has said yes to it
+        seen = [g["view"] for g in pics.align(pics.tidy(out), folder, out.stem, s["symmetric"], "first_view_", views)]
+        say(folder, s, "app", label("aiDrawn" if seen else "aiDrawnBad"), pics=[out.name], proposal=n, sheet=sheet.name, by=who,
+            views=[v for v in views if v in seen], missing=[v for v in views if v not in seen])
+        return {"chat": folder.name, "result": None, "sample": (folder / out.name).as_posix(), "sheet": sheet.as_posix()}
 
     def finish(t, s, folder, a):
         """the version the user gets: one unwrap, baked maps, the skeleton's weights, the body mask -> a run of the step"""
@@ -223,37 +285,18 @@ def mount(app, tasks, Task, allowed, FA):
     def FA_base():
         return Path(T.load_config()["work_dir"]).resolve() / "armor_finish"
 
-    def turn(t, folder, files, engine, model, passes, wants_drawing):
+    def turn(t, folder, files, engine, model, passes, accepted):
         s = load(folder)
         t.set_progress(0.01)
-        if not (folder / "base.npz").is_file():
-            try:
-                pack(t, folder, "prepare")
-            except Exception:
-                t.check()
-                raise RuntimeError(label("unsupported")) from None
-            info = json.loads((folder / "piece.json").read_text(encoding="utf-8"))
-            s["symmetric"], s["program"]["symmetric"] = info["symmetric"], info["symmetric"]
-            (folder / "program.json").write_text(json.dumps(s["program"]), encoding="utf-8")
-            kit(t, folder, "views", 0.01, 0.04)
-            for f in folder.glob("view_*.png"):   # (the references are laid over the piece as it came)
-                shutil.copyfile(f, folder / f"first_{f.name}")
-            store(folder, s)
-        if wants_drawing:
-            stage(t, folder, s, label("aiDraws"))
-            name = draw(t, s, folder)
-            t.check()
-            say(folder, s, "app", label("aiDrawn"), pics=[name], drawn=1)
-            files = [name, *files]
-        mine = {v: f for v, f in s["refs"].items() if not f.startswith("ref_drawn_")}
+        ready(t, folder, s)
         if files:
+            if accepted:   # (the user has said yes to this one: every view is taken from it)
+                s["refs"] = {}
+                s["loose"] += files[1:]
             for f in folder.glob("first_view_*.png"):
                 shutil.copyfile(f, folder / f.name[6:])
-            laid = take(s, folder, files)
-            if wants_drawing:   # (the user's own views stay the main ones, Codex adds those that are missing)
-                s["refs"].update({v: f for v, f in mine.items() if s["refs"].get(v, "").startswith("ref_drawn_")})
-                store(folder, s)
-            if laid:
+            laid = take(s, folder, files[:1] if accepted else files, pics.sheet_views(folder) if accepted else ())
+            if laid and not accepted:
                 say(folder, s, "app", label("aiLaid"))
             if s["program"].get("parts") or s["program"].get("shape"):   # (the views again show the piece as it is now)
                 kit(t, folder, "build", 0.04, 0.06)
@@ -281,7 +324,15 @@ def mount(app, tasks, Task, allowed, FA):
             a = start + step * n
             t.set_progress(a)
             stage(t, folder, s, label("aiLooks").format(n + 1, passes))
-            text, more = engines.ask(engine, system, question(s, n == 0, report, wrong, n == passes - 1), pictures(s, folder, boxes), folder, model)
+            try:
+                text, more = engines.ask(engine, system, question(s, n == 0, report, wrong, n == passes - 1), pictures(s, folder, boxes), folder, model)
+            except engines.Refused as e:
+                t.check()
+                if not built:
+                    raise
+                t.set_lines([*t.lines, e.detail])   # (the drawing is carved in already: the user gets that)
+                say(folder, s, "app", label(e.key) + " " + label("aiUnchecked"))
+                break
             t.check()
             cost += more.get("cost") or 0
             (folder / f"answer_{len(s['messages'])}.txt").write_text(text, encoding="utf-8")
@@ -290,7 +341,10 @@ def mount(app, tasks, Task, allowed, FA):
             except ValueError:
                 dud += 1
                 if dud > 1:
-                    raise RuntimeError(label("aiWords")) from None
+                    if not built:
+                        raise RuntimeError(label("aiWords")) from None
+                    say(folder, s, "app", label("aiWords") + " " + label("aiUnchecked"))
+                    break
                 wrong = ["it was not one JSON object: answer with the JSON object only"]
                 continue   # (asked again, the pass is not spent)
             before = json.dumps(s["program"], sort_keys=True)
@@ -339,7 +393,9 @@ def mount(app, tasks, Task, allowed, FA):
     @app.get("/api/equip/finish/engines")
     async def ways():
         cfg = T.load_config()
-        return {**await asyncio.to_thread(engines.available, cfg), "signed_out": await asyncio.to_thread(engines.signed_out), "openrouter_model": cfg.get("assistant_openrouter_model") or engines.OPENROUTER_MODEL}
+        return {**await asyncio.to_thread(engines.available, cfg), "signed_out": await asyncio.to_thread(engines.signed_out),
+                "openrouter_model": cfg.get("assistant_openrouter_model") or engines.OPENROUTER_MODEL,
+                "openrouter_image_model": cfg.get("openrouter_image_model") or "google/gemini-2.5-flash-image"}
 
     @app.get("/api/equip/finish/chat/{key}")
     async def look(key: str):
@@ -347,17 +403,20 @@ def mount(app, tasks, Task, allowed, FA):
 
     @app.post("/api/equip/finish/chat")
     async def send(req: Request):
-        """{chat | path + run, kind, text, images: [paths], engine, model, passes, draw} -> {id: the task, token, chat}"""
+        """{chat | path + run, kind, text, images: [paths]} and what to do -> {id: the task, token, chat}
+        draw: a proposal of the artist {painter, painter_model, brief, again: the proposal to change by the text}
+        otherwise the piece is corrected {engine, model, passes, accept: the proposal to do it by}"""
         r = await req.json()
-        text, engine = str(r.get("text") or "").strip()[:4000], r.get("engine")
-        if engine not in engines.ASK or not isinstance(r.get("passes", 3), int):
+        text, wants = str(r.get("text") or "").strip()[:4000], r.get("draw") is True
+        engine = r.get("painter" if wants else "engine")
+        if engine not in (PAINTERS if wants else engines.ASK) or not isinstance(r.get("passes", 3), int):
             raise HTTPException(400, "finish.invalid")
         if not engines.available(T.load_config())[engine]:
             raise HTTPException(400, "finish." + {"claude": "noClaude", "codex": "noCodex", "openrouter": "noRouter"}[engine])
         images = [allowed(p) for p in (r.get("images") or [])[:6]]
         if any(p.suffix.lower() not in PICTURES or not p.is_file() or p.stat().st_size > 40_000_000 for p in images):
             raise HTTPException(400, "finish.aiPicture")
-        if not text and not images and r.get("draw") is not True:
+        if not text and not images and not wants and not r.get("accept"):
             raise HTTPException(400, "finish.aiEmpty")
         new = not r.get("chat")
         if new:
@@ -380,20 +439,34 @@ def mount(app, tasks, Task, allowed, FA):
             if busy(folder.name):
                 raise HTTPException(409, "finish.aiBusy")
             s = load(folder)
-        model = str(r.get("model") or "").strip()[:120] or None
-        s["engine"], s["model"], s["stage"] = engine, model, label("aiReads")
+        drawn = {m["proposal"]: m for m in s["messages"] if m.get("proposal") and (folder / m["pics"][0]).is_file()}
+        accept, again = r.get("accept"), r.get("again") if wants else None
+        if accept is not None and (wants or not drawn.get(accept, {}).get("views")) or again is not None and again not in drawn:
+            raise HTTPException(400, "finish.invalid")
+        model = str(r.get("painter_model" if wants else "model") or "").strip()[:120] or None
+        if wants and engine == "openrouter":
+            model = model or T.load_config().get("openrouter_image_model") or "google/gemini-2.5-flash-image"
+        if not wants:
+            s["engine"], s["model"] = engine, model
+        s["stage"] = label("aiReads")
         files = []
         for p in images:
             name = f"in_{len(s['messages'])}_{len(files)}{p.suffix.lower()}"
             shutil.copyfile(p, folder / name)
             files.append(name)
-        say(folder, s, "you", text, pics=files)
+        # (own: the button's words, not a wish of the user's for the artist)
+        words = text or (label("aiAccepted").format(accept) if accept else "" if files or not wants else label("aiRedraw" if again else "aiSample"))
+        say(folder, s, "you", words, pics=files, **({} if text or files else {"own": True}))
         passes = max(PASSES[0], min(PASSES[1], r.get("passes", 3)))
-        wants = r.get("draw") is True
+        brief = str(r.get("brief") or "")[:3000]
+        if accept:
+            files = [drawn[accept]["pics"][0], *files]
 
         def job(t):
             try:
-                return turn(t, folder, files, engine, model, passes, wants)
+                if wants:
+                    return propose(t, folder, engine, model, brief, again if text else None, text if again else "")
+                return turn(t, folder, files, engine, model, passes, bool(accept))
             except engines.Refused as e:
                 t.check()
                 t.set_lines([*t.lines, e.detail])

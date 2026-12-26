@@ -7,6 +7,7 @@ import { useT } from '../i18n';
 import Viewer3D from '../components/Viewer3D';
 import ModelThumb, { freshThumb } from '../components/ModelThumb';
 import { pickModel } from '../components/ModelPicker';
+import { zoom } from '../components/Zoom';
 import FinishChat from './FinishChat';
 import type { MadeRow } from './EquipSteps';
 
@@ -29,6 +30,7 @@ export type Result = {
 type State = {
   path?: string; kind: string; symmetry: boolean; materials: boolean; details: boolean; seams?: boolean; tailor: boolean; motion?: boolean; fitMotion?: boolean;
   job?: {id: string; token: string; paint: boolean; chat?: boolean}; ai?: boolean; chat?: string; result?: Result; painted?: Result; view: string; style?: string;
+  sample?: string;   // (the artist's proposal shown large, FinishChat)
   saved?: Record<string, string>;   // (a version's id -> the file it was saved to)
 };
 const initial: State = { kind: 'other', symmetry: true, materials: true, details: true, tailor: false, view: 'before' };
@@ -65,7 +67,7 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
     }
     if (task.status === 'done') {
       set(prev => ({ ...prev, job: undefined, view: 'after', ...(prev.job?.paint
-        ? { painted: task.result } : prev.job?.chat ? task.result?.result ? { result: task.result.result, painted: undefined } : { view: prev.view }
+        ? { painted: task.result } : prev.job?.chat ? task.result?.sample ? { sample: task.result.sample, view: 'sample' } : task.result?.result ? { result: task.result.result, painted: undefined } : { view: prev.view }
         : { result: task.result, painted: undefined }) }));
     } else if (['error', 'cancelled'].includes(task.status)) {
       if (task.status === 'error' && !s.job.chat) setError(task.error?.replace(/^RuntimeError: /, '') || t('finish.failed'));
@@ -115,15 +117,19 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
     const p = await pickModel({ key: 'finish', title: tr('pick') });
     if (p) choose(p.path);
   };
-  const views = ['before', ...(s.painted ? ['base'] : []), 'after', 'uv'];
+  const views = ['before', ...(s.sample ? ['sample'] : []), ...(s.painted ? ['base'] : []), ...(r ? ['after', 'uv'] : [])];
+  const view = views.includes(s.view) ? s.view : 'before';
   return <div className="work" style={{ gridTemplateColumns: 'minmax(0, 1fr) clamp(295px, 26vw, 370px)' }}>
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      {r && <Group justify="center" py={6}>
-        <SegmentedControl size="xs" value={s.view} onChange={view => update({ view })}
+      {(r || s.sample) && <Group justify="center" py={6}>
+        <SegmentedControl size="xs" value={view} onChange={view => update({ view })}
           data={views.map(value => ({ value, label: tr(value === 'after' && s.painted ? 'painted' : value) }))} />
       </Group>}
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
         <Viewer3D key={s.path} url={preview || null} empty={tr('empty')} closeup={false} />
+        {view === 'sample' && <div style={{ position: 'absolute', inset: 0, background: 'var(--panel)', zIndex: 5 }}>
+          <img alt={tr('sample')} src={fileUrl(s.sample!)} className="zoomable" onClick={() => zoom([s.sample!])} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+        </div>}
         {r && s.view === 'uv' && <div style={{ position: 'absolute', inset: 0, background: 'var(--panel)', zIndex: 5 }}>
           <img alt={tr('uv')} src={file('color.png')} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
         </div>}
@@ -154,8 +160,9 @@ export default function EquipmentFinish({ rows, scope, onReplaced }: { rows: Mad
           run={r && !r.assistant && s.view !== 'before' ? out!.id : undefined}
           onJob={(job, chat) => update({ job: { ...job, paint: false, chat: true }, chat })}
           onShow={result => update({ result, painted: undefined, view: 'after' })}
+          onSample={sample => update({ sample, view: 'sample' })}
           onCancel={() => s.job && post('/api/tasks/' + s.job.id + '/cancel').catch(e => setError(String(e)))}
-          onReset={() => update({ chat: undefined })} />}
+          onReset={() => update({ chat: undefined, sample: undefined, view: view === 'sample' ? 'before' : s.view })} />}
         {s.path && !s.ai && <>
           <Select label={tr('kind')} allowDeselect={false} disabled={busy} value={s.kind}
             data={kinds.map(value => ({ value, label: tr(value) }))} onChange={kind => kind && update({kind})} />

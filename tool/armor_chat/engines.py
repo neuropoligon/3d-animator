@@ -109,13 +109,13 @@ def ask_codex(system, text, pictures, work, model=None):
     room = Path(work) / "codex"
     room.mkdir(exist_ok=True)
     out = room / f"_{int(time.time() * 1000)}.txt"
-    cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-C", str(room), "-o", str(out),
+    cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "--color", "never", "-C", str(room), "-o", str(out),
            "-c", 'model_reasoning_effort="high"']   # (reading coordinates off a drawing takes looking)
     for _, p in pictures:
         cmd += ["--image", str(p)]
     names = "\n".join(f"Picture {i + 1}: {title}." for i, (title, _) in enumerate(pictures))
     ask = system + "\n\nDo not run any commands and do not read or write files: look at the attached pictures and answer.\n\n" + names + "\n\n" + text
-    said = ""
+    why = said = ""
     for m in [model] if model else R._codex_models():
         r = subprocess.run(cmd + (["-m", m] if m else []) + ["-"], input=ask, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=LIMIT, creationflags=HIDE)
@@ -124,11 +124,10 @@ def ask_codex(system, text, pictures, work, model=None):
         if got:
             return got, {}
         said = (r.stderr or "") + (r.stdout or "")
-        if not ("model_not_found" in said or "model is not supported" in said):
+        why = R.codex_refusal(said, m)
+        if why not in ("model", "busy"):
             break
-        R._codex_refused.add(m)
-    low = said.lower()
-    raise Refused("codexLogin" if "login" in low or "not signed in" in low else "limitOver" if "usage limit" in low or "rate limit" in low else "aiFailed", said)
+    raise Refused({"login": "codexLogin", "limit": "limitOver", "busy": "codexBusy"}.get(why, "aiFailed"), said)
 
 
 def ask_openrouter(system, text, pictures, work, model=None):
