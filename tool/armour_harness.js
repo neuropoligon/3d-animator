@@ -5,13 +5,14 @@
 // Every plate is smooth, thick, its edges rolled; each moves whole with its bones (the lames slide over one another).
 // The style is a parameter of the piece (S.p.harness = 'knight'), so the sliders, the saved pieces and the bake are the
 // editor's own; the elbow cop, the knee cop and the sabaton (made by Blender scripts in the other styles) are built here.
-const KN_KINDS = ['bracer', 'rerebrace', 'greave', 'cuisse', 'cuirass', 'pauldron', 'tassets', 'gorget', 'elbow', 'poleyn', 'footwear', 'glove', 'codpiece'];
-const isKnight = (p) => p.harness === 'knight' && KN_KINDS.includes(S.piece);
+const KN_KINDS = ['bracer', 'rerebrace', 'greave', 'cuisse', 'cuirass', 'pauldron', 'tassets', 'gorget', 'elbow', 'poleyn', 'footwear', 'glove', 'codpiece', 'helmet'];
+const isKnight = (p) => knightOn(p) && KN_KINDS.includes(S.piece) && !(p.harness === 'knight' && S.piece === 'helmet');   // (the sets of armour_sets.js too)
 const knRel = (a, m) => ((a - m + Math.PI) % TAU + TAU) % TAU - Math.PI;
 const knDeg = THREE.MathUtils.degToRad;
 const KN_EDGE = [0, .1, .28, .5, .72, .9, 1.08];   // rows across a rolled edge, in its widths
 
 // a sheet with thickness between two grids of points, its rim closed; wound outwards whichever way the grid runs
+// (mat: a slot, or (row, column) -> [slot, role] - an edge of another material)
 function knSheet(acc, nR, nC, closed, inner, outer, uv, face, mat = PLATE, role = 'plate') {
   const I = [], O = [];
   for (let i = 0; i < nR; i++) { I.push([]); O.push([]); for (let j = 0; j < nC; j++) { I[i].push(inner(i, j)); O[i].push(outer(i, j)); } }
@@ -21,13 +22,13 @@ function knSheet(acc, nR, nC, closed, inner, outer, uv, face, mat = PLATE, role 
     s += Math.sign(n.dot(x.subVectors(O[i][j], I[i][j])));
   }
   const V = [I, O].map((G) => G.map((row, i) => row.map((q, j) => acc.vert(q, ...uv(i, j), face(i, j)))));
-  const put = (q, rev) => acc.face(rev === (s > 0) ? q.reverse() : q, mat, role);
+  const of = typeof mat === 'function' ? mat : () => [mat, role], put = (q, rev, i, j) => acc.face(rev === (s > 0) ? q.reverse() : q, ...of(i, j));
   for (let i = 0; i + 1 < nR; i++) for (let j = 0; j + 1 < nC; j++) {
-    put([V[1][i][j], V[1][i][j + 1], V[1][i + 1][j + 1], V[1][i + 1][j]], false);
-    put([V[0][i][j], V[0][i][j + 1], V[0][i + 1][j + 1], V[0][i + 1][j]], true);
+    put([V[1][i][j], V[1][i][j + 1], V[1][i + 1][j + 1], V[1][i + 1][j]], false, i, j);
+    put([V[0][i][j], V[0][i][j + 1], V[0][i + 1][j + 1], V[0][i + 1][j]], true, i, j);
   }
-  for (const i of [0, nR - 1]) for (let j = 0; j + 1 < nC; j++) put([V[0][i][j], V[0][i][j + 1], V[1][i][j + 1], V[1][i][j]], i !== 0);
-  if (!closed) for (const j of [0, nC - 1]) for (let i = 0; i + 1 < nR; i++) put([V[0][i][j], V[0][i + 1][j], V[1][i + 1][j], V[1][i][j]], j === 0);
+  for (const i of [0, nR - 1]) for (let j = 0; j + 1 < nC; j++) put([V[0][i][j], V[0][i][j + 1], V[1][i][j + 1], V[1][i][j]], i !== 0, Math.min(i, nR - 2), j);
+  if (!closed) for (const j of [0, nC - 1]) for (let i = 0; i + 1 < nR; i++) put([V[0][i][j], V[0][i + 1][j], V[1][i + 1][j], V[1][i][j]], j === 0, i, Math.min(j, nC - 2));
 }
 const knBead = (d, w, h) => (d < w ? h * Math.sqrt(Math.max(0, 1 - (2 * d / w - 1) ** 2)) : 0);
 
@@ -35,8 +36,10 @@ const knBead = (d, w, h) => (d < w ? h * Math.sqrt(Math.max(0, 1 - (2 * d / w - 
 // the point r out (a limb's: from its axis)}, over the arc [a0, a1, closed] between lo(a) and hi(a), or between two
 // curves of [a, t] points, bot and top (a neckline and the armholes in one edge); off(t, a, x): out from the wall (x:
 // 0..1 from its lower edge); th: its thickness; roll: the rolled edges' height at lo, hi and the sides, rw their width;
-// lines: raised lines along an edge [{at: 'lo' | 'hi', d, w, h}]
+// lines: raised lines along an edge [{at: 'lo' | 'hi', d, w, h}]; rim: {mat, role} - its edges, rw wide, of another material
+// (lo, hi, side: false - not that one); edge, dens: the rows across an edge and how fine the grid is (small plates: fewer)
 function knPlate(acc, F, o) {
+  const ED = o.edge || KN_EDGE, dens = o.dens ?? 1, LN = o.edge ? [-1.2, 0, 1.2] : [-1.6, -.8, 0, .8, 1.6];
   const th = o.th, rw = o.rw ?? MM(11), roll = { lo: MM(3), hi: MM(3), side: MM(3), ...(o.roll || {}) }, lines = o.lines || [], off = o.off || (() => 0);
   const wall = F.pt || ((t, a, r) => F.limb.axis(t).addScaledVector(F.limb.out(a), r)), L = F.len ?? F.limb.len, R = F.R;
   const pt = (t, a, x, d) => wall(t, a, F.r(t, a) + off(t, a, x) + d);
@@ -49,16 +52,16 @@ function knPlate(acc, F, o) {
   };
   let cols;
   if (o.top) {
-    const B = edge(o.bot, 0), T = edge(o.top, 1), n = Math.max(9, Math.round(Math.max(B.len, T.len) / (.0075 * HEIGHT)));
+    const B = edge(o.bot, 0), T = edge(o.top, 1), n = Math.max(dens < 1 ? 5 : 9, Math.round(dens * Math.max(B.len, T.len) / (.0075 * HEIGHT)));
     const by = (E, [w, d]) => (w === 'a' ? E.at(d) : w === 'b' ? E.at(E.len - d) : E.at(1.6 * rw + (E.len - 3.2 * rw) * d));
-    cols = [...KN_EDGE.map((x) => ['a', x * rw]), ...lin(0, 1, n).map((u) => ['m', u]), ...KN_EDGE.map((x) => ['b', x * rw]).reverse()]
+    cols = [...ED.map((x) => ['a', x * rw]), ...lin(0, 1, n).map((u) => ['m', u]), ...ED.map((x) => ['b', x * rw]).reverse()]
       .map((q) => ({ A: by(B, q), B: by(T, q), z: q[0] === 'm' ? 1e9 : q[1] }));
   } else {
     const ew = rw / R, one = (a, z) => ({ A: [a, o.lo(a)], B: [a, o.hi(a)], z });
-    cols = closed ? lin(a0, a0 + TAU, 73).map((a) => one(a, 1e9))
-      : [...KN_EDGE.map((x) => one(a0 + x * ew, x * rw)), ...lin(a0 + 1.6 * ew, a1 - 1.6 * ew, Math.max(5, Math.round(72 * (a1 - a0) / TAU))).map((a) => one(a, 1e9)), ...KN_EDGE.map((x) => one(a1 - x * ew, x * rw)).reverse()];
+    cols = closed ? lin(a0, a0 + TAU, 2 * Math.round(36 * dens) + 1).map((a) => one(a, 1e9))
+      : [...ED.map((x) => one(a0 + x * ew, x * rw)), ...lin(a0 + 1.6 * ew, a1 - 1.6 * ew, Math.max(dens < 1 ? 3 : 5, Math.round(dens * 72 * (a1 - a0) / TAU))).map((a) => one(a, 1e9)), ...ED.map((x) => one(a1 - x * ew, x * rw)).reverse()];
   }
-  const ext = (at) => [...KN_EDGE.map((x) => x * rw), ...lines.filter((l) => l.at === at).flatMap((l) => [-1.6, -.8, 0, .8, 1.6].map((k) => l.d + k * l.w))].sort((x, y) => x - y);
+  const ext = (at) => [...ED.map((x) => x * rw), ...lines.filter((l) => l.at === at).flatMap((l) => LN.map((k) => l.d + k * l.w))].sort((x, y) => x - y);
   const eL = ext('lo'), eH = ext('hi'), dL = eL.at(-1) * 1.12, dH = eH.at(-1) * 1.12;
   const mix = (c, v) => [c.A[0] + (c.B[0] - c.A[0]) * v, c.A[1] + (c.B[1] - c.A[1]) * v], on3 = (c, v) => { const [a, t] = mix(c, v); return pt(t, a, v, 0); };
   // (an edge the column meets slanting: the rows across it as far apart as square to it)
@@ -80,8 +83,16 @@ function knPlate(acc, F, o) {
     return h - .25 * th * Math.max(0, 1 - Math.min(x, y, c.z) / (.12 * rw));
   };
   const G = rows.map((_, i) => cols.map((c) => { const v = V(i, c); return [...mix(c, v), v]; })), face = F.face || ((t, a) => F.P.faceAt(t, a));
+  const Rm = o.rim, inRim = (d) => d < 1.05 * rw, main = [o.mat ?? PLATE, o.role ?? 'plate'], ring3 = Rm && [Rm.mat, Rm.role];
+  const matOf = !Rm ? main[0] : (i, j) => {
+    const [w, d] = rows[i], [w1, d1] = rows[i + 1];
+    if (Rm.lo !== false && w === 'lo' && inRim(d) && !(w1 === 'lo' && d1 > 1.1 * rw)) return ring3;
+    if (Rm.hi !== false && w1 === 'hi' && inRim(d1) && !(w === 'hi' && d > 1.1 * rw)) return ring3;
+    if (!closed && Rm.side !== false && (cols[j].z < 1e8 ? cols[j + 1].z < 1e8 : false)) return ring3;
+    return main;
+  };
   knSheet(acc, rows.length, nC, closed, (i, j) => { const [a, t, v] = G[i][j]; return pt(t, a, v, 0); }, (i, j) => { const [a, t, v] = G[i][j]; return pt(t, a, v, th + up(v, cols[j])); },
-    (i, j) => [(G[i][j][0] - a0) * R / LOOK.U, G[i][j][1] * L / LOOK.U], (i, j) => face(G[i][j][1], G[i][j][0]), o.mat ?? PLATE, o.role ?? 'plate');
+    (i, j) => [(G[i][j][0] - a0) * R / LOOK.U, G[i][j][1] * L / LOOK.U], (i, j) => face(G[i][j][1], G[i][j][0]), matOf, main[1]);
   // what lies on it (a strap, a rivet): how far out its outside is at (t, a); null: not there
   const ring = o.top && [...o.bot, ...[...o.top].reverse()];
   const inside = (t, a) => { let s = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if (yi > t !== yj > t && a < (xj - xi) * (t - yi) / (yj - yi) + xi) s = !s; } return s; };
@@ -143,13 +154,14 @@ function knWhole(shares) {
 // the wall a limb's plates lie on: its own smooth tube (Profile.tube) a gap off the skin, or off what is worn under it
 function knWall(key, limb, foreign, p, tA, tB) {
   const under = [...WORN].some(([k, w]) => w.on && layerOf(w) && !isOuter(w) && !harnessKin(k));
-  const P = profile(key, limb, tA, tB, { foreign, limbOnly: true, ...(under ? { over: 1.6 } : {}) });
+  const P = profile(key, limb, tA, tB, { foreign, limbOnly: /^greave/.test(key) ? 2 : true, ...(under ? { over: 1.6 } : {}) });   // (a goblin's calf stands out 1.5 times the shin's middle: it is no hanging cloth)
   P.shell(p.gap, 0, true);
   if (p.auto_gap !== false && window.SF3DGap) {
     const support = P.skin.map((row, i) => row.map((r, j) => (P.measured[i][j] ? r : null)));
     P.inner = SF3DGap.solve(P.inner, support, p.gap * P.R, { times: P.ts, onConflict: () => { gapBlocked = true; }, ceiling: null });
   }
-  return { limb, P, R: P.R, r: (t, a) => P.rIn(t, a) };
+  const F = { limb, P, R: P.R, r: (t, a) => P.rIn(t, a) };
+  return /^greave/.test(key) ? asLift(F, tA, tB, .02) : F;   // (a calf's bulge between the profile's rows)
 }
 const knAcross = (limb, v) => limb.angOf(v.clone().addScaledVector(limb.u, -v.dot(limb.u)).normalize());
 // the frame over a joint (an elbow, a knee): from ka of the upper bone to kb of the lower one
@@ -275,13 +287,13 @@ function knTorso(key, p, tA, tB, o = {}) {
   return { limb, P, R: P.R, r, mid, half, sg, side };
 }
 // a leather strap over a shoulder between two points, on the skin and what is under it (x of the points: the same)
-function knOver(acc, A, B, w) {
+function knOver(acc, A, B, w, q = {}) {   // (q: mat, role, th - a wide band of the piece's own)
   const O = A.clone().add(B).multiplyScalar(.5), d = A.distanceTo(B); O.y = Math.min(A.y, B.y) - .45 * d;
-  const ang = (q) => Math.atan2(q.z - O.z, q.y - O.y), a0 = ang(A), a1 = ang(B), n = 19, dir = (a) => new V3(0, Math.cos(a), Math.sin(a)), st = MM(STRAP_T);
+  const ang = (q) => Math.atan2(q.z - O.z, q.y - O.y), a0 = ang(A), a1 = ang(B), n = 19, dir = (a) => new V3(0, Math.cos(a), Math.sin(a)), st = q.th ?? MM(STRAP_T);
   let rad = lin(a0, a1, n).map((a, i) => { const e = i / (n - 1), h = castSkin(O, dir(a), .5 * HEIGHT); return Math.max((h && skinOf(h, ['Head', 'Jaw']) < .3 && h.distance < 1.2 * d ? h.distance : 0) + MM(15), A.distanceTo(O) * (1 - e) + B.distanceTo(O) * e - .4 * d * Math.sin(Math.PI * e)); });
   for (let it = 0; it < 80; it++) rad = rad.map((x, i) => (i && i < n - 1 ? Math.max(x, (rad[i - 1] + rad[i + 1]) / 2) : x));
   const at = (i, j, s) => { const a = a0 + (a1 - a0) * i / (n - 1), q = O.clone().addScaledVector(dir(a), rad[i] + (s ? st : 0)); q.x = A.x + (B.x - A.x) * i / (n - 1) + (j - 1) * w; return q; };
-  knSheet(acc, n, 3, false, (i, j) => at(i, j, 0), (i, j) => at(i, j, 1), (i, j) => [i * d / n / LOOK.U, j * w / LOOK.U], () => -1, LEATHER, 'strap');
+  knSheet(acc, n, 3, false, (i, j) => at(i, j, 0), (i, j) => at(i, j, 1), (i, j) => [i * d / n / LOOK.U, j * w / LOOK.U], () => -1, q.mat ?? LEATHER, q.role ?? 'strap');
   for (const i of [1, n - 2]) rivet(acc, at(i, 1, 1), dir(a0 + (a1 - a0) * i / (n - 1)), MM(4.5), DETAIL, 'rivet', -1);
 }
 function knCuirass(p) {   // a globose breastplate, a pointed plackart over its lower half, a backplate in two; straps at the sides and shoulders
@@ -507,9 +519,10 @@ function knSuit(p) {   // what is worn under the harness: one plain close suit f
   }
   return out;
 }
-function knPauldron(side, p) {   // one dome over the shoulder, a lobe down in front and behind, a flange standing up at the neck
+// the wall over a shoulder: along the upper arm from ta (in at the neck) to tz, bA each way from its top, evened out
+function knShoulder(side, p, ta, tz, bA) {
   if (!PB['shoulder_' + side] || !PB['arm_' + side]) return null;
-  const { limb } = limbOf('rerebrace', side), D = knDeg, up = knAcross(limb, UP), A = p.sector / 2 * Math.PI / 180, ta = p.t0 - .1, tz = p.t1 + .14, bA = A + D(12);
+  const { limb } = limbOf('rerebrace', side), D = knDeg, up = knAcross(limb, UP);
   const ts = lin(ta, tz, 19), bs = lin(-bA, bA, 53);
   let g = ts.map((t) => bs.map((b) => { const h = castSkin(limb.axis(t), limb.out(up + b), .3 * HEIGHT); return h && skinOf(h, ['Head', 'Hand', 'Jaw']) < .5 ? h.distance : NaN; }));
   const near = g.flatMap((r, i) => r.filter((x, j) => ts[i] > -.2 && ts[i] < .4 && Math.abs(bs[j]) < D(80) && !Number.isNaN(x))), R = near.length ? median(near) : .05 * HEIGHT;
@@ -517,8 +530,12 @@ function knPauldron(side, p) {   // one dome over the shoulder, a lobe down in f
   g = knBridge(g.map((r) => r.map((_, j) => median([-2, -1, 0, 1, 2].map((q) => r[Math.min(r.length - 1, Math.max(0, j + q))])))), 70);
   g = g.map((r) => r.map((x, j) => Math.max(x, r[r.length - 1 - j] * .97)));   // (the front as the back)
   for (let q = 0; q < 6; q++) g = knBridge(blur(g, 1, false), 1);
-  const rg = knGrid(g, ta, tz, -bA, bA), th = p.thickness * R, acc = new Acc(), tm = p.t0 + .56 * (p.t1 - p.t0), hw = (p.t1 - p.t0) / 2;
-  const F = { limb, R, P: { faceAt: () => -1 }, r: (t, a) => rg(t, knRel(a, up)) + p.gap * R };
+  const rg = knGrid(g, ta, tz, -bA, bA);
+  return { limb, R, up, P: { faceAt: () => -1 }, r: (t, a) => rg(t, knRel(a, up)) + p.gap * R };
+}
+function knPauldron(side, p) {   // one dome over the shoulder, a lobe down in front and behind, a flange standing up at the neck
+  const D = knDeg, A = p.sector / 2 * Math.PI / 180, F = knShoulder(side, p, p.t0 - .1, p.t1 + .14, A + D(12)); if (!F) return null;
+  const { limb, R, up } = F, th = p.thickness * R, acc = new Acc(), tm = p.t0 + .56 * (p.t1 - p.t0), hw = (p.t1 - p.t0) / 2;
   acc.w = knWhole({ [`shoulder_${side}`]: 1 - p.arm_share, [`arm_${side}`]: p.arm_share });
   const q = (a) => Math.min(1, Math.abs(knRel(a, up)) / A), dome = (t, a) => .1 * R * Math.max(0, 1 - ((t - tm) / (1.1 * hw)) ** 2) * (1 - .5 * q(a) ** 2);
   const lo = (a) => p.t0 + (tm - .42 * hw - p.t0) * q(a) ** 2.4, hi = (a) => p.t1 + .16 * hw * Math.max(0, 1 - q(a) / .32) - (p.t1 - tm - .5 * hw) * q(a) ** 2.2;
@@ -549,7 +566,8 @@ function knFootSkin(side) {   // the skin that goes with the foot: its points at
   }
   return { pos, keys };
 }
-function knSabaton(side, p) {   // a round toe cap, lames up the instep, the heel's plate, a lame round the ankle, on a sole
+// the foot's last: S (F) its upper over the sole, B its ring round the heel, the ankle and the shin up to top x the ankle's height
+function knLast(side, p, top = 1.42) {
   const K = knFootSkin(side), J = joint('foot_' + side); if (!K || !J || K.pos.length < 30) return null;
   const T = joint('toe_' + side), g0 = Math.min(...K.pos.map((q) => q.y)), hA = Math.max(.02 * HEIGHT, J.y - g0), th = MM(3), D = knDeg;
   // along the foot: from the heel's skin to the toes'
@@ -571,8 +589,30 @@ function knSabaton(side, p) {   // a round toe cap, lames up the instep, the hee
   const at = (u, y, z) => J.clone().setY(g0 + z + spring(u)).addScaledVector(d, s0 + u * L).addScaledVector(x, y), pw = (v2, e) => Math.sign(v2) * Math.abs(v2) ** e;
   const S = (u, a) => at(u, mid(u) + W(u) * pw(Math.cos(a), .8), sole + (Hh(u) - sole) * pw(Math.max(0, Math.sin(a)), .8));
   const nose = d.clone().addScaledVector(UP, .25).normalize(), N = (u, a) => { const e = .012, v = Math.min(.985, Math.max(.02, u)), b = Math.min(Math.PI - .05, Math.max(.05, a)), m = S(v + e, b).sub(S(v - e, b)).cross(S(v, b + e).sub(S(v, b - e))).normalize(); if (m.dot(S(v, b).sub(at(v, mid(v), sole))) < 0) m.negate(); return m.lerp(nose, knStep(.95, .996, u)).normalize(); };   // (all one way at the toe's tip: it closes)
-  const R = W(.6), F = { R: 1.2 * R, len: L, P: { faceAt: () => -1 }, r: () => 0, pt: (u, a, r) => S(u, a).addScaledVector(N(u, a), r) }, acc = new Acc();
+  const R = W(.6), F = { R: 1.2 * R, len: L, P: { faceAt: () => -1 }, r: () => 0, pt: (u, a, r) => S(u, a).addScaledVector(N(u, a), r) };
   const foot = knWhole({ [`foot_${side}`]: 1 }), tip = knWhole(PB['toe_' + side] ? { [`toe_${side}`]: .85, [`foot_${side}`]: .15 } : { [`foot_${side}`]: 1 });
+  // round the heel and the ankle: at each height the last's outline from the ankle's axis, above it the skin's
+  const O = J.clone(), uJ = -s0 / L, nz = 13, na = 73, z1 = top * hA, dir = (a) => d.clone().multiplyScalar(-Math.cos(a)).addScaledVector(x, Math.sin(a));   // (a: from the heel)
+  const inside = (u, y, z) => { if (u < 0 || u > 1) return false; const h = Hh(u), q = (z - sole) / Math.max(1e-6, h - sole); return q < 1 && Math.abs(y - mid(u)) < W(u) * (1 - Math.max(0, q) ** 2.5) ** .4; };
+  let g = lin(sole, z1, nz).map((z) => lin(0, TAU, na).slice(0, -1).map((a) => {
+    let r = 0; const c = -Math.cos(a) / L, y = Math.sin(a); for (let q = 0; q < L; q += .01 * L) if (inside(uJ + q * c, q * y, z)) r = q + .01 * L;
+    const h = castSkin(O.clone().setY(g0 + Math.max(z, .95 * hA)), dir(a), 2.2 * R); const w = h && SKIN_VERTS < Infinity ? castAll(O.clone().setY(g0 + Math.max(z, .95 * hA)), dir(a), h.distance + .02 * HEIGHT).filter((q2) => q2.face.a >= SKIN_VERTS).at(-1) : null;   // (over the leggings worn under it)
+    return Math.max(r, z > .6 * hA && h ? Math.min(Math.max(h.distance, w ? w.distance : 0), 1.6 * R) + gap : 0);
+  }));
+  g = blur(g, 2).map((r) => [...r, r[0]]);
+  const rg = knGrid(g, sole, z1, 0, TAU), B = { R, len: 1, P: { faceAt: () => -1 }, r: (z, a) => rg(z, ((a % TAU) + TAU) % TAU), pt: (z, a, r) => O.clone().setY(g0 + z).addScaledVector(dir(a), r) };
+  return { K, J, side, d, x, L, R, W, mid, at, sole, hA, g0, th, F, B, foot, tip, dir };
+}
+function knSole(acc, X, over = MM(4), high = 0) {   // (over: how far it stands out round the upper; high: thicker by so much)
+  const { side, at, mid, W, sole, L, R, foot } = X;
+  const su = [0, .008, .03, .06, .1, ...lin(.15, .85, 15), .9, .94, .97, .992, 1], sy = lin(-1, 1, 7);   // the sole, bending with the toes
+  acc.w = (i) => (i >= 0 ? knWhole(PB['toe_' + side] ? { [`foot_${side}`]: 1 - .85 * knStep(.6, .76, su[i]), [`toe_${side}`]: .85 * knStep(.6, .76, su[i]) } : { [`foot_${side}`]: 1 })() : foot());
+  const so = (i, j, z) => at(su[i], mid(su[i]) + sy[j] * (W(su[i]) + over), z);
+  knSheet(acc, su.length, sy.length, false, (i, j) => so(i, j, -high), (i, j) => so(i, j, sole), (i, j) => [su[i] * L / LOOK.U, sy[j] * R / LOOK.U], (i) => i, LEATHER, 'backing');
+}
+function knSabaton(side, p) {   // a round toe cap, lames up the instep, the heel's plate, a lame round the ankle, on a sole
+  const X = knLast(side, p); if (!X) return null;
+  const { K, R, F, B, th, hA, sole, foot, tip } = X, D = knDeg, acc = new Acc();
   const arc = [.01, Math.PI - .01, false], bow = (a) => .035 * Math.sin(a);
   acc.w = tip; knPlate(acc, F, { arc, lo: (a) => .64 + bow(a), hi: () => .996, th, roll: { lo: 0, hi: 0, side: MM(2.5) }, rw: MM(10) });
   const m = Math.max(1, Math.min(6, Math.round(p.plates ?? 3))), a0 = .27, a1 = .7, step = (a1 - a0) / m;
@@ -580,25 +620,38 @@ function knSabaton(side, p) {   // a round toe cap, lames up the instep, the hee
     const u0 = a0 + i * step; acc.w = i === m - 1 && m > 1 ? knWhole({ [`foot_${side}`]: .6, ...(PB['toe_' + side] ? { [`toe_${side}`]: .4 } : {}) }) : foot;
     knPlate(acc, F, { arc, lo: (a) => u0 - (i ? .3 * step : 0) + bow(a), hi: (a) => u0 + step + bow(a), th, off: (t, a, v) => 1.15 * th * (i ? v : 1), roll: { lo: 0, hi: MM(3.5), side: MM(1.5) }, rw: MM(10) });
   }
-  // round the heel and the ankle: at each height the last's outline from the ankle's axis, above it the skin's
-  const O = J.clone(), uJ = -s0 / L, nz = 13, na = 73, z1 = 1.42 * hA, dir = (a) => d.clone().multiplyScalar(-Math.cos(a)).addScaledVector(x, Math.sin(a));   // (a: from the heel)
-  const inside = (u, y, z) => { if (u < 0 || u > 1) return false; const h = Hh(u), q = (z - sole) / Math.max(1e-6, h - sole); return q < 1 && Math.abs(y - mid(u)) < W(u) * (1 - Math.max(0, q) ** 2.5) ** .4; };
-  let g = lin(sole, z1, nz).map((z) => lin(0, TAU, na).slice(0, -1).map((a) => {
-    let r = 0; const c = -Math.cos(a) / L, y = Math.sin(a); for (let q = 0; q < L; q += .01 * L) if (inside(uJ + q * c, q * y, z)) r = q + .01 * L;
-    const h = castSkin(O.clone().setY(g0 + Math.max(z, .95 * hA)), dir(a), 2.2 * R); return Math.max(r, z > .6 * hA && h ? Math.min(h.distance, 1.6 * R) + gap : 0);
-  }));
-  g = blur(g, 2).map((r) => [...r, r[0]]);
-  const rg = knGrid(g, sole, z1, 0, TAU), B = { R, len: 1, P: { faceAt: () => -1 }, r: (z, a) => rg(z, ((a % TAU) + TAU) % TAU), pt: (z, a, r) => O.clone().setY(g0 + z).addScaledVector(dir(a), r) };
   acc.w = foot; knPlate(acc, B, { arc: [-D(118), D(118), false], lo: () => .8 * sole, hi: (a) => hA * (.94 + .1 * Math.cos(a)), th, roll: { lo: 0, hi: MM(3), side: MM(2) }, rw: MM(9), step: .009 });
   acc.w = knWhole({ [`foot_${side}`]: .5, [`leg_${side}`]: .5 });
   knPlate(acc, B, { arc: [0, TAU, true], lo: (a) => hA * (.9 + .04 * Math.cos(a)), hi: () => 1.36 * hA, th: .8 * th, off: () => 1.1 * th, roll: { lo: MM(3), hi: 0 }, rw: MM(9), step: .008 });
-  const su = [0, .008, .03, .06, .1, ...lin(.15, .85, 15), .9, .94, .97, .992, 1], sy = lin(-1, 1, 7);   // the sole, bending with the toes
-  acc.w = (i) => (i >= 0 ? knWhole(PB['toe_' + side] ? { [`foot_${side}`]: 1 - .85 * knStep(.6, .76, su[i]), [`toe_${side}`]: .85 * knStep(.6, .76, su[i]) } : { [`foot_${side}`]: 1 })() : foot());
-  const so = (i, j, z) => at(su[i], mid(su[i]) + sy[j] * (W(su[i]) + MM(4)), z);
-  knSheet(acc, su.length, sy.length, false, (i, j) => so(i, j, 0), (i, j) => so(i, j, sole), (i, j) => [su[i] * L / LOOK.U, sy[j] * R / LOOK.U], (i) => i, LEATHER, 'backing');
+  knSole(acc, X);
   return { side, acc, R, mask: K.keys };
 }
 // ------------------------------------------------------------------ the hand
+function knHandBack(H, side) {
+  // the back of the hand seen from over it: how high the glove stands at each place, evened out - the plate's bed
+  const roots = ['index', 'middle', 'ring', 'pinky'].map((f) => joint(`${f}1_${side}`)).filter(Boolean);
+  const { along, across, back, J } = H, uvh = H.pos.map((q) => { const v = q.clone().sub(J); return [v.dot(along), v.dot(across), v.dot(back)]; });
+  if (roots.length < 2) return null;
+  const kn = roots.map((q) => { const v = q.clone().sub(J); return [v.dot(along), v.dot(across)]; }), xs = kn.map((q) => q[1]), pitch = Math.abs(xs[0] - xs.at(-1)) / (xs.length - 1), x0 = Math.min(...xs) - .5 * pitch, x1 = Math.max(...xs) + .5 * pitch, sK = kn.reduce((s, q) => s + q[0], 0) / kn.length, sa = .04 * sK, len = sK - sa;
+  const ns = 15, nx = 13, S = lin(sa - .1 * len, sK + .3 * len, ns), X = lin(x0, x1, nx), up = H.tris.filter(([a, b, c]) => H.n[a].dot(back) + H.n[b].dot(back) + H.n[c].dot(back) > .3);
+  let g = S.map((s) => X.map((x) => {
+    let h = NaN;
+    for (const t of up) {
+      const [A, B, C] = t.map((i) => uvh[i]), D = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]); if (Math.abs(D) < 1e-12) continue;
+      const u = ((B[1] - C[1]) * (s - C[0]) + (C[0] - B[0]) * (x - C[1])) / D, v = ((C[1] - A[1]) * (s - C[0]) + (A[0] - C[0]) * (x - C[1])) / D;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) { const z = u * A[2] + v * B[2] + (1 - u - v) * C[2]; if (!(z <= h)) h = z; }
+    }
+    return h;
+  }));
+  const known = g.flat().filter((h) => !Number.isNaN(h)), md = median(known); g = g.map((r) => { const l = r.map((h, j) => [h, j]).filter(([h]) => !Number.isNaN(h)); return r.map((h, j) => (!Number.isNaN(h) ? h : l.length ? l.reduce((m, q) => (Math.abs(q[1] - j) < Math.abs(m[1] - j) ? q : m))[0] : md)); });
+  // (an even plate: never under the hand, no dents of the skin)
+  let e = g; for (let q = 0; q < 6; q++) e = e.map((r, i) => r.map((_, j) => { let s = 0, w = 0; for (const [di, dj, c] of [[0, 0, 2], [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1]]) { const y = e[Math.min(ns - 1, Math.max(0, i + di))][Math.min(nx - 1, Math.max(0, j + dj))]; s += c * y; w += c; } return s / w; }));
+  e = e.map((r, i) => r.map((h, j) => Math.max(h, g[i][j]))); for (let q = 0; q < 2; q++) e = e.map((r, i) => r.map((h, j) => (r[Math.max(0, j - 1)] + 2 * h + r[Math.min(nx - 1, j + 1)] + e[Math.max(0, i - 1)][j] + e[Math.min(ns - 1, i + 1)][j]) / 6));
+  // (narrower at the wrist, as the hand is)
+  const R = (x1 - x0) / 2, xc = (x0 + x1) / 2, place = (t, a) => xc + (a * R - xc) * (.7 + .3 * knStep(0, .85, t)), rg = knGrid(e, -.1, 1.3, x0, x1);
+  const F = { R, len, P: { faceAt: () => -1 }, r: (t, a) => rg(t, place(t, a)), pt: (t, a, r) => J.clone().addScaledVector(along, sa + t * len).addScaledVector(across, place(t, a)).addScaledVector(back, r) };
+  return { F, xs, pitch, arc: [x0 / R, x1 / R, false] };
+}
 function knGauntlet(side, p) {   // the hand and the four fingers in fine metal, lames round every joint, a plate over the back with a scalloped edge
   const H0 = handSkin(side); if (!H0) return null;
   const Rh = .08 * H0.size, gap = p.gap * Rh, th = Math.max(.02, p.thickness) * Rh * .9, H = gloveHand(H0, 1.5 * (gap + th)), acc = new Acc(); H.side = side;
@@ -644,29 +697,10 @@ function knGauntlet(side, p) {   // the hand and the four fingers in fine metal,
     }
    }
   }
-  // the back of the hand seen from over it: how high the glove stands at each place, evened out - the plate's bed
-  const roots = ['index', 'middle', 'ring', 'pinky'].map((f) => joint(`${f}1_${side}`)).filter(Boolean);
-  const { along, across, back, J } = H, uvh = H.pos.map((q) => { const v = q.clone().sub(J); return [v.dot(along), v.dot(across), v.dot(back)]; });
-  if (roots.length > 1) {
-    const kn = roots.map((q) => { const v = q.clone().sub(J); return [v.dot(along), v.dot(across)]; }), xs = kn.map((q) => q[1]), pitch = Math.abs(xs[0] - xs.at(-1)) / (xs.length - 1), x0 = Math.min(...xs) - .5 * pitch, x1 = Math.max(...xs) + .5 * pitch, sK = kn.reduce((s, q) => s + q[0], 0) / kn.length, sa = .04 * sK, len = sK - sa;
-    const ns = 15, nx = 13, S = lin(sa - .1 * len, sK + .3 * len, ns), X = lin(x0, x1, nx), up = H.tris.filter(([a, b, c]) => H.n[a].dot(back) + H.n[b].dot(back) + H.n[c].dot(back) > .3);
-    let g = S.map((s) => X.map((x) => {
-      let h = NaN;
-      for (const t of up) {
-        const [A, B, C] = t.map((i) => uvh[i]), D = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]); if (Math.abs(D) < 1e-12) continue;
-        const u = ((B[1] - C[1]) * (s - C[0]) + (C[0] - B[0]) * (x - C[1])) / D, v = ((C[1] - A[1]) * (s - C[0]) + (A[0] - C[0]) * (x - C[1])) / D;
-        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) { const z = u * A[2] + v * B[2] + (1 - u - v) * C[2]; if (!(z <= h)) h = z; }
-      }
-      return h;
-    }));
-    const known = g.flat().filter((h) => !Number.isNaN(h)), md = median(known); g = g.map((r) => { const l = r.map((h, j) => [h, j]).filter(([h]) => !Number.isNaN(h)); return r.map((h, j) => (!Number.isNaN(h) ? h : l.length ? l.reduce((m, q) => (Math.abs(q[1] - j) < Math.abs(m[1] - j) ? q : m))[0] : md)); });
-    // (an even plate: never under the hand, no dents of the skin)
-    let e = g; for (let q = 0; q < 6; q++) e = e.map((r, i) => r.map((_, j) => { let s = 0, w = 0; for (const [di, dj, c] of [[0, 0, 2], [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1]]) { const y = e[Math.min(ns - 1, Math.max(0, i + di))][Math.min(nx - 1, Math.max(0, j + dj))]; s += c * y; w += c; } return s / w; }));
-    e = e.map((r, i) => r.map((h, j) => Math.max(h, g[i][j]))); for (let q = 0; q < 2; q++) e = e.map((r, i) => r.map((h, j) => (r[Math.max(0, j - 1)] + 2 * h + r[Math.min(nx - 1, j + 1)] + e[Math.max(0, i - 1)][j] + e[Math.min(ns - 1, i + 1)][j]) / 6));
-    // (narrower at the wrist, as the hand is)
-    const R = (x1 - x0) / 2, xc = (x0 + x1) / 2, place = (t, a) => xc + (a * R - xc) * (.7 + .3 * knStep(0, .85, t)), rg = knGrid(e, -.1, 1.3, x0, x1);
-    const F = { R, len, P: { faceAt: () => -1 }, r: (t, a) => rg(t, place(t, a)), pt: (t, a, r) => J.clone().addScaledVector(along, sa + t * len).addScaledVector(across, place(t, a)).addScaledVector(back, r) };
-    const arch = (a) => .3 * pitch / len * Math.sqrt(Math.max(0, 1 - (Math.min(...xs.map((x) => Math.abs(x - a * R))) / (.52 * pitch)) ** 2)), arc = [x0 / R, x1 / R, false], cut = [0, .3, .62, 1];
+  const Bk = knHandBack(H, side);
+  if (Bk) {
+    const { F, xs, pitch, arc } = Bk, { R, len } = F;
+    const arch = (a) => .3 * pitch / len * Math.sqrt(Math.max(0, 1 - (Math.min(...xs.map((x) => Math.abs(x - a * R))) / (.52 * pitch)) ** 2)), cut = [0, .3, .62, 1];
     acc.w = knWhole({ [`hand_${side}`]: 1 });
     for (let b = 0; b < 3; b++) knPlate(acc, F, { arc, lo: () => cut[b] - (b ? .06 : 0), hi: (a) => cut[b + 1] + (b === 2 ? arch(a) - .02 : 0), th, off: () => lift + (2.6 - .6 * b) * th, roll: { lo: 0, hi: .9 * th, side: .8 * th }, rw: .16 * pitch, step: .12 * pitch });
   }
@@ -712,7 +746,7 @@ const KN_ROWS = {
   cuirass: ['t0', 'neckline', 'point', 'waist', 'ridge', 'gap', 'thickness', 'press_in', 'straps'], gorget: ['gorget_low', 'gorget_high', 'gap', 'thickness'],
   tassets: ['t0', 't1', 'plates', 'flare', 'gap', 'thickness', 'press_in', 'straps'], pauldron: ['t0', 't1', 'sector', 'flare', 'gap', 'thickness', 'press_in', 'arm_share'],
   codpiece: ['cod_size', 'cod_proj', 'cod_top', 'gap', 'thickness', 'press_in'],
-  footwear: ['foot_gap', 'foot_width', 'foot_spring', 'plates'], glove: ['cuff', 'flare', 'gap', 'thickness'],
+  footwear: ['foot_gap', 'foot_width', 'foot_spring', 'plates'], glove: ['cuff', 'flare', 'gap', 'thickness'], helmet: ['gap', 'thickness'],
 };
 function knightRows(SPEC) {   // (the panel's groups and rows, each by its own rule unless a piece of the harness is made)
   for (const g of SPEC) {
@@ -727,6 +761,7 @@ function knightPanel() {   // the choices beside the sliders that are not the ha
   const cb = $('i_cod_belt'); if (cb) cb.closest('label').hidden = on;
 }
 function knightPiece(kind, sides, p) {
+  if (p.harness !== 'knight') return setPiece2(kind, sides, p);   // (armour_sets.js)
   const one = { bracer: knBracer, rerebrace: knRerebrace, cuisse: knCuisse, greave: knGreave, elbow: knElbow, poleyn: knPoleyn, pauldron: knPauldron, footwear: knSabaton, glove: knGauntlet }[kind];
   const all = { cuirass: knCuirass, gorget: knGorget, tassets: knTassets, codpiece: knBrayette }[kind];
   if (all) return all(p);

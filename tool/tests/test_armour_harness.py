@@ -25,9 +25,10 @@ def table(name):
 class Harness(unittest.TestCase):
     def test_every_piece(self):
         kinds = set(re.findall(r"'(\w+)'", re.search(r"const KN_KINDS = \[(.*?)\]", JS).group(1)))
-        self.assertEqual(kinds, PIECES)
+        self.assertEqual(kinds - {"helmet"}, PIECES)   # (a helmet of the page's own belongs to the sets of armour_sets.js)
+        self.assertIn("!(p.harness === 'knight' && S.piece === 'helmet')", JS)
         self.assertEqual(table("KN_SET"), PIECES)
-        self.assertEqual(table("KN_ROWS"), PIECES)
+        self.assertEqual(table("KN_ROWS") - {"helmet"}, PIECES)
         built = set(re.findall(r"(\w+): kn[A-Z]\w+", re.search(r"function knightPiece.*?\n\}", JS, re.S).group(0)))
         self.assertEqual(built, PIECES)
 
@@ -43,7 +44,7 @@ class Harness(unittest.TestCase):
         import armour_gen_ui
         src = Path(armour_gen_ui.__file__).read_text(encoding="utf-8")
         self.assertIn("/*@@HARNESS@@*/", src)
-        self.assertIn('params.get("harness") == "knight"', src)
+        self.assertIn('None if params.get("harness") else MADE.get(piece)', src)
 
     def test_pieces_do_not_measure_each_other(self):
         # made after its fellows, a piece must come out the same: the body measured, «Rebuild by layers», the inside wall

@@ -62,8 +62,8 @@ def price(model: str) -> str:
     return f"${best:.3f}" if best else ""
 
 
-def edit(key: str, model: str, prompt: str, image: Path, timeout: int = 600, refs=()) -> tuple:
-    """The picture repainted by the model (refs: more pictures after it - a sample to follow): (png bytes, its cost in
+def edit(key: str, model: str, prompt: str, image: Path | None, timeout: int = 600, refs=()) -> tuple:
+    """The picture repainted by the model (refs: more pictures after it - a sample to follow; no image: drawn by the words): (png bytes, its cost in
     USD or None)."""
     if not key:
         raise RuntimeError("no key")
@@ -73,7 +73,9 @@ def edit(key: str, model: str, prompt: str, image: Path, timeout: int = 600, ref
         b = Path(pth).read_bytes()
         mime = "image/jpeg" if b[:3] == b"\xff\xd8\xff" else "image/png"
         return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(b).decode()}"}}
-    body = {"model": model, "prompt": prompt, "n": 1, "input_references": [ref(image), *(ref(r) for r in refs if r and Path(r).exists())]}
+    body = {"model": model, "prompt": prompt, "n": 1, "input_references": [ref(p) for p in (image, *refs) if p and Path(p).exists()]}
+    if not body["input_references"]:
+        del body["input_references"]
     if "aspect_ratio" in params:
         body["aspect_ratio"] = "1:1"
     if "resolution" in params:

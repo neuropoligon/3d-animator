@@ -51,7 +51,7 @@ import sf3d_ui as UI  # noqa: E402
 from i18n import t as _t  # noqa: E402
 from tasks import Bus, Task, TaskQueue, NO_WINDOW  # noqa: E402
 
-DIST = HERE / "front" / "dist"
+DIST = Path(os.environ.get("SF3D_WEB_DIST") or HERE / "front" / "dist")   # (a test bench serves a build of its own)
 bus = Bus()
 tasks = TaskQueue(bus)
 app = FastAPI(title="3d-animator", docs_url=None, redoc_url=None)

@@ -169,8 +169,8 @@ def style_of(kind: str, params: dict, style=None) -> str:
     """The style part of a name: the kind's own choice (a weapon's, a shield's, a helmet's, a cloth's…), else the
     style chosen in the editor, else the surface that names it (mail, lamellar…) or the material."""
     p = params or {}
-    if p.get("harness") == "knight":
-        return "knight"
+    if p.get("harness"):   # (a whole set's piece: named after the set)
+        return slug(p["harness"])
     own = {"weapon": p.get("weapon"), "shield": p.get("shield"), "helmet": p.get("helmet"), "glove": p.get("glove"),
            "elbow": re.sub(r"^elbow_", "", str(p.get("elbow") or "")), "footwear": re.sub(r"^foot_", "", str(p.get("footwear") or "")),
            "poleyn": re.sub(r"^poleyn_", "", str(p.get("poleyn") or "")),

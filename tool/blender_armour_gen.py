@@ -148,6 +148,8 @@ def bake(obj, mats, size, out_dir, item, paint=None):
         nm = N("ShaderNodeTexImage"); nm.image = imgs[(m.name, "normal")]
         nmap = N("ShaderNodeNormalMap"); L(nm.outputs[0], nmap.inputs["Color"]); L(nmap.outputs[0], bsdf.inputs["Normal"])
         bsdf.inputs["Metallic"].default_value = metal
+        if m.name.endswith("_glow"):   # (a strip of light: its colour shines too)
+            L(c.outputs[0], bsdf.inputs["Emission Color"]); bsdf.inputs["Emission Strength"].default_value = 1.5   # (at 3 a pale colour is white in a scene without a tone curve)
         if (m.name, "metal") in imgs:   # painted: gold on leather, paint on steel
             mt = N("ShaderNodeTexImage"); mt.image = imgs[(m.name, "metal")]; L(mt.outputs[0], bsdf.inputs["Metallic"])
 
@@ -545,13 +547,26 @@ for nm, png in (mj.get("patterns") or {}).items():
         pf.write_bytes(base64.b64decode(png))
         patterns[nm] = bpy.data.images.load(str(pf))
         patterns[nm].colorspace_settings.name = "Non-Color"
-SLOTS = ("plate", "strap", "detail", "mail", "quilt", "trim", "wood")
+SLOTS = ("plate", "strap", "detail", "mail", "quilt", "trim", "wood", "glow")
 mats = [node_mat(f"{item}_{SLOTS[u]}", mj["mats"][u], R, patterns.get(mj["mats"][u].get("pattern")), float(mj.get("pattern_unit") or R))
         for u in used]
 for m, _ in mats:
     mesh.materials.append(m)
 bpy.context.view_layer.objects.active = obj
 obj.select_set(True)
+# a glove is the hand's own skin offset, inside and out: on a hand sculpted finely (30 thousand faces a hand) a pair came out
+# at 130-190 thousand triangles, three times a cuirass. Thinned where it is flat, before the unwrap: the weights, the
+# pattern and the materials go with it
+GLOVE_TRIS = 20000   # a hand
+if kind == "glove" and not (GRP and any(GRP)) and not PAINT:
+    tris = sum(len(p.vertices) - 2 for p in mesh.polygons)
+    if tris > 1.15 * GLOVE_TRIS * len(sides):
+        dec = obj.modifiers.new("thin", "DECIMATE")
+        dec.ratio, dec.use_collapse_triangulate = GLOVE_TRIS * len(sides) / tris, True
+        bpy.ops.object.modifier_apply(modifier=dec.name)
+        for p in mesh.polygons:
+            p.use_smooth = True
+        print("glove thinned", tris, "->", sum(len(p.vertices) - 2 for p in mesh.polygons), flush=True)
 import blender_texbake as TB
 # each material its own unwrap filling its own texture (rivets get more than a pixel); the one given out with the piece
 # last time when the mesh is the same (a texture painted on it finds it again)

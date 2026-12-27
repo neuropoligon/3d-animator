@@ -5,17 +5,19 @@
 // and Release cover it with pages of their own (EquipSteps). It talks to the shell by messages (adapters/armour_editor.js): the piece on and its
 // catalogue come from it; the shell asks it to take a piece, to open one made before, to press its buttons. Its
 // requests reach the server through the hidden field and button below (the editor's own way to talk to its page).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Group, SegmentedControl, Stack, Text, useMantineColorScheme } from '@mantine/core';
 import { useLocalStorage } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { IconPhoto } from '@tabler/icons-react';
+import { IconArrowLeft, IconPhoto } from '@tabler/icons-react';
 import EquipmentFinish from './EquipmentFinish';
 import SavedScan from './SavedScan';
 import ItemScan from './ItemScan';
 import FitBar from './FitBar';
 import { WearPanel, OutfitPanel } from './EquipTools';
 import { CatalogPage, CheckPanel, FittingPage, ReleasePage, type CatBlock, type Made, type PieceOn } from './EquipSteps';
+import { SetGallery, SetPanel } from './EquipSet';
+import { useKit } from './useKit';
 import { get, onTaskFinished } from '../api';
 import { useI18n } from '../i18n';
 import { asCharacter, useCurrent } from '../objects';
@@ -51,9 +53,12 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   // «Процедурная генерация брони» is one step with the Workshop (the user saw them as one thing, 2026-12-11): its tiles
   // while no piece is open, the editor (shape, fit, materials) once one is - picked, opened from a list, or still open
   // from before; «Сменить вещь» shows the tiles again (browse) without closing it
-  const [browse, setBrowse] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const editing = step === 'catalog' && !browse && (!!piece?.piece || picking);
+  // Since 2026-12-27 it opens on the whole set («Комплект», EquipSet); a piece alone is its second page. view: which of
+  // the two, or the editor; from: where the editor was opened from, and «back» leads
+  const [view, setView] = useState<'set' | 'piece' | 'edit'>('set');
+  const [from, setFrom] = useState<'set' | 'piece'>('piece');
+  const editing = step === 'catalog' && view === 'edit';
+  const setBrowse = (on: boolean) => setView(on ? 'piece' : 'edit');
   // (what the editor shows: under the three ways to a piece, its catalogue)
   // (the Fitting room covers it as Release does: its rail as there)
   const editorStep = editing ? (TABS.includes(tab) ? tab : 'shape') : PICK.includes(step) ? 'catalog' : step === 'fitting' ? 'release' : step;
@@ -64,12 +69,25 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
     [rigged, colorScheme, lang]);
   const loading = useFrameLoading(frame, src);
   const toEditor = (msg: object) => frame.current?.contentWindow?.postMessage(msg, location.origin);
+  const kitPost = useCallback((msg: object) => { const f = frame.current?.contentWindow; if (!f) return false; f.postMessage(msg, location.origin); return true; }, []);
+  // (a set made: what he wears in the fitting room is this set, with his hair and the clothes under it)
+  const kitMade = (items: string[]) => {
+    loadMade();
+    if (!rigged) return;
+    const key = 'sf3d.outfit.' + rigged, off: Record<string, boolean> = {};
+    for (const r of made?.rows ?? []) if (!items.includes(r.item) && (r.set || !['undercloth', 'trousers', 'brayette'].includes(r.piece || ''))) off[r.item] = true;
+    try { localStorage.setItem(key, JSON.stringify(off)); } catch { /* session only */ }
+  };
+  const kit = useKit(kitPost, src, kitMade);
 
+  const kitHeard = useRef(kit.heard);
+  kitHeard.current = kit.heard;
   useEffect(() => { toEditor({ type: 'sf3d-step', step: editorStep }); }, [editorStep]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.origin !== location.origin || e.source !== frame.current?.contentWindow) return;
-      if (e.data?.type === 'sf3d-piece') { setPiece(e.data); if (e.data.piece) setPicking(false); }
+      if (String(e.data?.type || '').startsWith('sf3d-kit')) kitHeard.current(e.data);
+      else if (e.data?.type === 'sf3d-piece') setPiece(e.data);
       else if (e.data?.type === 'sf3d-catalog' && Array.isArray(e.data.blocks) && e.data.blocks.length) setCatalog(e.data.blocks);
     };
     window.addEventListener('message', on);
@@ -89,7 +107,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
       if (current === generation.current) { setMade(clothes); setHairMade(hair); }
     }).catch(e => { if (current === generation.current) setLoadError(String(e)); });
   };
-  useEffect(() => { setMade(null); setHairMade(null); setBrowse(false); setPicking(false); loadMade(); }, [rigged]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setMade(null); setHairMade(null); setView('set'); loadMade(); }, [rigged]); // eslint-disable-line react-hooks/exhaustive-deps
   const goStep = (s: string) => go({ section: 'equipment', step: s });
   //#GPT: Both creation paths lead to one refit target, scoped to this character.
   const fit = (item: string) => {
@@ -114,8 +132,12 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   }), [rigged, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // (a tile or a piece made: the editor in this step; from Release, Check or the Fitting room too)
-  const pick = (p: string, style: string | null) => { toEditor({ type: 'sf3d-pick', piece: p, style }); setBrowse(false); setPicking(true); if (step !== 'catalog') goStep('catalog'); };
-  const open = (item: string) => { toEditor({ type: 'sf3d-open', item }); setBrowse(false); setPicking(true); goStep('catalog'); };
+  // (a piece alone: a set on him not made yet is taken off first)
+  const alone = () => { if (kit.set) void kit.close(); setFrom('piece'); setView('edit'); if (step !== 'catalog') goStep('catalog'); };
+  const pick = (p: string, style: string | null) => { alone(); toEditor({ type: 'sf3d-pick', piece: p, style }); };
+  const open = (item: string) => { alone(); toEditor({ type: 'sf3d-open', item }); };
+  const editOne = async (i: number) => { if (await kit.edit(i)) { setFrom('set'); setView('edit'); } };
+  const leave = () => { setView(from); if (from === 'set' && kit.set) void kit.back(); };
   const check = (item: string) => { toEditor({ type: 'sf3d-open', item }); goStep('check'); };
   const press = (id: string) => toEditor({ type: 'sf3d-click', id });
 
@@ -134,12 +156,17 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
 
   const scanRows = [...(made?.rows ?? []), ...(hairMade?.rows ?? [])];
   const pieceName = <Text size="sm" fw={600} style={{ whiteSpace: 'nowrap' }}>{t('web.piece')}: <Text span c={piece?.label ? undefined : 'dimmed'} fw={600}>{piece?.label || t('web.no_piece')}</Text></Text>;
-  const about = editing ? t(`web.eq_tab_${editorStep}_about`) : info ? t(info.about) : '';
-  const cover = (PICK.includes(step) && !editing) || step === 'release' || step === 'fitting';
+  const about = editing ? t(`web.eq_tab_${editorStep}_about`) : step === 'catalog' ? t(view === 'set' ? 'web.set_about' : 'web.set_about_piece') : info ? t(info.about) : '';
+  const kitOn = step === 'catalog' && view === 'set' && !!rigged;
+  const cover = (PICK.includes(step) && !editing && !kitOn) || step === 'release' || step === 'fitting';
+  const madeSets = useMemo(() => new Set((made?.rows ?? []).map((r) => r.set || '').filter(Boolean)), [made]);
   return (
     <div className="equip">
       {rigged && <SavedScan key={rigged} rigged={rigged} rows={scanRows} reload={loadMade} />}
       <Group className="equip-head" gap="md" wrap="nowrap">
+        {step === 'catalog' && !editing && <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as 'set' | 'piece')} style={{ flex: 'none' }}
+          data={[{ value: 'set', label: t('web.set_tab') }, { value: 'piece', label: t('web.set_tab_piece') }]} />}
+        {editing && <Button size="compact-sm" variant="light" style={{ flex: 'none' }} leftSection={<IconArrowLeft size={14} />} onClick={leave}>{t(from === 'set' ? 'web.set_back' : 'web.set_back_pieces')}</Button>}
         {(editing || !PICK.includes(step)) && step !== 'release' && step !== 'fitting' && pieceName}
         {editing && <SegmentedControl size="xs" value={editorStep} onChange={(v) => setTab(v as Tab)}
           data={TABS.map((k) => ({ value: k, label: t(`web.eq_tab_${k}`) }))} />}
@@ -150,7 +177,6 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
           <ItemScan key={rigged + ':' + piece.item} rigged={rigged} item={piece.item} rows={scanRows} reload={loadMade} />}
         {editing && piece && made?.rows.some(r => r.item === piece.item && r.editable && r.canFit) &&
           <Button size="compact-sm" onClick={() => fit(piece.item)}>{t('web.fit_saved')}</Button>}
-        {editing && piece?.piece && <Button size="compact-sm" variant="subtle" color="gray" onClick={() => setBrowse(true)}>{t('web.eq_change_piece')}</Button>}
         {(editing || step === 'look') && shots.length > 0 && <Button size="compact-sm" variant={showShots ? 'light' : 'subtle'} color="gray"
           leftSection={<IconPhoto size={14} />} onClick={() => setShowShots(!showShots)}>{t('web.shots', shots.length)}</Button>}
       </Group>
@@ -158,21 +184,23 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         <div className="shots">{shots.map((s) => (
           <ZoomImage key={s.path} src={s.path} group={shots.map((x) => x.path)} captions={shots.map((x) => x.caption)} title={s.caption} h={150} w="auto" fit="contain" />))}
         </div>)}
-      <div className={'eq-body' + (step === 'check' ? ' check' : '')}>
-        <div className="eq-editor">
+      <div className={'eq-body' + (step === 'check' ? ' check' : kitOn ? ' kit' : '')}>
+        {kitOn && <SetGallery key="gallery" kit={kit} made={madeSets} />}
+        <div className="eq-editor" key="editor">
           {src ? <div className="frame-box">
             <iframe ref={frame} key={src} src={src} className="equip-frame" title={t('web.editor_title')} onLoad={() => toEditor({ type: 'sf3d-hello' })} />
-            {loading && !cover && <LoadingVeil text={t('web.loading_model')} />}
+            {loading && !cover && kit.phase === 'idle' && <LoadingVeil text={t('web.loading_model')} />}
           </div>
             : <div className="placeholder"><Text c="ember.3">{asCharacter(cur) ? t('web.need_rig', cur.name) : t('web.need_character')}</Text></div>}
         </div>
+        {kitOn && <SetPanel kit={kit} catalog={catalog} edit={editOne} toFitting={() => goStep('fitting')} />}
         {step === 'check' && rigged && <CheckPanel rigged={rigged} piece={piece} press={press} />}
         {(src || step === 'finish') && cover && (
           <div className="eq-cover">
             {step === 'ready' && <WearPanel key={refit?.revision} ids={wear} item={refit && refit.rig === rigged ? refit.item : undefined} />}
             {step === 'finish' && <EquipmentFinish scope={rigged ?? 'none'} key={rigged ?? 'none'} rows={made?.rows ?? []} onReplaced={loadMade} />}
             {step === 'outfit' && <OutfitPanel />}
-            {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} fit={fit} back={() => setBrowse(false)} />}
+            {step === 'catalog' && <CatalogPage catalog={catalog} made={made} current={piece} pick={pick} open={open} fit={fit} back={() => { setFrom('piece'); setView('edit'); }} />}
             {step === 'release' && <ReleasePage rigged={rigged} made={made} reload={loadMade} open={open} fit={fit} check={check} press={press} toCatalog={() => { setBrowse(true); goStep('catalog'); }} />}
             {step === 'fitting' && rigged && (loadError ? <Stack p="md"><Text c="rust">{loadError}</Text><Button onClick={loadMade}>{t('web.eq_retry')}</Button></Stack>
               : <FittingPage key={rigged} reload={loadMade} rigged={rigged} made={made} hair={hairMade} open={open} fit={fit} />)}

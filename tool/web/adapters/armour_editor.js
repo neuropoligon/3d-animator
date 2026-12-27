@@ -6,6 +6,9 @@
 //   what its catalogue holds ({type: 'sf3d-catalog', blocks: [{title, hair, items: [{piece, style, label}]}]}).
 // - the shell asks it to take a piece (sf3d-pick {piece, style}), to open one made before (sf3d-open {item}) and to
 //   press one of its action buttons (sf3d-click {id}: generate, the fitting room, the check, the rebuild by layers).
+// - a whole set (armour_set_maker.js, the shell's EquipSet.tsx): {type: 'sf3d-kit', id, cmd, args} runs window.agKit's
+//   command, the answer {type: 'sf3d-kit', re: id, ok, out | error}; what it says meanwhile {type: 'sf3d-kit-say', say};
+//   {type: 'sf3d-kit-ready', out: {sets, metals}} once the character is in.
 // Its requests still go through «the parent page's hidden field and button» (sendNow): the shell keeps both.
 (() => {
   const q = new URLSearchParams(location.search);
@@ -74,6 +77,15 @@
     if (!fit()) { const t = setInterval(() => { if (fit()) clearInterval(t); }, 500); }
     report();
   }
+  const up = (m) => { if (window.parent !== window) window.parent.postMessage(m, location.origin); };
+  window.agKitSay = (say) => up({ type: 'sf3d-kit-say', say });
+  async function kit(d) {
+    try {
+      if (!window.agKit || !Object.hasOwn(window.agKit, d.cmd)) throw new Error('no command ' + d.cmd);
+      up({ type: 'sf3d-kit', re: d.id, ok: true, out: await window.agKit[d.cmd](...(d.args || [])) });
+    } catch (er) { console.error(er); up({ type: 'sf3d-kit', re: d.id, ok: false, error: er.message }); }
+  }
+  const kitReady = () => { if (!ready() || !window.agKit) return false; up({ type: 'sf3d-kit-ready', out: { sets: window.agKit.sets(), metals: window.agKit.metals(), styles: window.agKit.styles() } }); return true; };
   addEventListener('message', (e) => {
     if (e.origin !== location.origin || !e.data) return;
     const d = e.data, later = (f) => { if (!f()) { const t = setInterval(() => { if (f()) clearInterval(t); }, 400); setTimeout(() => clearInterval(t), 60000); } };
@@ -81,7 +93,8 @@
     else if (d.type === 'sf3d-pick') later(() => ready() && pick(d.piece, d.style));
     else if (d.type === 'sf3d-open') later(() => ready() && openSaved(d.item));
     else if (d.type === 'sf3d-click' && ACTIONS.includes(d.id)) { const b = document.getElementById(d.id); if (b && !b.disabled) b.click(); }
-    else if (d.type === 'sf3d-hello') { sent = ''; catSent = ''; report(); catalog(); }   // (a shell that came later)
+    else if (d.type === 'sf3d-kit') kit(d);
+    else if (d.type === 'sf3d-hello') { sent = ''; catSent = ''; report(); catalog(); later(kitReady); }   // (a shell that came later)
   });
   const watch = () => {
     if (!pieces()) return setTimeout(watch, 200);

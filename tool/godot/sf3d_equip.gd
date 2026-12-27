@@ -242,6 +242,8 @@ static func _layer(mi: MeshInstance3D, push: float) -> void:
 			sm.set_shader_parameter("emission", m.emission)
 			sm.set_shader_parameter("texture_emission", m.emission_texture)
 			sm.set_shader_parameter("emission_energy", m.emission_energy_multiplier)
+			# (a glTF glow comes as white times its picture: added, it washed out to white)
+			sm.set_shader_parameter("emission_times", m.emission_texture != null and m.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY)
 		sm.set_shader_parameter("uv1_scale", m.uv1_scale)
 		sm.set_shader_parameter("uv1_offset", m.uv1_offset)
 		sm.set_shader_parameter("alpha_scissor", m.alpha_scissor_threshold if m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR else -1.0)
@@ -281,6 +283,7 @@ uniform float normal_scale = 1.0;
 uniform vec4 emission : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform sampler2D texture_emission : source_color, hint_default_black, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float emission_energy = 0.0;
+uniform bool emission_times = false;
 uniform vec3 uv1_scale = vec3(1.0);
 uniform vec3 uv1_offset = vec3(0.0);
 uniform float alpha_scissor = -1.0;
@@ -314,7 +317,8 @@ void fragment() {
 		NORMAL_MAP = texture(texture_normal, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_scale;
 	}
-	EMISSION = (emission.rgb + texture(texture_emission, UV).rgb) * emission_energy;
+	vec3 glow = texture(texture_emission, UV).rgb;
+	EMISSION = (emission_times ? emission.rgb * glow : emission.rgb + glow) * emission_energy;
 }
 """
 

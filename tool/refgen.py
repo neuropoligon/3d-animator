@@ -267,6 +267,9 @@ def _codex_run(prompt, images, out_dir, timeout=900, sessions=None, told=None):
         tail = said[-400:]
         if why == "busy":
             raise RuntimeError(_t("ref.codex_is_busy"))
+        if why == "limit":   # (until when, in Codex's own words)
+            when = re.search(r"try again at ([^\n]+?)\.?\s*(?:\n|$)", said)
+            raise RuntimeError(_t("ref.codex_limit", when.group(1) if when else "?"))
         if why == "login":
             raise RuntimeError(_t("ref.codex_is_not_signed_in_run_codex") + tail)
         raise RuntimeError(_t("ref.codex_ended_with_an_error") + tail)

@@ -23,6 +23,7 @@ THUMBS_JS = HERE / "adapters" / "style_thumbs.js"   # (a picture on each hair / 
 HEAVY = {"outfit_export": "web.pack_start", "layer_scan": "web.scan_start", "motion_fit": "web.motion_fit", None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
          "fix": "web.eq_fix", "contour_learn": "web.eq_learn"}
 _quick = ThreadPoolExecutor(max_workers=1, thread_name_prefix="equip-quick")
+_paint = ThreadPoolExecutor(max_workers=1, thread_name_prefix="equip-paint")   # (an image model thinks for minutes: not in the others' way)
 
 
 def _ag():
@@ -98,7 +99,7 @@ def title(req: dict, key: str) -> str:
 
 
 def quick(text: str):
-    return _quick.submit(run, text)
+    return (_paint if json.loads(text).get("action") in ("ai_texture", "set_texture") else _quick).submit(run, text)
 
 
 def parse(text: str) -> dict:
@@ -179,7 +180,7 @@ def made(rigged: str, hair: bool = False) -> dict:
             continue
         q = qa_report(rigged, item)
         rows.append({"item": item, "piece": kind, "label": _t(f"ag.piece_{kind}") if kind in ag.PIECES else (kind or ""),
-                     "style": (saved.get(item) or {}).get("style"), "layer": ag.WF.layer_value(Path(w["glb"])), "glb": w.get("glb"),
+                     "style": (saved.get(item) or {}).get("style"), "set": ((saved.get(item) or {}).get("params") or {}).get("harness") or None, "layer": ag.WF.layer_value(Path(w["glb"])), "glb": w.get("glb"),
                      "when": w.get("v"), "editable": item in saved, "canFit": Path(w["glb"]).with_suffix(".src.glb").is_file() and Path(w["glb"]).with_suffix(".fit.json").is_file(),
                      "openShoe": w.get("open", False),
                      "qa": None if not q.get("checked") else {"bad": q["bad"], "stale": q["stale"], "when": q["when"]}})

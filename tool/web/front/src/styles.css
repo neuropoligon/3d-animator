@@ -190,6 +190,58 @@ body { overflow: hidden; font-variant-numeric: tabular-nums; background: var(--r
 .eq-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .eq-body.check { grid-template-columns: minmax(0, 1fr) var(--panel-w); }
 .eq-body.check > .panel { border-left: 1px solid var(--seam); }
+/* the whole set (EquipSet.tsx): the sets | the character | what the set is of */
+.eq-body.kit { grid-template-columns: 262px minmax(0, 1fr) clamp(340px, 25vw, 440px); }
+.eqs-gallery { min-height: 0; overflow-y: auto; border-right: 1px solid var(--seam); background: var(--rail); }
+.eqs-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; }
+.eqs-card { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 0 0 6px; border: 1px solid var(--seam); border-radius: 6px; overflow: hidden; background: var(--panel); text-align: center; }
+.eqs-card img { display: block; width: 100%; aspect-ratio: 100 / 150; object-fit: cover; background: var(--lift); }
+.eqs-card span { padding: 0 4px; font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
+.eqs-card i { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--mantine-color-patina-7); color: #fff; }
+.eqs-card:hover:not(:disabled) { border-color: var(--mantine-color-ember-7); }
+.eqs-card.on { border-color: var(--mantine-color-ember-5); box-shadow: inset 0 0 0 1px var(--mantine-color-ember-5); }
+.eqs-card:disabled { opacity: .55; cursor: default; }
+.eqs-panel { display: flex; flex-direction: column; min-height: 0; }
+.eqs-head { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px; }
+.eqs-tab { display: inline-flex; align-items: center; gap: 6px; }
+.eqs-scroll { flex: 1; min-height: 0; }
+.eqs-scroll .mantine-ScrollArea-content { min-width: 0 !important; }
+.eqs-pieces { display: flex; flex-direction: column; }
+.eqs-piece { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--seam); }
+.eqs-piece:last-child { border-bottom: 0; }
+.eqs-piece.off .eqs-pic, .eqs-piece.off .eqs-name { opacity: .45; }
+.eqs-pic { flex: none; width: 54px; height: 54px; border-radius: 6px; overflow: hidden; background: var(--lift); display: grid; place-items: center; }
+.eqs-pic img { width: 100%; height: 100%; display: block; }
+.eqs-name { flex: 1; min-width: 0; }
+.eqs-of { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 11.5px; color: var(--ash); }
+.eqs-of span { display: inline-flex; align-items: center; gap: 4px; }
+.eqs-of i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--tin) 30%, transparent); }
+.eqs-stylepic { border-radius: 4px; display: block; object-fit: cover; }
+.eqs-mat, .eqs-tex { display: flex; flex-direction: column; gap: 8px; }
+.eqs-tex { padding: 10px; border: 1px solid var(--seam); border-radius: 6px; background: var(--lift); }
+.eqs-swatches { display: flex; flex-wrap: wrap; gap: 7px; }
+.eqs-swatches button { width: 30px; height: 30px; border-radius: 50%; background: var(--sw); box-shadow: 0 0 0 1px var(--seam); }
+.eqs-swatches button.metal { background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--sw) 35%, #fff) 0 8%, var(--sw) 42%, color-mix(in srgb, var(--sw) 55%, #000)); }
+.eqs-swatches button.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--mantine-color-ember-5); }
+.eqs-swatches button:disabled { opacity: .5; }
+.eqs-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 10px; background: var(--panel); border: 1px solid var(--seam); font-size: 11.5px; overflow-wrap: anywhere; }
+.eqs-lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 5px; }
+.eqs-lib button { position: relative; border-radius: 4px; overflow: hidden; border: 1px solid var(--seam); display: grid; place-items: center; }
+.eqs-lib button > * { grid-area: 1 / 1; }
+.eqs-lib button.on { border-color: var(--mantine-color-ember-5); box-shadow: 0 0 0 1px var(--mantine-color-ember-5); }
+.eqs-lib img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.eqs-foot { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--seam); background: var(--rail); }
+@media (max-width: 1180px) {
+  .eq-body.kit { grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto minmax(0, 1fr); }
+  .eqs-gallery { grid-column: 1 / -1; border-right: 0; border-bottom: 1px solid var(--seam); overflow: auto hidden; }
+  .eqs-cards { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 78px; padding: 8px; }
+  .eqs-card img { aspect-ratio: 100 / 120; }
+}
+@media (max-width: 700px) {
+  .eq-body.kit { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 46vh auto; overflow-y: auto; }
+  .eqs-panel { border-left: 0; }
+  .eqs-foot { position: sticky; bottom: 0; }
+}
 .eq-editor { position: relative; display: flex; min-width: 0; min-height: 0; }
 .eq-cover { position: absolute; inset: 0; z-index: 6; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .eq-cover > .placeholder { flex: 1; }
@@ -200,7 +252,7 @@ body { overflow: hidden; font-variant-numeric: tabular-nums; background: var(--r
 .fitting-row .mantine-Checkbox-labelWrapper, .fitting-row .mantine-Group-root > span { min-width: 0; overflow-wrap: anywhere; }
 .fitting-row button { flex-shrink: 0; }
 .fitting-list { min-height: 0; border-left: 1px solid var(--seam); }
-.piece-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }
+.piece-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
 .piece-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px 7px; border: 1px solid var(--seam);
   border-radius: 6px; background: var(--lift); text-align: center; font-size: 13px; line-height: 1.25; min-width: 0; }
 .piece-tile span { overflow-wrap: anywhere; }

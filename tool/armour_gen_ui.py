@@ -313,16 +313,22 @@ T_LABELS = {"limb": ("ag.from", "ag.to", "ag.from_info"), "torso": ("ag.bottom",
             "glove": ("ag.from", "ag.to", "ag.from_info"), "cloth": ("ag.from", "ag.to", "ag.from_info"),
             "held": ("ag.from", "ag.to", "ag.from_info"), "cloak": ("ag.from", "ag.to", "ag.from_info"),
             "groin": ("ag.from", "ag.to", "ag.from_info"), "neck": ("ag.from", "ag.to", "ag.from_info")}
+# the whole sets of armour_sets.js (a piece's «harness»): the same keys there
+SETS = ("banded", "hide", "plate", "tech", "studded", "demon", "leaf", "thorn", "mail", "future")
 # (linear colour, roughness, metallic): metallic kept moderate, a game scene without reflections shows a full metal black
 PRESETS = {"iron": ((.34, .34, .35), .55, .55), "steel": ((.56, .58, .61), .35, .65),
            "bronze": ((.55, .36, .17), .42, .6), "leather": ((.30, .17, .09), .72, 0.0), "cloth": ((.25, .27, .3), .9, 0.0),
-           "brass": ((.62, .46, .2), .35, .65), "gold": ((.83, .6, .24), .3, .7), "wood": ((.24, .14, .07), .78, 0.0)}
+           "brass": ((.62, .46, .2), .35, .65), "gold": ((.83, .6, .24), .3, .7), "wood": ((.24, .14, .07), .78, 0.0),
+           # the sets' own (armour_sets.js): black composite, dark red plate, a leaf's and a thorn's shell, blued steel
+           "composite": ((.035, .038, .044), .46, .4), "crimson": ((.13, .010, .008), .4, .4), "leafbronze": ((.17, .105, .032), .5, .4),
+           "chitin": ((.05, .046, .032), .34, .55), "bluesteel": ((.27, .31, .37), .2, .85), "oldbronze": ((.2, .12, .05), .48, .5),
+           "greysteel": ((.3, .305, .315), .22, .85)}
 SURFACES = ("plates", "scales", "lamellar", "mail", "quilt", "plain", "splints", "brigandine")
 # the editor's choices with labels: where a cuirass opens, how an opening fastens, what goes over its shoulders, the
 # reference styles
 CHOICES = {"opening_labels": ("none", "left", "right", "back", "front"), "closure_labels": ("across", "lace", "round"),
            "shoulder_labels": ("straps", "yoke", "none"),
-           "style_labels": ("knight", *(f"{k}_knight" for k in ("elbow", "poleyn", "foot", "glove")), "leather", "steel", "mail", "splints", "covered", "plate_mail", "lamellar", "brigandine", "tights", "wool", "leather_tr",
+           "style_labels": (*SETS, "knight", *(f"{k}_knight" for k in ("elbow", "poleyn", "foot", "glove")), "leather", "steel", "mail", "splints", "covered", "plate_mail", "lamellar", "brigandine", "tights", "wool", "leather_tr",
                             "mail_chausses", "plate_cuisses", "hidden_plate", "plate_and_mail", "compact", "extended", "carrier",
                             "short_mail", "wrap_mail", "carrier_mail", "lames", *HELMETS, *ELBOWS, *POLEYNS, "cod_plate", "cod_leather", "cod_cloth", "rondel_plain", "rondel_spike", "rondel_fluted", "ailette_square", "ailette_shield", "hauberk_long", "haubergeon", "coif_short", "coif_long", *FOOTWEAR, *GLOVES, *CLOTHS, *GARB_STYLES,
                             *(f"weapon_{w}" for w in WEAPONS), *(f"weapon_bow_{b}" for b in BOWS), *(f"shield_{x}" for x in SHIELDS), *(f"sheath_{x}" for x in SHEATHS), *HAIRS, *BEARDS, *BROWS, *LASHES),
@@ -640,6 +646,57 @@ def uv_apply(cfg, req) -> dict:
             "log": _t("ag.uv_applied_fast", ", ".join(_t(f"ag.lib_slot_{x[len(item) + 1:]}") for x in done)) if done else _t("ag.uv_apply_make")}
 
 
+def _picture(cfg, model, prompt, images, folder) -> tuple:
+    """A picture by an image model: (png bytes, its cost in USD or None). model: «codex» (the user's own subscription,
+    through its program) or an OpenRouter one (paid); images: what it repaints or looks at, the first one first."""
+    if model == "codex":
+        import refgen
+        out = Path(folder) / f"_codex_{datetime.now():%H%M%S%f}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            return refgen.codex_image(prompt, [str(p) for p in images], out).read_bytes(), None
+        finally:
+            out.unlink(missing_ok=True)
+    key = cfg.get("openrouter_key") or os.environ.get("OPENROUTER_API_KEY", "")
+    if not key:
+        raise RuntimeError(_t("ag.ai_no_key"))
+    return texgen_ai.edit(key, model, prompt, images[0] if images else None, refs=images[1:])
+
+
+# a texture for a whole set of armour, by what it is laid on (ag.uv_tile_text's way, one picture for every piece)
+SET_TILES = {"plate": "the surface of {mat} armour plates", "strap": "the leather of armour straps and lining", "quilt": "the woven cloth worn under armour"}
+
+
+def set_texture(cfg, req) -> dict:
+    """The set's own texture drawn by an image model: a seamless tile for each of req.kinds (plate, strap, quilt) made a
+    material of the library (matlib.custom), {materials: {kind: material}}. req: {kinds, want, mat: {id, label}, model,
+    refs: [pictures the user gave to follow]}."""
+    folder = Path(req.get("dir") or Path(cfg["export_dir"]) / "materials").resolve()
+    model, want = str(req.get("model") or "codex"), str(req.get("want") or "").strip()
+    refs = [Path(p) for p in req.get("refs") or [] if Path(p).is_file()]
+    mat = req.get("mat") or {}
+    is_metal = PRESETS.get(mat.get("id") or "steel", PRESETS["steel"])[2] > 0
+    out, cost, t0 = {}, 0.0, datetime.now()
+    for kind in [k for k in req.get("kinds") or [] if k in SET_TILES]:
+        what = SET_TILES[kind].format(mat=mat.get("label") or "steel")
+        prompt = (f"A seamless tileable texture, square, 2048x2048: {what}. " + (f"Wanted look: {want}. " if want else "Realistic, with fine detail and light wear. ")
+                  + ("The attached picture shows the armour to follow: take its material, colour, ornament and wear, not its shapes or its background. " if refs else "")
+                  + "Strictly flat, seen straight from above, evenly lit: no perspective, no shadows, no highlights, no vignette. "
+                  "The left and right edges, and the top and bottom edges, must continue each other with no visible seam when tiled. "
+                  "Only the surface itself filling the whole square: no objects, no separate plates, no borders, no frame, no background, no text. "
+                  "Even detail all over, no single large motif in the middle. Real scale: one tile is about 30 cm of the surface.")
+        png, c = _picture(cfg, model, prompt, refs, Path(cfg["work_dir"]) / "set_texture")
+        cost += c or 0
+        name = f"{_t('ag.set_tex_' + kind)} {t0:%d.%m %H:%M}"
+        out[kind] = matlib.custom(folder, f"ai_{kind}_{t0:%Y%m%d_%H%M%S}", [{"name": "color.png", "data": "data:image/png;base64," + base64.b64encode(png).decode()}],
+                                  30, True, kind == "plate" and is_metal)
+        out[kind]["name"] = name
+        (Path(out[kind]["color"]).parent / "material.json").write_text(json.dumps(out[kind], ensure_ascii=False, indent=1), encoding="utf-8")
+    if not out:
+        return {"ok": False, "log": _t("ag.uv_none")}
+    return {"ok": True, "materials": out, "cost": cost or None, "seconds": (datetime.now() - t0).seconds, "log": _t("ag.set_tex_done", ", ".join(m["name"] for m in out.values()))}
+
+
 def uv_action(cfg, req) -> dict:
     """uv_info: the unwrap given out with the piece made last ({folder, size, slots: {slot: {hash}}, user: {slot: path}});
     uv_put: a texture for a slot (a data URL) saved as <slot>_user.png there, or (no data) the <slot>_user.png files
@@ -661,13 +718,10 @@ def uv_action(cfg, req) -> dict:
             sl = str(req.get("slot") or "")
             if sl not in j["slots"]:
                 return {"ok": False, "log": _t("ag.uv_bad_slot", sl)}
-            key = cfg.get("openrouter_key") or os.environ.get("OPENROUTER_API_KEY", "")
-            if not key:
-                return {"ok": False, "log": _t("ag.ai_no_key")}
             model = str(req.get("model") or texgen_ai.DEFAULT)
             t0 = datetime.now()
             ref = str(req.get("ref") or "")   # «Apply to the whole set»: the reference piece's texture, a sample to follow
-            png, cost = texgen_ai.edit(key, model, str(req.get("prompt") or ""), d / f"{sl}_color.png", refs=[ref] if ref else ())
+            png, cost = _picture(cfg, model, str(req.get("prompt") or ""), [d / f"{sl}_color.png", *([ref] if ref else [])], d)
             keep = d / f"{sl}_ai_{re.sub(r'[^A-Za-z0-9_.-]+', '_', model.split('/')[-1])}_{t0:%H%M%S}.png"   # (each one kept)
             keep.write_bytes(png)
             from PIL import Image
@@ -735,6 +789,8 @@ def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
     page = page.replace("/*@@SHOULDER_FIT@@*/", (ROOT / "shoulder_fit.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@TROUSER_PATTERN@@*/", (ROOT / "trouser_pattern.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@HARNESS@@*/", (ROOT / "armour_harness.js").read_text(encoding="utf-8"))
+    page = page.replace("/*@@SETS@@*/", (ROOT / "armour_sets.js").read_text(encoding="utf-8"))
+    page = page.replace("/*@@SETMAKER@@*/", i18n.fill((ROOT / "armour_set_maker.js").read_text(encoding="utf-8")))
     page = page.replace("/*@@BELT_SEAT@@*/", (ROOT / "belt_seat.js").read_text(encoding="utf-8"))
     data = {"rigged": rigged.resolve().as_posix(), "rigged_v": int(rigged.stat().st_mtime), "stem": LM._stem(rigged),
             "status_dir": WF.status_dir(None, rigged).resolve().as_posix(),   # where the answers to the page go
@@ -923,7 +979,7 @@ def generate(cfg, req) -> dict:
         return {"ok":False,"log":_t("web.refit_failed",item)}
     if had and had != piece and not req.get("replace"):
         return {"ok": False, "log": _t("ag.other_kind", item, had, piece)}
-    made = None if params.get("harness") == "knight" else MADE.get(piece)   # (a knight's harness: every piece the editor's own)
+    made = None if params.get("harness") else MADE.get(piece)   # (a knight's harness: every piece the editor's own)
     if not made:
         (work / "mesh.json").write_text(json.dumps(req["mesh"]), encoding="utf-8")
     sides = [s for s in req.get("sides") or [] if s in ("L", "R")] if PIECES[piece][5] in ("limb", "joint", "glove", "held") else []
@@ -1021,6 +1077,8 @@ def generate(cfg, req) -> dict:
     layer = WF.layer_of(WF.path(rigged, item, ".fit.json", piece))   # (set by hand: kept when the piece is made again)
     if layer is None:   # (a style on its own layer: forearm wraps over the sleeves - the fitting room and SF3DEquip read it there)
         layer = STYLE_LAYER.get(str(params.get(piece) or ""))
+    if layer is None and piece == "belt" and params.get("harness") in SETS and params["harness"] != "mail":
+        layer = 4.6   # (a set's: over its breastplate - the editor's kindLayer)
     if piece == "gorget" and params.get("harness") == "knight":   # (under its breastplate: the editor's kindLayer)
         layer = 3.9
     WF.path(rigged, item, ".fit.json", piece).write_text(json.dumps(
@@ -1259,6 +1317,14 @@ def handle(cfg, text):
         except Exception as e:  # noqa: BLE001
             res = {"ok": False, "log": _t("lm.error", e)}
         WF.status(cfg, rigged, "_" + req["action"]).write_text(json.dumps({"id": req.get("id"), **res}, ensure_ascii=False), encoding="utf-8")
+        return res["log"], None
+    if req.get("action") == "set_texture":   # a texture for the whole set, drawn: answered in <stem>_set_texture.wear.json
+        rigged = Path(req["rigged"])
+        try:
+            res = set_texture(cfg, req)
+        except Exception as e:  # noqa: BLE001
+            res = {"ok": False, "log": _t("lm.error", e)}
+        WF.status(cfg, rigged, "_set_texture").write_text(json.dumps({"id": req.get("id"), **res}, ensure_ascii=False), encoding="utf-8")
         return res["log"], None
     if req.get("action") in ("ai_models", "ai_price"):   # OpenRouter's image models (that edit a picture), a model's price
         rigged = Path(req["rigged"])

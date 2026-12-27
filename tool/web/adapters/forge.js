@@ -11,6 +11,7 @@
 (() => {
   if (window.parent === window || !window.fetch) return;
   const HEAVY = /\.(glb|gltf|bin|png|jpe?g|webp|ktx2|hdr|exr|fbx)(\?|#|$)|\/file=|\/api\/file\?|^blob:/i;
+  const NOTE = /\.json(\?|#|$)/i;   // (a job's state asked for again and again, missing till it is written: not a model's load)
   let n = 0, timer = 0;
   const inflight = new Map();   // (url → when: what still counts, for a look from the console)
   window.__sf3dLoads = inflight;
@@ -24,7 +25,7 @@
   const f0 = window.fetch;
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || String(input || '');
-    if (!HEAVY.test(url)) return f0.apply(this, arguments);
+    if (!HEAVY.test(url) || NOTE.test(url)) return f0.apply(this, arguments);
     add(1);
     const id = url + ' #' + Math.random().toString(36).slice(2, 6);
     inflight.set(id, Date.now());

@@ -10,6 +10,7 @@ import { useI18n } from '../i18n';
 import { latest, useFitJobs, validFit } from './fitJobs';
 import LayerScan from './LayerScan';
 import PieceIcon from '../components/PieceIcon';
+import { StylePic } from './EquipSet';
 import LoadingVeil from '../components/LoadingVeil';
 import { ZoomImage } from '../components/Zoom';
 import Viewer3D from '../components/Viewer3D';
@@ -18,7 +19,7 @@ import ZoneEditor from './ZoneEditor';
 export interface PieceOn { piece: string | null; style: string | null; label: string; item: string }
 export interface CatBlock { title: string; hair: boolean; items: { piece: string; style: string | null; label: string }[] }
 export interface MadeRow {
-  item: string; piece: string | null; label: string; style: string | null; layer: number | null; glb: string; when: number;
+  item: string; piece: string | null; label: string; style: string | null; set?: string | null; layer: number | null; glb: string; when: number;
   editable: boolean; canFit?: boolean; openShoe?: boolean; qa: { bad: boolean; stale: boolean; when: number } | null;
 }
 export interface Made { rows: MadeRow[]; folder: string }
@@ -69,7 +70,7 @@ export function CatalogPage({ catalog, made, current, pick, open, fit, back }:
                 const on = current?.piece === it.piece && (current?.style || null) === (it.style || null);
                 return (
                   <UnstyledButton key={it.piece + (it.style || '')} className={'piece-tile' + (on ? ' on' : '')} onClick={() => pick(it.piece, it.style)}>
-                    <PieceIcon piece={it.piece} style={it.style} size={46} />
+                    <StylePic piece={it.piece} style={it.style} size={72} />
                     <span>{it.label}</span>
                   </UnstyledButton>);
               })}
@@ -114,6 +115,11 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
   };
   const extras = rows.filter((r) => r.glb).map((r) => ({ url: fileUrl(r.glb, r.when), visible: !off[r.item] }));
   const all = rows.length > 0 && rows.every((r) => !off[r.item]);
+  // the sets he has pieces of: one click leaves that set on him, with what goes under it and his hair
+  const sets = [...new Set(rows.map((r) => r.set || '').filter(Boolean))];
+  const under = (r: MadeRow) => !r.set && ['undercloth', 'trousers', 'brayette', 'hair', 'beard', 'brows', 'lashes'].includes(r.piece || '');   // (another set's own leggings go with it)
+  const inSet = (r: MadeRow, s: string) => r.set === s || (under(r) && !rows.some((q) => q.set === s && q.piece === r.piece) && !off[r.item]);
+  const worn = sets.find((s) => rows.every((r) => !off[r.item] === inSet(r, s)));
   return (
     <div className="fitting">
       {paint && <ZoneEditor rigged={rigged} row={paint} close={()=>setPaint(null)} />}
@@ -158,6 +164,9 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
           </>}
           {!made && <Text c="dimmed" size="sm">{t('web.eq_catalog_loading')}</Text>}
           {made && !rows.length && <Text size="sm">{t('web.eq_rel_empty')}</Text>}
+          {sets.length > 0 && <Group gap={4}><Text size="xs" c="dimmed">{t('web.set_wear_set')}</Text>{sets.map((s) => (
+            <Button key={s} size="compact-xs" variant={worn === s ? 'light' : 'default'} disabled={scanning}
+              onClick={() => setOff(Object.fromEntries(rows.filter((r) => !inSet(r, s)).map((r) => [r.item, true])))}>{t('ag.style_' + s)}</Button>))}</Group>}
           {rows.length > 1 && <Checkbox size="xs" disabled={scanning} label={t('web.eq_fit_all')} checked={all} indeterminate={!all && rows.some((r) => !off[r.item])}
             onChange={() => setOff(all ? Object.fromEntries(rows.map((r) => [r.item, true])) : {})} />}
           {rows.map((r) => (

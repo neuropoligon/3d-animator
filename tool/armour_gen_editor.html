@@ -367,7 +367,7 @@ const layerOfW = (w) => (w.layer != null ? w.layer : LAYER[w.piece] ?? 0);
 const layerMine = () => { const m = DATA.worn.find((x) => x.item === itemName()); return m && m.layer != null ? m.layer : null; };
 // a style worn on another layer than its kind's (forearm wraps over a shirt's sleeves, the leg wraps under the
 // breeches' cuffs): armour_gen_ui writes it in the piece's .fit.json as its layer
-const STYLE_LAYER = { wraps_arm: 1.4 }, kindLayer = () => (S.piece === 'gorget' && S.p.harness === 'knight' ? LAYER.cuirass - .1 : STYLE_LAYER[S.p[S.piece]] ?? LAYER[S.piece]);   // (a knight's gorget goes under the breastplate)
+const STYLE_LAYER = { wraps_arm: 1.4 }, kindLayer = () => (S.piece === 'gorget' && S.p.harness === 'knight' ? LAYER.cuirass - .1 : S.piece === 'belt' && knightOn(S.p) && S.p.harness !== 'mail' ? LAYER.gorget + .1 : STYLE_LAYER[S.p[S.piece]] ?? LAYER[S.piece]);   // (a knight's gorget goes under the breastplate)
 const isOuter = (w) => (w.layer != null || layerMine() != null ? layerOfW(w) > (layerMine() ?? kindLayer() ?? 99)   // by hand: the numbers say
   : S.piece === 'helmet' ? ['helmet', 'head'].includes(w.piece)   // a helmet: not over another
   : w.piece === 'elbow' ? ['bracer', 'rerebrace'].includes(S.piece)   // elbows go over the arm's pieces
@@ -411,7 +411,8 @@ const bodyLayerKey = () => S.piece + '|' + (layerMine() ?? kindLayer()) + (S.p.h
 //#GPT: Measure the lower layers independently from the current preview.
 // a knight's harness is made to go together: its pieces are measured on the skin (and the clothes on it), not on each
 // other - made after the tassets, the cuisse went round them
-const harnessKin = (item, p = S.p) => !!p.harness && ((DATA.saved.find((x) => x.item === item) || {}).params || {}).harness === p.harness;
+// (mail is clothes: the shirt over the leggings, the belt over the shirt)
+const harnessKin = (item, p = S.p) => !!p.harness && p.harness !== 'mail' && ((WORN.get(item) || {}).harness ?? ((DATA.saved.find((x) => x.item === item) || {}).params || {}).harness) === p.harness;
 function buildBody() {
   const pos = [], idx = [], vb = [], vw = [], id = new Map(boneNames.map((n, i) => [n, i])), v = new V3();
   const on = [...WORN].filter(([k, w]) => w.on && layerOf(w) && !harnessKin(k)).map(([, w]) => w), meshes = [...charMeshes, ...on.filter((w) => S.piece === 'belt' ? supportsBelt(w,layerMine() ?? LAYER.belt) : !isOuter(w)).flatMap((w) => w.meshes)];   // (a cloth one over it: neither)
@@ -430,7 +431,7 @@ function buildBody() {
   // A cuirass may push the shoulder inward to hide skin. Keep its actual mesh in the
   // raycast, but never use that artificial dent to centre the next rigid plate.
   // (a knight's harness the same: its gorget went into the neck a worn cuirass presses in)
-  const pressure = S.piece === 'pauldron' || S.p.harness === 'knight' ? [] : [...WORN.values()].filter(w => w.on && w.mask?.press).map(w => w.mask);
+  const pressure = S.piece === 'pauldron' || knightOn(S.p) ? [] : [...WORN.values()].filter(w => w.on && w.mask?.press).map(w => w.mask);
   for (const o of meshes) {
     const baseSkin = charMeshes.includes(o) ? measuredSkin(o, pressure, pressOf) : null;
     if (!charMeshes.includes(o) && SKIN_TRIS === Infinity) { SKIN_TRIS = idx.length / 3; SKIN_VERTS = pos.length / 3; }   // (the pieces' after the skin's)
@@ -954,7 +955,7 @@ class Profile {   // the skin around an axis: distances from it, rows along, the
     g = g.map((row) => row.map((x) => (x <= 2.2 * this.R ? x : NaN)));   // another limb
     if (o.limbOnly) {   // cloth hanging off the limb (shorts, a skirt): much farther out than the limb along this side
       const med = Array.from({ length: NA }, (_, j) => { const c = g.map((r) => r[j]).filter((x) => !Number.isNaN(x)); return c.length ? median(c) : NaN; });
-      g = g.map((row) => row.map((x, j) => (Number.isNaN(x) || Number.isNaN(med[j]) || x <= 1.4 * med[j] ? x : NaN)));
+      g = g.map((row) => row.map((x, j) => (Number.isNaN(x) || Number.isNaN(med[j]) || x <= (o.limbOnly === true ? 1.4 : o.limbOnly) * med[j] ? x : NaN)));
     }
     g.forEach((row, i) => row.forEach((x, j) => { if (Number.isNaN(x)) faces[i][j] = -1; }));
     if(o.limbOnly)this.measured=g.map(row=>row.map(Number.isFinite));
@@ -1109,7 +1110,7 @@ function weigher(fam, main, rigidity) {   // body triangle -> the 4 strongest bo
 // the material slots Blender bakes: the surface (the chosen material), leather (straps, backing, lacing), rivets and
 // buckles, mail (metal rings), quilting (cloth): mail and quilting may come with plates in one piece; the trim on the
 // plates' rims (brass, gold...)
-const PLATE = 0, LEATHER = 1, DETAIL = 2, MAIL = 3, CLOTH = 4, TRIM = 5, WOOD = 6;   // WOOD: bare boards (a shield's back)
+const PLATE = 0, LEATHER = 1, DETAIL = 2, MAIL = 3, CLOTH = 4, TRIM = 5, WOOD = 6, GLOW = 7;   // WOOD: bare boards (a shield's back)
 class Acc {
   constructor() { this.v = []; this.uv = []; this.f = []; this.m = []; this.role = []; this.g = []; this.group = 0; this.bi = []; this.bw = []; this.w = null; }
   vert(p, u = 0, w = 0, face = -1) {
@@ -2268,15 +2269,15 @@ function hauberk(p) {
   const fr = angAt(tl, FRONT), armAx = {};
   for (const s of 'LR') if (joint('arm_' + s) && joint('hand_' + s)) armAx[s] = new Limb(joint('arm_' + s), joint('hand_' + s));
   const partOf = (i, S) => { const [bi, bw] = S.w[i]; let k = 0; for (let j = 1; j < 4; j++) if (bw[j] > bw[k]) k = j; return bodyPart(boneNames[bi[k]]); };
-  const uv = (q, n, i, S) => {
-    const part = partOf(i, S), al = armAx[sideOf(q)];
-    if ((part === 'upper_arm' || part === 'forearm') && al) {
+  const uvAt = (q, w, chart) => {
+    const part = w && partOf(0, { w: [w] }), al = armAx[chart || sideOf(q)];
+    if ((chart ? chart !== 'C' : part === 'upper_arm' || part === 'forearm') && al) {
       const d = q.clone().sub(al.a), t = d.dot(al.u), rr = d.addScaledVector(al.u, -t), a = Math.atan2(rr.dot(al.p2), rr.dot(al.p1)), dn = al.angOf(UP.clone().negate().addScaledVector(al.u, UP.dot(al.u)).normalize());
-      return [((a - dn + TAU) % TAU) * .04 * HEIGHT / U, t / U];
+      return [((a - dn + TAU) % TAU) * .04 * HEIGHT / U, t / U, chart || sideOf(q), TAU * .04 * HEIGHT / U];
     }
     const d = q.clone().sub(tl.a), t = d.dot(tl.u), rr = d.addScaledVector(tl.u, -t), a = Math.atan2(rr.dot(tl.p2), rr.dot(tl.p1));
-    return [((a - fr + 3 * Math.PI) % TAU) * .12 * HEIGHT / U, t / U];
-  };
+    return [((a - fr + 3 * Math.PI) % TAU) * .12 * HEIGHT / U, t / U, 'C', TAU * .12 * HEIGHT / U];
+  }, uv = (q, n, i, S) => uvAt(q, S.w[i], null);
   const q = { ...p, gap: (p.gap ?? .04) + ease, relief: .2 };
   const out = skinCloth(q, ['torso', 'thigh', 'upper_arm', 'forearm'], keep, { mat: MAIL, role: 'mail', uv, over: true, rim: true });
   // the skirt: the shirt itself going on down from its bottom edge (its very vertices the skirt's top row: one mesh, no
@@ -2284,7 +2285,7 @@ function hauberk(p) {
   // and what is on it there (rays from outside in: both legs, then their convex hull - not into the gap between them),
   // never in again going down, flared a little; slit before and behind from the hem up; the hips' weights, more and
   // more the thighs' going down (in front and at the sides: a raised leg lifts it)
-  const sh0 = out[0], rim = sh0 && sh0.rim;
+  const sh0 = out[0], rim = sh0 && sh0.rim; let edges = null, bottom = null;
   if (hem > 0 && rim && rim.loops && rim.loops.length) {
     const acc = sh0.acc, H = rim.H, vx = (id) => new V3(acc.v[3 * id], acc.v[3 * id + 1], acc.v[3 * id + 2]);
     const loop = rim.loops.map((l) => [l, l.reduce((z, i) => z + torsoT(H.pos[i]), 0) / l.length]).sort((x, y) => x[1] - y[1])[0][0];
@@ -2340,7 +2341,15 @@ function hauberk(p) {
     }
     for (const row of grid) for (const [o2, n2] of row) pairs.set(o2, n2);
     drapeOut(acc, pairs, waistT, tcut - .1, { rows: true, down: true, pairedOnly: true });
+    if (p.hb_edge) {   // the hem's line: round it, up and down each slit
+      const line = []; for (let j = 0; j < N; j++) { line.push(grid[NV][j]); let k0 = NV; while (k0 > 0 && cut(j, k0 - 1)) k0--; if (k0 < NV) { for (let k = NV - 1; k >= k0; k--) line.push(grid[k][j]); for (let k = k0; k < NV; k++) line.push(grid[k][(j + 1) % N]); } }
+      edges = [line, ...rim.loops.filter((l) => l !== loop).map((l) => l.map((i) => rim.sh.ids.get(i)).filter((k) => k !== undefined).map((k) => [rim.sh.out[k], rim.sh.inn[k]]))];
+    }
+    bottom = t0;
   }
+  if (sh0) splitSeams(sh0.acc, uvAt, MAIL);
+  if (sh0 && p.hb_front) { const NJ = joint('neck'); asMailFront(sh0.acc, tl, (bottom ?? tcut) + (slit > 0 && bottom !== null ? slit * (tcut - bottom) : .02), Math.min(.93, torsoT(NJ) - .1), 7); }
+  if (sh0 && edges) asMailEdge(sh0.acc, edges.filter((l) => l.length > 12), MM(15));
   return out;
 }
 // ---- a mail coif: one piece of mail - the hood and its cape one surface, as mail hangs: in each upright half-plane
@@ -2434,7 +2443,7 @@ function mailCoif(p) {
       if (prev !== null && z !== null && prev - z > .25 * d) { chinY = y + .04 * d; break; }
       if (z !== null) prev = z;
   } }
-  const topY = E.y + .45 * d, botY = chinY + .08 * d, cy = (topY + botY) / 2, ay = (topY - botY) / 2, axx = .9 * d;
+  const topY = E.y + (p.hb_edge ? .62 : .45) * d, botY = chinY + .08 * d, cy = (topY + botY) / 2, ay = (topY - botY) / 2, axx = .9 * d;
   const ovalF = (v) => ((v.x - E.x) / axx) ** 2 + ((v.y - cy) / ay) ** 2;
   // below the eyes it opens on down over the chin and the jaw's underside to a point at the neck's foot (a V-neck: no
   // mail under the chin standing out as a bib) - as wide as the oval at its middle, narrowing down to the point
@@ -2502,6 +2511,7 @@ function mailCoif(p) {
   }
   //#GPT: Preserve the ring count across the shoulder rows instead of shearing the rear seam.
   window.SF3DMail?.alignUV(uvs,P.map(col=>col.map(q=>q.o)),NK.y,H);
+  const moved0 = P.map((col) => col.map((q) => q.o.clone()));   // (before the opening's points are moved)
   // the opening's rim: the edges between a face cell and a shown one chained into one loop, its points then spread
   // evenly along the opening's outline as seen from the front (the oval over the chin's line, its sides on down to the
   // point under the chin), each keeping its depth - a smooth oval, not the cells' staircase
@@ -2549,13 +2559,17 @@ function mailCoif(p) {
     }
   }
   for (let i = 0; i <= NV; i++) { P[NT][i].o.copy(P[0][i].o); P[NT][i].n.copy(P[0][i].n); }   // (the seam's two columns one again: each was moved on its own)
-  const capY = E.y + .55 * d;
-  for (let j = 0; j <= NT; j++) for (let i = 0; i <= NV; i++) { const q = P[j][i].o; if (q.y > capY) uvs[j][i] = [(q.x - O.x) / U, (q.z - O.z) / U]; }
+  // (the crown's rings flat round its top, as long down as they are; a cell is all in that chart or all in the lower one -
+  // its corners in both, the tile was drawn into a grey band across the brow. The opening's points moved: their rings too)
+  if (rimLoop.length > 8) for (let j = 0; j <= NT; j++) for (let i = 1; i < NV; i++) { const m = moved0[j][i], q = P[j][i].o; if (m.distanceTo(q) > MM(.5)) { uvs[j][i][0] += (q.x - m.x) / U * Math.sign(X.x); uvs[j][i][1] += (q.y - m.y) / U; } }
+  const capT = D(58), cap = P.map((col, j) => { let sv = 0; return col.map((q, i) => { if (i) sv += q.o.distanceTo(col[i - 1].o); return [sv * Math.sin(ths[j]) / U, -sv * Math.cos(ths[j]) / U]; }); });
+  const inCap = (j, i) => { const v = cellMid(j, i).sub(O); return Math.acos(Math.min(1, v.y / v.length())) < capT; };
 
-  const V = P.map((col, j) => col.map((q, i) => { const cell=capeRows[i][j%NT], w = { direct: cell.free?cell.w:wOf(q.o) }, A = q.o.clone(); return [acc.vert(A.clone().addScaledVector(q.n, thm), uvs[j][i][0], uvs[j][i][1], w), acc.vert(A, uvs[j][i][0], uvs[j][i][1], w)]; }));
+  const V = P.map((col, j) => col.map((q, i) => { const cell=capeRows[i][j%NT], w = { direct: cell.free?cell.w:wOf(q.o) }, A = q.o.clone(); const two = (T) => [acc.vert(A.clone().addScaledVector(q.n, thm), T[j][i][0], T[j][i][1], w), acc.vert(A, T[j][i][0], T[j][i][1], w)], low = two(uvs); low.cap = two(cap); return low; }));
   for (let j = 0; j < NT; j++) for (let i = 0; i < NV; i++) {
     if (faceCell[j][i]) continue;
-    const o = [V[j][i][0], V[j][i + 1][0], V[j + 1][i + 1][0], V[j + 1][i][0]], n = [V[j][i][1], V[j + 1][i][1], V[j + 1][i + 1][1], V[j][i + 1][1]];
+    const c = inCap(j, i), K = (a, b) => (c ? V[a][b].cap : V[a][b]);
+    const o = [K(j, i)[0], K(j, i + 1)[0], K(j + 1, i + 1)[0], K(j + 1, i)[0]], n = [K(j, i)[1], K(j + 1, i)[1], K(j + 1, i + 1)[1], K(j, i + 1)[1]];
     const A0 = P[j][i].o, nn = P[j][i + 1].o.clone().sub(A0).cross(P[j + 1][i].o.clone().sub(A0));
     const out = nn.dot(P[j][i].n) > 0;
     acc.face(out ? o : [...o].reverse(), MAIL, 'mail'); acc.face(out ? n : [...n].reverse(), MAIL, 'mail');
@@ -2565,6 +2579,7 @@ function mailCoif(p) {
     const e = [V[ja][ia][0], V[jb][ib][0], V[jb][ib][1], V[ja][ia][1]];
     acc.face(e, MAIL, 'mail'); acc.face([...e].reverse(), MAIL, 'mail');
   }
+  if (p.hb_edge && rimLoop.length > 8) asMailEdge(acc, [rimLoop.map((k) => { const [j, i] = at2.get(k); return [V[j][i][0], V[j][i][1]]; })], MM(9));   // (leather along it: a mail set's)
   // the ears under it: the head's skin past the skull's sides hidden (on screen as in the game)
   const skull = (() => { const h2 = [1, -1].map((x) => cast(new V3(HJ.x, E.y, HJ.z), new V3(x, 0, 0), H)); return h2.every(Boolean) ? Math.max(h2[0].distance, h2[1].distance) : .05 * H; })();
   const ear = (v) => Math.abs(v.x - HJ.x) >= 1.1 * skull && v.y > NK.y;
@@ -3121,6 +3136,25 @@ function skinCloth(p, parts, keep, o = {}) {
   }
   return [{ side: 'C', acc, R, mask: S.keys, ...(o.rim ? { rim: { loops, sh, H, S } } : {}) }];   // (mask: the skin it covers, hidden on screen as the game does)
 }
+// the rings are laid in charts - round the trunk, round an arm, round a leg -, each with its own seam: a face across one
+// had its corners in two, the tile drawn together into a grey streak (down a mail shirt's back, round its armholes); it
+// takes them all in one, by corners of its own. uvAt(point, [bones, weights], chart) -> [u, v, chart, the chart's turn in u]
+function splitSeams(acc, uvAt, mat) {
+  const P = (i) => new V3(acc.v[3 * i], acc.v[3 * i + 1], acc.v[3 * i + 2]), known = new Map(), made = new Map();
+  const at = (i) => { if (!known.has(i)) known.set(i, uvAt(P(i), [acc.bi.slice(4 * i, 4 * i + 4), acc.bw.slice(4 * i, 4 * i + 4)], null)); return known.get(i); };
+  acc.f.forEach((f, k) => {
+    if (acc.m[k] !== mat) return;
+    const q = f.map(at), u = f.map((i) => acc.uv[2 * i]), c = q.map((x) => x[2]).sort((a, b) => q.filter((x) => x[2] === b).length - q.filter((x) => x[2] === a).length)[0], j0 = q.findIndex((x) => x[2] === c), turn = q[j0][3];
+    if (q.every((x) => x[2] === c) && Math.max(...u) - Math.min(...u) < .5 * turn) return;
+    acc.f[k] = f.map((i, j) => {
+      let [a, b] = q[j][2] === c ? [u[j], acc.uv[2 * i + 1]] : uvAt(P(i), null, c); a += Math.round((u[j0] - a) / turn) * turn;
+      if (q[j][2] === c && Math.abs(a - u[j]) < 1e-6) return i;
+      const key = `${i}|${c}|${Math.round(4 * a / turn)}`;
+      if (!made.has(key)) { made.set(key, acc.v.length / 3); acc.v.push(...acc.v.slice(3 * i, 3 * i + 3)); acc.uv.push(a, b); acc.bi.push(...acc.bi.slice(4 * i, 4 * i + 4)); acc.bw.push(...acc.bw.slice(4 * i, 4 * i + 4)); }
+      return made.get(key);
+    });
+  });
+}
 const torsoT = (v) => { const { limb } = limbOf('cuirass', 'C'); return v.clone().sub(limb.a).dot(limb.u) / limb.len; };
 function fittedShirt(p) {   // the body down to the hips (in under the trousers' waist), the arms to the wrists; the neck, the hands bare
   // (2026-11-26, the user: «as if the character were in torn cloth» at the cuffs and the waist - its edges were where the
@@ -3287,14 +3321,16 @@ function ownR(o, d, far = .6 * HEIGHT) {
 /*@@TROUSER_PATTERN@@*/
 /*@@CUIRASS_FIT@@*/
 /*@@HARNESS@@*/
+/*@@SETS@@*/
 // a piece of the «knight's harness» (armour_harness.js; a server started before it was added serves the page without it)
-function knightOn(p) { return typeof knightPiece === 'function' && !!p && p.harness === 'knight'; }
+// (and of the sets of armour_sets.js: S.p.harness is the set's name)
+function knightOn(p) { return typeof knightPiece === 'function' && !!p && (p.harness === 'knight' || (typeof setOn === 'function' && setOn(p))); }
 /*@@BUCKLE_UI@@*/
 //#GPT: refit existing belts before pressing soft layers against their new walls.
 //#GPT: respect a custom belt layer while editing it as well as after saving.
 function cinchShown() {
   for (const o of [...[...WORN.values()].flatMap((e) => e.meshes), ...pieceGroup.children]) if (o.userData.cinch0) { o.geometry.attributes.position.array.set(o.userData.cinch0); o.geometry.attributes.position.needsUpdate = true; o.userData.cinch0 = null; o.geometry.computeBoundingSphere(); }
-  const on = DATA.worn.filter((w) => { const e = WORN.get(w.item); return e && e.on; });
+  const on = [...DATA.worn, ...[...WORN].filter(([k, e]) => e.kit && !DATA.worn.some((w) => w.item === k)).map(([item, e]) => ({ item, piece: e.piece, layer: e.layer }))].filter((w) => { const e = WORN.get(w.item); return e && e.on; });
   const walls = on.filter((w) => CINCHERS.includes(w.piece)).map((w) => ({ item: w, L: layerOfW(w), pts: beltBand(w, WORN.get(w.item).meshes), meshes: WORN.get(w.item).meshes }));
   if (!S.idle && CINCHERS.includes(S.piece) && !showResult && parts.length && parts[0].cinch) walls.push({ L: layerMine() ?? LAYER[S.piece], pts: Array.from(accGeo([parts[0].acc]).toNonIndexed().attributes.position.array), meshes: pieceGroup.children.filter((o) => o.isMesh) });
   for (const wall of walls) if (wall.item) seatSavedBelt(wall, on);
@@ -8665,7 +8701,7 @@ function reliefTexture(kind, seed) {   // the hammered dents of metal, the grain
   const tx = new THREE.CanvasTexture(cv); tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
   texCache.set(key, tx); return tx;
 }
-const ROLE_MAT = { plate: PLATE, trim: TRIM, mail: MAIL, quilt: CLOTH, backing: LEATHER, strap: LEATHER, rivet: DETAIL, buckle: DETAIL, wood: WOOD };
+const ROLE_MAT = { plate: PLATE, trim: TRIM, mail: MAIL, quilt: CLOTH, backing: LEATHER, strap: LEATHER, rivet: DETAIL, buckle: DETAIL, wood: WOOD, glow: GLOW };
 const mats = {};
 for (const r of Object.keys(ROLE_MAT)) mats[r] = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, emissive: 0x000000 });
 // the pinch's brush drawn on the piece: a grid over what moves (fainter where it moves less), a ring at its edge
@@ -8822,12 +8858,12 @@ function lookSpecs(p) {   // the seven materials as Blender bakes them (blender_
   const ct = new THREE.Color(HAIRY.includes(S.piece) ? p.hair_color || '#3b2618' : p.cloth), cloth = [ct.r, ct.g, ct.b];   // (hair: its own colour, as cloth)
   const scuff = (c) => c.map((x) => Math.min(1, x * 1.6));
   const metal = PRESETS[p.material][2] > 0 ? p.material : 'steel', [mc, mr, mm] = PRESETS[metal];   // rings, rivets, plates on cloth: metal
-  const spotOf = (m, c) => (m === 'gold' ? c.map((x) => Math.min(1, x * 1.15)) : m === 'bronze' || m === 'brass' ? [.20, .38, .30] : [.33, .14, .05]);
+  const spotOf = (m, c) => (m === 'gold' ? c.map((x) => Math.min(1, x * 1.15)) : m === 'bronze' || m === 'brass' ? [.20, .38, .30] : ({ composite: [.09, .095, .1], crimson: [.05, .006, .005], leafbronze: [.11, .13, .03], oldbronze: [.1, .15, .06], chitin: [.04, .15, .08], bluesteel: [.17, .2, .25] })[m] || [.33, .14, .05]);
   const metalSpec = { kind: 'metal', col: mc, spot: spotOf(metal, mc), rough: mr, metal: mm, bump: p.hammer };
   const tm = p.trim && PRESETS[p.trim] && PRESETS[p.trim][2] > 0 ? p.trim : 'brass', [tc, tr, tmm] = PRESETS[tm];
   const hairy = HAIRY.includes(S.piece);
   const clothSpec = { kind: 'leather', col: cloth, spot: hairy ? cloth : scuff(cloth), rough: hairy ? .7 : .9, metal: 0 };   // (hair: one colour, a little sheen)
-  const wood = PRESETS.wood ? [...PRESETS.wood[0]] : [.24, .14, .07];
+  const wood = PRESETS.wood ? [...PRESETS.wood[0]] : [.24, .14, .07], gc = new THREE.Color(p.glow || '#3fe8dc'), glow = [gc.r, gc.g, gc.b];
   // everyday clothes: their cloth woven (the pattern), the cloth slot a second cloth of its own colour, the trim an
   // embroidery in the thread's colour
   const garb = GARB.includes(S.piece) || S.piece === 'trousers', weave = garb && p.weave ? 'weave_' + p.weave : undefined;
@@ -8835,17 +8871,19 @@ function lookSpecs(p) {   // the seven materials as Blender bakes them (blender_
   const plate = hairy && S.piece === 'beard' && p.beard_style === 'stubble' ? { ...clothSpec, kind: 'stubble', rough: .7, pattern: 'stubble' }
     : hairy ? { ...clothSpec, kind: 'hair', rough: .55, pattern: 'hair' } : p.material === 'leather' ? { kind: 'leather', col: leather, spot: scuff(leather), rough: .72, metal: 0 }
     : p.material === 'cloth' ? { ...clothSpec, ...(weave ? { pattern: weave } : {}) } : p.material === 'wood' ? { kind: 'leather', col: wood, spot: scuff(wood), rough: .78, metal: 0 } : { ...metalSpec };
-  const strap = leather.map((c) => c * .7);
-  const out = [plate, { kind: 'leather', col: strap, spot: scuff(strap), rough: .75, metal: 0 }, metalSpec,
-    { ...metalSpec, pattern: 'mail' }, garb ? { kind: 'leather', col: cloth2, spot: scuff(cloth2), rough: .9, metal: 0, ...(weave ? { pattern: weave } : {}) } : { ...clothSpec, pattern: 'quilt' },
+  const strap = leather.map((c) => c * .7), dm = PRESETS[p.detail] ? p.detail : null;   // (a set's own rivets and buckles: p.detail)
+  const detail = dm ? { ...metalSpec, col: PRESETS[dm][0], spot: spotOf(dm, PRESETS[dm][0]), rough: PRESETS[dm][1], metal: PRESETS[dm][2] } : metalSpec;
+  const out = [plate, { kind: 'leather', col: strap, spot: scuff(strap), rough: .75, metal: 0 }, detail,
+    { ...metalSpec, pattern: 'mail' }, garb && !knightOn(p) ? { kind: 'leather', col: cloth2, spot: scuff(cloth2), rough: .9, metal: 0, ...(weave ? { pattern: weave } : {}) } : { ...clothSpec, pattern: 'quilt' },
     p.trim === 'embroidery' ? { kind: 'leather', col: thread, spot: thread, rough: .8, metal: 0, pattern: 'embroid' }
       : p.trim === 'band' ? { kind: 'leather', col: cloth2, spot: scuff(cloth2), rough: .9, metal: 0, ...(weave ? { pattern: weave } : {}) }   // (a border of the second cloth)
       : p.trim === 'runes' ? { kind: 'leather', col: cloth2, spot: scuff(cloth2), rough: .85, metal: 0, pattern: 'trim_runes', ink: thread, cut: true }   // (the second cloth, runes and lines in the thread over it: trimAtlas)
       : p.trim === 'leather' ? { kind: 'leather', col: leather.map((x) => x * .6), spot: scuff(leather), rough: .75, metal: 0 }
       : { kind: 'metal', col: tc, spot: spotOf(tm, tc), rough: tr, metal: tmm, bump: p.hammer * .5 },
-    { kind: 'leather', col: wood.map((x) => Math.min(1, x * 1.25)), spot: wood.map((x) => x * .8), rough: .88, metal: 0 }]   // bare boards, unpainted
+    { kind: 'leather', col: wood.map((x) => Math.min(1, x * 1.25)), spot: wood.map((x) => x * .8), rough: .88, metal: 0 },   // bare boards, unpainted
+    { kind: 'metal', col: glow, spot: glow, rough: .4, metal: 0, bump: 0, glow: true }]   // (a strip of light: its colour shines)
     .map((spec, i) => {   // a slot given a library material: its maps and its tile (a sample's side, in this character's units)
-      const m = (p.libmat || {})[['plate', 'strap', 'detail', 'mail', 'quilt', 'trim', 'wood'][i]];
+      const m = (p.libmat || {})[['plate', 'strap', 'detail', 'mail', 'quilt', 'trim', 'wood', 'glow'][i]];
       return m ? { ...spec, tex: { color: m.color, normal: m.normal || null, rough: m.rough || null, metal: m.metal || null, tile: MM(m.size_cm * 10) } } : spec;
     });
   // a made piece whose body is not its «plate» slot (a boot's leather, a leather elbow): the base goes on the body, what
@@ -8859,6 +8897,7 @@ function patterned(p) {   // mail or quilting anywhere in the piece
   if (S.piece === 'cuirass' && p.low_surface !== 'same') kinds.push(p.low_surface);
   if ((S.piece === 'cuirass' || isLimb()) && p.mail_under) kinds.push('mail');
   if (HAIRY.includes(S.piece)) return true;   // (the strands' pattern)
+  if (S.piece === 'trousers' && /mail/.test(p.thigh || '')) return true;   // (mail over the thighs: its rings in their own size)
   if ((GARB.includes(S.piece) || S.piece === 'trousers') && p.weave && p.material === 'cloth') return true;   // (the weave's threads)
   return kinds.some((k) => k === 'mail' || k === 'quilt');
 }
@@ -9060,6 +9099,7 @@ Object.assign(STYLES, {
   },
 });
 if (typeof knightStyles === 'function') knightStyles(STYLES);
+if (typeof setStyles === 'function') setStyles(STYLES);
 const styleSet = () => (S.piece === 'cuirass' ? STYLES.cuirass : isLimb() ? STYLES.limb : STYLES[S.piece] || null);
 // their own smooth tube round the limb, the limb hidden in it but for what is seen and LIMB_KEEP mm round that (a cuirass keeps its
 // own shape, the body in it hidden the same way). The waist and the hips open far in the clips (the user, 2026-11-25): measured
@@ -9506,7 +9546,7 @@ function buildPanel() {
 function hot(roles, bx) {
   for (const b of document.querySelectorAll('#groups .box')) b.classList.toggle('hot', b === bx && roles.length > 0);
   const all = roles.length >= Object.keys(ROLE_MAT).length;
-  for (const [r, m] of Object.entries(mats)) m.emissive.setHex(!all && roles.includes(r) ? 0xd2691e : 0x000000);
+  for (const [r, m] of Object.entries(mats)) if (!all && roles.includes(r)) m.emissive.setHex(0xd2691e); else if (r === 'glow' && LOOK.specs) m.emissive.setRGB(...LOOK.specs[GLOW].col).multiplyScalar(1.6); else m.emissive.setHex(0x000000);
 }
 //#GPT: Keep automatic limits optional when editing plate dimensions.
 function syncPanel() {
@@ -9664,6 +9704,7 @@ function scheduleRange() {
 //#GPT: Invalidate the previous pose immediately during slider input.
 var guide;
 function changed(what, range = false) {
+  if (KIT.busy) return;
   histNote(what);
   syncPanel();
   if (what !== "look") guide?.live();
@@ -9759,6 +9800,7 @@ function prepareCuirass(parts) {
 
 //#GPT: use the same fitted surfaces for drawing, skin masks and the export payload.
 function rebuildNow() {
+  if (KIT.busy && !KIT.now) return;   // (a whole set is being built: armour_set_maker.js)
   if (bodyFor !== bodyLayerKey() && [...WORN.values()].some((w) => w.on)) buildBody();   // which worn pieces are over it changed
   if (!bodyGeo) return;
   const t = performance.now();
@@ -9860,7 +9902,7 @@ function meshesOf(acc) {   // one skinned mesh per role (each lights up on its o
     const spec = (LOOK.specs || [])[ROLE_MAT[role]];
     if (spec && spec.tex) {   // a library material: laid by the position (each point on the plane its normal is most across), as
       // Blender's box projection lays it - a loft's own UVs (round a shield's middle, along a grip) would twist it
-      const U = g.attributes.uv;
+      const U = g.attributes.uv; g.userData.uv0 = Float32Array.from(uv);   // (its own kept: armour_set_maker.js kitLook)
       for (let i = 0; i < U.count; i++) {
         const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2], ax = Math.abs(N.getX(i)), ay = Math.abs(N.getY(i)), az = Math.abs(N.getZ(i));
         const [a, b] = ax >= ay && ax >= az ? [z, y] : ay >= az ? [x, z] : [x, y];
@@ -11427,7 +11469,7 @@ function payload() {   // every part in one mesh: positions (glTF axes), faces (
     cloth: (parts.find((x) => x.cloth) || {}).cloth || null,   // (cloth on chains: its cuts, belt, rules)
     // hair, a beard: what they hide is the skin under their base, as on screen (the body's own rule took the ears the
     // locks pass by)
-    skin_mask: ['hair', 'beard', 'footwear'].includes(S.piece) ? [...new Set(parts.flatMap((x) => (x.mask ? [...x.mask] : [])))].map((k) => k.split(',').map(Number)) : null,
+    skin_mask: ['hair', 'beard', 'footwear'].includes(S.piece) || (S.piece === 'helmet' && knightOn(S.p)) ? [...new Set(parts.flatMap((x) => (x.mask ? [...x.mask] : [])))].map((k) => k.split(',').map(Number)) : null,
     // a sleeve's: the arm inside its end left (clothPiece CUFF_FREE)
     //#GPT: Only the continuous pattern has three closed boundaries.
     trouser_rims: parts.length === 1 ? parts[0].acc.trouserRims : undefined,
@@ -11480,7 +11522,7 @@ async function sendNow(action, extra, wait, statusName) {
 const SURF_STYLES = ['mail', 'scales', 'lamellar', 'brigandine', 'splints', 'quilt'];
 const slugN = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
 function styleOf(kind, p, style) {
-  if (p.harness === 'knight') return 'knight';
+  if (p.harness) return slugN(p.harness);
   const own = { weapon: p.weapon, shield: p.shield, helmet: p.helmet, glove: p.glove, elbow: String(p.elbow || '').replace(/^elbow_/, ''), poleyn: String(p.poleyn || '').replace(/^poleyn_/, ''), codpiece: String(p.codpiece || '').replace(/^cod_/, ''), rondel: String(p.rondel || '').replace(/^rondel_/, ''), ailette: String(p.ailette || '').replace(/^ailette_/, ''),
     hauberk: String(p.hauberk || '').replace(/^hauberk_/, ''), coif: String(p.coif || '').replace(/^coif_/, ''), footwear: String(p.footwear || '').replace(/^foot_/, ''), undercloth: p.cloth_style, sheath: p.sheath, hair: p.hair_style, beard: p.beard_style, brows: p.brow_style, lashes: p.lash_style,
     ...Object.fromEntries(GARB.map((k) => [k, String(p[k] || '').replace(new RegExp('^' + k + '_'), '')])) }[kind];
@@ -11535,7 +11577,7 @@ async function make() {
         $('warn').hidden = false;
       }
     }
-    const under=[...WORN].filter(([id,w])=>id!==item&&w.on&&layerOf(w)).map(([id])=>id);
+    const under=[...WORN].filter(([id,w])=>id!==item&&w.on&&!w.kit&&layerOf(w)).map(([id])=>id);
     js = await send('generate', { item, piece: S.piece, replace, style: S.style, sides: lastBuild.sides.filter((s) => s !== 'C'),
       params: { ...S.p, ...(isMade() && madeSpecs() ? { made_look: madeSpecs() } : {}) }, two: S.piece === 'weapon' ? twoCode() : '', two_pose: S.piece === 'weapon' ? twoPose() : null, point: S.piece === 'weapon' ? spearPoint : '', grasp: S.piece === 'weapon' && grasp ? grasp.code : '', mesh: isMade() ? null : payload(), under }, '{{js:ag.working}}', '_wear_' + item);
     if(js?.ok)guide?.saved(item,under);
@@ -11658,6 +11700,7 @@ async function rebuildLayers(only, quiet) {   // (only: these pieces, made again
   bakeNote('{{js:ag.bake_progress}}'.replace('{0}', 0).replace('{1}', jobs.length).replace('{2}', jobs[0].item));
   bakeWatch();
 }
+/*@@SETMAKER@@*/
 function bakeNote(text) { $('bakeNote').textContent = text; $('bakeStop').hidden = !BAKE.left.length; }
 //#GPT: replace stale buckle data together with the rebuilt mesh.
 function bakeWatch() {   // the queue's state, every 2 s: each made piece put on in place of the old one
@@ -11668,22 +11711,25 @@ function bakeWatch() {   // the queue's state, every 2 s: each made piece put on
     if (!st || st.batch !== BAKE.batch) { bakeWatch(); return; }
     for (const d of st.done.slice(BAKE.seen)) {
       BAKE.seen++; BAKE.left = BAKE.left.filter((x) => x !== d.item);
-      if (!d.ok) { $('status').textContent = d.log; continue; }
+      if (!d.ok) { $('status').textContent = d.log; kitSay({ type: 'piece', ok: false, item: d.item, log: d.log }); continue; }
+      kitDone(d);
       const x = DATA.saved.find((y) => y.item === d.item), w = DATA.worn.find((y) => y.item === d.item);
       if (x) x.under = DATA.worn.filter((y) => y.item !== d.item && layerOf(y)).map((y) => y.item);
       const old = WORN.get(d.item), wasOn = old ? old.on : false;
       if (old) { if (old.root) scene.remove(old.root); WORN.delete(d.item); }
+      kitSay({ type: 'piece', ok: true, item: d.item });
       if (w) { w.v = Math.round(Date.now() / 1000); w.mask = d.mask; w.buckle = d.buckle; if (wasOn) await wearPiece(w, true); }
     }
     const total = st.done.length + st.queue.length + (st.current ? 1 : 0);
     if (st.running || st.queue.length) {
+      kitSay({ type: 'make', done: st.done.length, total, item: st.current || '' });
       bakeNote('{{js:ag.bake_progress}}'.replace('{0}', st.done.length).replace('{1}', total).replace('{2}', st.current || ''));
       bakeWatch(); return;
     }
     BAKE.left = [];
     bakeNote(st.stopped ? '{{js:ag.bake_stopped}}'.replace('{0}', st.done.filter((d) => d.ok).length)
       : '{{js:ag.layers_done}}'.replace('{0}', st.done.filter((d) => d.ok).map((d) => d.item).join(' → ')));
-    layersSync(); listWorn();
+    layersSync(); listWorn(); kitSay({ type: 'made', ok: st.done.every((d) => d.ok) && !st.stopped, stopped: !!st.stopped, items: st.done.map((d) => ({ item: d.item, ok: d.ok, log: d.ok ? '' : d.log })) });
   }, 2000);
 }
 $('bakeStop').addEventListener('click', async () => {

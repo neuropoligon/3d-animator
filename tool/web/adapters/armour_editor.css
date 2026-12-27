@@ -44,7 +44,12 @@ body[data-step="materials"] .rail > .box:first-child, body[data-step="materials"
 body[data-step="materials"] #pinchOn, body[data-step="materials"] #pinchClear, body[data-step="materials"] #pinchOnly { display:none !important; }
 
 /* Check (and Catalog, Release, where the shell covers it): the stage alone */
-body[data-step="check"] .wrap, body[data-step="catalog"] .wrap, body[data-step="release"] .wrap { grid-template-columns:minmax(0,1fr) !important; }
+body[data-step="check"] .wrap, body[data-step="catalog"] .wrap, body[data-step="release"] .wrap { grid-template-columns:minmax(0,1fr) !important; height:100% !important; }
+/* (the whole set on show, EquipSet.tsx: the sides and the poses to look at it in; the rest of the toolbar is for one piece) */
+body[data-step="catalog"] #skins, body[data-step="catalog"] .toolbar .sep, body[data-step="catalog"] .toolbar .seg:has(#poseEd), body[data-step="catalog"] .toolbar .seg:has(#undoBtn),
+body[data-step="catalog"] #poses button:is([data-p="fist"], [data-p^="stance"], [data-p*="hand"], [data-p*="shield"], [data-p*="two"]), body[data-step="catalog"] #info, body[data-step="catalog"] #shows { display:none !important; }
+body[data-step="catalog"] .toolbar button { font-size:12px; padding:3px 8px; }
+body[data-step="catalog"] .stage { min-height:0; }
 body[data-step="check"] #rail, body[data-step="catalog"] #rail, body[data-step="release"] #rail { display:none !important; }
 
 /* «Refresh the preview»: shown only while the parameters changed and the Blender-made preview is the old one - the
