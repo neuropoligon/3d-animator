@@ -790,13 +790,14 @@ const LIMITS = {
   toe: { child: 'toe_end', zero: 'parent', flex: 'up', min: -30, max: 80, what: '{{js:ed.the_toes_bend_up}}' },
 };
 const FLIM = { thumb: [[-60, 90], [-10, 70], [-10, 85]], other: [[-25, 90], [-5, 110], [-5, 80]] };   // the thumb's root swings far across the palm in a fist
+const THUMB_SIDE = 40, SIDE_SLACK = 25;   // and to either side of that plane: a saddle joint, not a hinge; at least the slack past where the thumb rests
 function limitOf(id) {
   if (id === 'jaw') return { child: 'jaw_end', zero: 'self', flex: 'down', min: -3, max: 35, s: '', what: '{{js:ed.the_jaw_opens_downward}}' };
   let m = /^(forearm|leg|hand|foot|toe)_([LR])$/.exec(id || '');
   if (m) return { ...LIMITS[m[1]], s: m[2] };
   m = FINGER_RE.exec(id || ''); if (!m || m[2] === '4') return null;
   const k = +m[2], r = FLIM[m[1] === 'thumb' ? 'thumb' : 'other'][k - 1];
-  return { child: `${m[1]}${k + 1}`, zero: 'parent', flex: 'palm', min: r[0], max: r[1], s: m[3],
+  return { child: `${m[1]}${k + 1}`, zero: 'parent', flex: 'palm', min: r[0], max: r[1], s: m[3], side: m[1] === 'thumb' && k === 1 ? THUMB_SIDE : 0,
            what: `{{raw:ed.bends_toward_the_palm}}` };
 }
 // where the palm faces: from wrist, middle knuckle and the index-pinky spread; without fingers: toward the body
@@ -2728,6 +2729,10 @@ function buildPinfo() {
     if (L) {
       const z = L.zero === 'parent' ? J.clone().sub(b.parent.getWorldPosition(new V3)).normalize() : L.zero === 'self' ? T.clone().sub(J).normalize() : FOOT_ZERO();
       const pp = bendPlane(L, id, z) || new V3(1, 0, 0);
+      if (L.side) {   // a thumb may rest far aside of its bend's plane: its range holds both the plane (the fist) and the rest
+        const r = hingeAngles({ z, p: pp }, T.clone().sub(J).normalize()).s;
+        info.side = [Math.max(-80, Math.min(-L.side, r - SIDE_SLACK)), Math.min(80, Math.max(L.side, r + SIDE_SLACK))];
+      }
       info.hinge = { L, zL: z.clone().applyQuaternion(pqi), pL: pp.applyQuaternion(pqi) };
     } else if (BALL[id.replace(/_[LR]$/, '')]) info.ball = { max: BALL[id.replace(/_[LR]$/, '')], dL: T.clone().sub(J).normalize().applyQuaternion(pqi) };
     PINFO[id] = info;
@@ -2803,13 +2808,23 @@ function frameNow(id) {
   return { j: b.getWorldPosition(new V3), z: i.hinge && i.hinge.zL.clone().applyQuaternion(pq), p: i.hinge && i.hinge.pL.clone().applyQuaternion(pq),
            d: i.ball && i.ball.dL.clone().applyQuaternion(pq) };
 }
+// a direction in a hinge's frame: a - its bend, s - how far it stands aside of the bend's plane, degrees
+function hingeAngles(F, d) {
+  const n = F.z.clone().cross(F.p);
+  return { n, a: deg(Math.atan2(d.dot(F.p), d.dot(F.z))), s: deg(Math.asin(Math.max(-1, Math.min(1, d.dot(n))))) };
+}
 // Swing a bone so its tip points along dir, within the joint's range; returns the resulting angle and whether it hit the stop.
-function aimBone(id, dir) {
+// from: how the bone stood when the drag began {dir, wq} - a joint with two directions turns straight from there (step by
+// step round a loop it would come back twisted about itself)
+function aimBone(id, dir, from) {
   const b = PB[id], i = PINFO[id], F = frameNow(id); let d = dir.clone().normalize(), stop = false, angle = 0;
+  const two = !!i.side;
   if (i.hinge) {
-    const L = i.hinge.L, a = deg(Math.atan2(d.dot(F.p), d.dot(F.z))), c = Math.min(L.max, Math.max(L.min, a));
-    stop = Math.abs(c - a) > .5; angle = c;
-    d = F.z.clone().multiplyScalar(Math.cos(rad(c))).add(F.p.clone().multiplyScalar(Math.sin(rad(c))));
+    const L = i.hinge.L, h = hingeAngles(F, d);
+    if (two && Math.abs(h.s) > 80) h.a = hingeAngles(F, tailWorld(id).sub(F.j).normalize()).a;   // straight aside: no bend to read, the present one kept
+    const a = h.a, c = Math.min(L.max, Math.max(L.min, a)), s = two ? Math.min(i.side[1], Math.max(i.side[0], h.s)) : 0;
+    stop = Math.abs(c - a) > .5 || (two && Math.abs(s - h.s) > .5); angle = c;
+    d = F.z.clone().multiplyScalar(Math.cos(rad(c))).add(F.p.clone().multiplyScalar(Math.sin(rad(c)))).multiplyScalar(Math.cos(rad(s))).addScaledVector(h.n, Math.sin(rad(s)));
   } else if (i.ball) {
     angle = deg(d.angleTo(F.d));
     if (angle > i.ball.max) {
@@ -2817,8 +2832,9 @@ function aimBone(id, dir) {
       stop = true; angle = i.ball.max;
     }
   }
-  const cur = tailWorld(id).sub(F.j).normalize();
-  const q = new Q().setFromUnitVectors(cur, d), wq = b.getWorldQuaternion(new Q), pqi = b.parent.getWorldQuaternion(new Q).invert();
+  const start = two && from && from.wq ? from : null;
+  const cur = start ? start.dir : tailWorld(id).sub(F.j).normalize();
+  const q = new Q().setFromUnitVectors(cur, d), wq = start ? start.wq : b.getWorldQuaternion(new Q), pqi = b.parent.getWorldQuaternion(new Q).invert();
   b.quaternion.copy(pqi.multiply(q.multiply(wq))); b.updateMatrixWorld(true);
   return { angle, stop };
 }
@@ -2849,6 +2865,13 @@ function poseHighlight(info) {
     const h = { j: F.j, z: F.z, p: F.p }, L = i.hinge.L, r = len * .9;
     fan(h, L.min, L.max, r, POSE_FAN.ok, poseHelp);
     fan(h, L.max, Math.min(L.max + 50, 180), r, POSE_FAN.bad, poseHelp); fan(h, Math.max(L.min - 50, -180), L.min, r, POSE_FAN.bad, poseHelp);
+    if (i.side) {   // the second direction: a sector across the first one, through the bone's present bend
+      const n = hingeAngles(F, T.clone().sub(F.j).normalize()), x = rad(n.a);
+      const h2 = { j: F.j, z: F.z.clone().multiplyScalar(Math.cos(x)).addScaledVector(F.p, Math.sin(x)), p: n.n };
+      const [lo, hi] = i.side;
+      fan(h2, lo, hi, r, POSE_FAN.ok, poseHelp);
+      fan(h2, hi, hi + 30, r, POSE_FAN.bad, poseHelp); fan(h2, lo - 30, lo, r, POSE_FAN.bad, poseHelp);
+    }
   }
   if (i.meta) {
     const a = deg(T.clone().sub(F.j).normalize().angleTo(i.meta.restL.clone().applyQuaternion(PB[id].getWorldQuaternion(new Q))));
@@ -2857,7 +2880,13 @@ function poseHighlight(info) {
   }
   const name = JMAP[id].label, cur = i.hinge ? deg(Math.atan2(T.clone().sub(F.j).normalize().dot(F.p), T.clone().sub(F.j).normalize().dot(F.z))) : i.ball ? deg(T.clone().sub(F.j).normalize().angleTo(F.d)) : 0;
   const lim = i.hinge ? `{{raw:ed.normal_2}}` : i.ball ? `{{raw:ed.up_to_from_rest}}` : '';
-  $('pInfo').textContent = (weightsOn ? `{{raw:ed.weights_2}}` : '') + `${name}: ${cur.toFixed(0)}° (${lim})` + (info && info.stop ? '{{js:ed.limit}}' : '') + (dragId ? '' : '{{js:ed.drag_with_the_mouse}}');
+  let aside = '';
+  if (i.side) {   // both hands counted alike
+    const k = i.hinge.L.s === 'L' ? 1 : -1, r = i.side.map((x) => x * k).sort((x, y) => x - y).map((x) => Math.round(x));
+    const v = Math.round(k * hingeAngles(F, T.clone().sub(F.j).normalize()).s) + 0;
+    aside = `{{raw:ed.side_range}}`;
+  }
+  $('pInfo').textContent = (weightsOn ? `{{raw:ed.weights_2}}` : '') + `${name}: ${cur.toFixed(0)}° (${lim})` + aside + (info && info.stop ? '{{js:ed.limit}}' : '') + (dragId ? '' : '{{js:ed.drag_with_the_mouse}}');
   $('pInfo').className = 'pinfo' + (info && info.stop ? ' stop' : '');
 }
 function pickBone(e) {
@@ -2958,7 +2987,7 @@ canvas.addEventListener('pointermove', (e) => {
       if (/_([LR])$/.exec(dragId)) lastSide = RegExp.$1;
       if (PINFO[dragId].meta) poseHighlight(aimMeta(dragId, d));
       else if (freeOn) { aimFree(dragId, d); poseHighlight(); }
-      else poseHighlight(aimBone(dragId, d));
+      else poseHighlight(aimBone(dragId, d, dragStart));
       return;
     }
     if (dragId) {
@@ -2988,7 +3017,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!poseOn || SC.on || TX.on || MX.on || e.button !== 0 || !hoverId || playing || tcW.axis || (wearOn && wear && !wear.fittedShown)) return;   // the armour is being placed
   posePush();
   dragId = hoverId; orbit.enabled = false; canvas.setPointerCapture(e.pointerId);
-  dragStart = { x: e.clientX, y: e.clientY, dir: tailWorld(dragId).sub(PB[dragId].getWorldPosition(new V3)).normalize() };
+  dragStart = { x: e.clientX, y: e.clientY, dir: tailWorld(dragId).sub(PB[dragId].getWorldPosition(new V3)).normalize(), wq: PB[dragId].getWorldQuaternion(new Q) };
 });
 addEventListener('pointerup', () => { if (dragId) { dragId = null; dragStart = null; orbit.enabled = true; poseHighlight(); } });
 // ---- the pose's own undo / redo (Ctrl+Z, Ctrl+Shift+Z, the buttons while posing): each drag and each pose button a step
@@ -3059,6 +3088,7 @@ $('pCheck').onclick = () => {
 };
 function setHinge(id, a) {
   const i = PINFO[id]; if (!i || !i.hinge) return;
+  if (i.side && REST.has(PB[id])) { PB[id].quaternion.copy(REST.get(PB[id])); PB[id].updateMatrixWorld(true); }   // drawn aside by hand: from the rest, not twisted on the way back
   const F = frameNow(id); aimBone(id, F.z.clone().multiplyScalar(Math.cos(rad(a))).add(F.p.clone().multiplyScalar(Math.sin(rad(a)))));
 }
 // ---- lip-sync clip playback: the audio drives the frame, the curves drive the shape keys

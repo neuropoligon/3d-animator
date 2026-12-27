@@ -1299,6 +1299,7 @@
  "ed.none": "нет",
  "ed.normal": "${jt.label}: ${h.angle.toFixed(0)}° — ${h.angle < h.L.min ? 'выгнут против сгиба' : 'согнут сильнее нормы'} (норма ${h.L.min}…${h.L.max}°)",
  "ed.normal_2": "норма ${i.hinge.L.min}…${i.hinge.L.max}°",
+ "ed.side_range": ", в сторону ${v}° (${r[0]}…${r[1]}°)",
  "ed.normal_green_sector_where_the_joint": "${hf.L.what}: норма ${hf.L.min}…${hf.L.max}°. Зелёный сектор — куда сустав гнётся, красный — куда нет.",
  "ed.not_put_on": " (не надета)",
  "ed.gm_prompt_note": "Щёлкните это место на перчатке (точка встанет в середину пальца). Нет такого сустава - «Пропустить», ошиблись - «Назад».",

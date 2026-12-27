@@ -1299,6 +1299,7 @@
  "ed.none": "none",
  "ed.normal": "${jt.label}: ${h.angle.toFixed(0)}° — ${h.angle < h.L.min ? 'bent against the bend' : 'bent more than normal'} (normal ${h.L.min}…${h.L.max}°)",
  "ed.normal_2": "normal ${i.hinge.L.min}…${i.hinge.L.max}°",
+ "ed.side_range": ", aside ${v}° (${r[0]}…${r[1]}°)",
  "ed.normal_green_sector_where_the_joint": "${hf.L.what}: normal ${hf.L.min}…${hf.L.max}°. Green sector — where the joint bends, red — where it does not.",
  "ed.not_put_on": " (not put on)",
  "ed.gm_prompt_note": "Click this place on the glove (the point goes into the finger's middle). No such joint - «Skip», a mistake - «Back».",
