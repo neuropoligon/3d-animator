@@ -367,7 +367,7 @@ const layerOfW = (w) => (w.layer != null ? w.layer : LAYER[w.piece] ?? 0);
 const layerMine = () => { const m = DATA.worn.find((x) => x.item === itemName()); return m && m.layer != null ? m.layer : null; };
 // a style worn on another layer than its kind's (forearm wraps over a shirt's sleeves, the leg wraps under the
 // breeches' cuffs): armour_gen_ui writes it in the piece's .fit.json as its layer
-const STYLE_LAYER = { wraps_arm: 1.4 }, kindLayer = () => STYLE_LAYER[S.p[S.piece]] ?? LAYER[S.piece];
+const STYLE_LAYER = { wraps_arm: 1.4 }, kindLayer = () => (S.piece === 'gorget' && S.p.harness === 'knight' ? LAYER.cuirass - .1 : STYLE_LAYER[S.p[S.piece]] ?? LAYER[S.piece]);   // (a knight's gorget goes under the breastplate)
 const isOuter = (w) => (w.layer != null || layerMine() != null ? layerOfW(w) > (layerMine() ?? kindLayer() ?? 99)   // by hand: the numbers say
   : S.piece === 'helmet' ? ['helmet', 'head'].includes(w.piece)   // a helmet: not over another
   : w.piece === 'elbow' ? ['bracer', 'rerebrace'].includes(S.piece)   // elbows go over the arm's pieces
@@ -405,13 +405,16 @@ function beltBand(w, meshes) {
   return out;
 }
 //#GPT: rebuild the support surface from the saved geometry before re-seating the displayed outfit.
-const bodyLayerKey = () => S.piece + '|' + (layerMine() ?? kindLayer());
+const bodyLayerKey = () => S.piece + '|' + (layerMine() ?? kindLayer()) + (S.p.harness ? '|' + S.p.harness : '');
 //#GPT: a new belt ignores equal layers and unrelated limbs just like a saved belt.
 /*@@SHOULDER_FIT@@*/
 //#GPT: Measure the lower layers independently from the current preview.
+// a knight's harness is made to go together: its pieces are measured on the skin (and the clothes on it), not on each
+// other - made after the tassets, the cuisse went round them
+const harnessKin = (item, p = S.p) => !!p.harness && ((DATA.saved.find((x) => x.item === item) || {}).params || {}).harness === p.harness;
 function buildBody() {
   const pos = [], idx = [], vb = [], vw = [], id = new Map(boneNames.map((n, i) => [n, i])), v = new V3();
-  const on = [...WORN.values()].filter((w) => w.on && layerOf(w)), meshes = [...charMeshes, ...on.filter((w) => S.piece === 'belt' ? supportsBelt(w,layerMine() ?? LAYER.belt) : !isOuter(w)).flatMap((w) => w.meshes)];   // (a cloth one over it: neither)
+  const on = [...WORN].filter(([k, w]) => w.on && layerOf(w) && !harnessKin(k)).map(([, w]) => w), meshes = [...charMeshes, ...on.filter((w) => S.piece === 'belt' ? supportsBelt(w,layerMine() ?? LAYER.belt) : !isOuter(w)).flatMap((w) => w.meshes)];   // (a cloth one over it: neither)
   bodyFor = bodyLayerKey();   // (a style on another layer - forearm wraps over the sleeves: what is under it changes too)
   const op = [];
   for (const o of on.filter((w) => isOuter(w) && !CLOTH_KINDS.includes(w.piece)).flatMap((w) => w.meshes)) {
@@ -426,7 +429,8 @@ function buildBody() {
   SKIN_TRIS = SKIN_VERTS = Infinity; VERT_KIND = [];
   // A cuirass may push the shoulder inward to hide skin. Keep its actual mesh in the
   // raycast, but never use that artificial dent to centre the next rigid plate.
-  const pressure = S.piece === 'pauldron' ? [] : [...WORN.values()].filter(w => w.on && w.mask?.press).map(w => w.mask);
+  // (a knight's harness the same: its gorget went into the neck a worn cuirass presses in)
+  const pressure = S.piece === 'pauldron' || S.p.harness === 'knight' ? [] : [...WORN.values()].filter(w => w.on && w.mask?.press).map(w => w.mask);
   for (const o of meshes) {
     const baseSkin = charMeshes.includes(o) ? measuredSkin(o, pressure, pressOf) : null;
     if (!charMeshes.includes(o) && SKIN_TRIS === Infinity) { SKIN_TRIS = idx.length / 3; SKIN_VERTS = pos.length / 3; }   // (the pieces' after the skin's)
@@ -3181,6 +3185,9 @@ function ownR(o, d, far = .6 * HEIGHT) {
 /*@@BELT_SEAT@@*/
 /*@@TROUSER_PATTERN@@*/
 /*@@CUIRASS_FIT@@*/
+/*@@HARNESS@@*/
+// a piece of the «knight's harness» (armour_harness.js; a server started before it was added serves the page without it)
+function knightOn(p) { return typeof knightPiece === 'function' && !!p && p.harness === 'knight'; }
 /*@@BUCKLE_UI@@*/
 //#GPT: refit existing belts before pressing soft layers against their new walls.
 //#GPT: respect a custom belt layer while editing it as well as after saving.
@@ -7701,6 +7708,7 @@ function cuirassPattern(p, P0, fam, mid) {
   return out;
 }
 function buildPiece(kind, sides, p) {
+  if (knightOn(p)) { const own = knightPiece(kind, sides, p); if (own) return own; }
   const P0 = PIECES[kind], fam = P0.family, parts = [];
   const look = (limb, side) => {   // the middle of an open plate: front, a cuisse's turned outwards, an arm's outer side
     const outer = new V3(side !== 'R' ? 1 : -1, 0, 0);
@@ -8950,6 +8958,7 @@ Object.assign(STYLES, {
     sheath_quiver_hip: { sheath: 'quiver_hip', material: 'leather', trim: 'leather', cloth: '#8a6a40' },
   },
 });
+if (typeof knightStyles === 'function') knightStyles(STYLES);
 const styleSet = () => (S.piece === 'cuirass' ? STYLES.cuirass : isLimb() ? STYLES.limb : STYLES[S.piece] || null);
 // their own smooth tube round the limb, the limb hidden in it but for what is seen and LIMB_KEEP mm round that (a cuirass keeps its
 // own shape, the body in it hidden the same way). The waist and the hips open far in the clips (the user, 2026-11-25): measured
@@ -8960,6 +8969,7 @@ const LIMB_KEEP = { bracer: 20, greave: 20, cuisse: 55, rerebrace: 30, cuirass: 
 // a third or less on the guards' clips (2026-11-25; cuisse 180 -> 66 vertices, rerebrace 17 -> 0)
 const PRESS_IN = { cuirass: 25, cuisse: 25, rerebrace: 18, bracer: 12, greave: 15,
   pauldron: 40, brayette: 40, hauberk: 40, tassets: 25, pelerine: 25 };   // (their body_mask masks left 361-3648 holes; pressed: 0 holes, skin out 139 / 219 / 174 / 90 / 333 - a mail cape 40 mm deep broke the shoulder coming out of it into shards)   // (bracer, greave: their limb_cover masks left 344, 396 holes)   // (0 holes in the clips: old masks left 2071 hole vertices on a cuisse, 1341 on a steel cuirass)
+const pressKind = () => PRESS_IN[S.piece] != null || (['elbow', 'poleyn'].includes(S.piece) && knightOn(S.p));   // (a harness's cops: as the other plates)
 function applyStyle(k) {
   const set = styleSet(); if (!set || !set[k]) return;
   // a shield of another shape is another shield: the last one's pictures, dents, pinches, its place on the arm and its
@@ -8970,8 +8980,10 @@ function applyStyle(k) {
     for (const [f] of NODE_FIELDS) S.p[f] = 0;
     S.name = ''; S.nameTouched = false;
   }
+  if (knightOn(S.p) && !set[k].harness) Object.assign(S.p, PIECES[S.piece].defaults);   // (from the knight's harness back: its own measures not carried on)
+  S.p.harness = '';
   Object.assign(S.p, set[k]);
-  if (isLimb()) S.p.straps = S.piece === 'greave' || S.piece === 'cuisse' ? 3 : 2;   // a greave has three straps, a bracer two
+  if (isLimb() && !S.p.harness) S.p.straps = S.piece === 'greave' || S.piece === 'cuisse' ? 3 : 2;   // a greave has three straps, a bracer two
   if (LIMB_KEEP[S.piece] != null) S.p.limb_keep = LIMB_KEEP[S.piece];   // (the skin kept under it: each its own, from the clips)
   if (PRESS_IN[S.piece] != null) S.p.press_in = PRESS_IN[S.piece];
   if (['weapon_greatsword', 'weapon_greataxe'].includes(k) && S.sides.length > 1) S.sides = ['R'];   // a two-handed one: one, held in both
@@ -9035,7 +9047,7 @@ const SPEC = [
     ['arm_share', 0, 1, .05, '{{js:ag.arm_share}}', '{{js:ag.arm_share_info}}', '', () => S.piece === 'pauldron' || (S.piece === 'cuirass' && S.p.spaulders > 0)]]],
 ];
 // pieces the generators make (vendor/blender_armour), in Blender: a style and a few parameters of theirs
-const MADE = ['helmet', 'elbow', 'footwear', 'poleyn', 'hair', 'beard', 'brows', 'lashes'], isMade = () => MADE.includes(S.piece);   // (hair: blender_hair_gen.py - cards with gravity, a shell along the hair's way)
+const MADE = ['helmet', 'elbow', 'footwear', 'poleyn', 'hair', 'beard', 'brows', 'lashes'], isMade = () => MADE.includes(S.piece) && !knightOn(S.p);   // (hair: blender_hair_gen.py - cards with gravity, a shell along the hair's way)
 SPEC.forEach((g) => { if (!g[3]) g[3] = () => !isMade(); });
 SPEC[1][3] = () => !isMade() && S.piece !== 'glove' && S.piece !== 'undercloth' && !GARB.includes(S.piece);   // a glove's, a cloth's surfaces come with its style
 SPEC[3][3] = () => !isMade() && S.piece !== 'undercloth' && !GARB.includes(S.piece);   // no straps on cloth
@@ -9185,6 +9197,7 @@ const NODE_GI = SPEC.length;   // the gizmo's numbers: a shield's place, the bes
 SPEC.push(['{{js:ag.node_group}}', ['plate'], [], () => ['shield', 'rondel', 'ailette'].includes(S.piece) && !isMade()]);
 for (const gi of [0, 1, 2, 3, 5]) { const was = SPEC[gi][3]; SPEC[gi][3] = () => was() && !['codpiece', 'gorget', 'pelerine', 'rondel', 'ailette', 'hauberk', 'coif'].includes(S.piece); }   // (a codpiece, a gorget: their own group, the material)
 { const was = SPEC[5][3]; SPEC[5][3] = () => was() && !GARB.includes(S.piece); }   // (everyday clothes: weighted by what they lie on)
+if (typeof knightRows === 'function') knightRows(SPEC);   // (a knight's harness: only the sliders it answers to)
 const ALL = SPEC.flatMap((g) => g[2]);
 const DEFAULTS = Object.assign({ gap: 8, thickness: 12, relief: .35, step: 5, rim: 6, rivets: 60, rivet_size: 6, strap_width: 35,
   buckle: true, material: 'iron', wear: .35, tint: '#6b4128', cloth: '#56606e', tex: 1024, seed: 1, surface: 'plates', scale_size: 25,
@@ -9398,6 +9411,7 @@ function syncPanel() {
   $('clothBar').hidden = !isCloth(); $('clothWindBox').hidden = !isCloth() || !clothOn;
   const pc = PIECES[S.piece], [a0, b0, a1, b1] = pc.range;
   $('i_t0').min = a0; $('i_t0').max = b0; $('i_t1').min = a1; $('i_t1').max = b1;
+  $('l_flare').textContent = S.piece === 'pauldron' ? '{{js:ag.flare_neck}}' : '{{js:ag.flare}}';   // (a harness's pauldron: its plate standing by the neck)
   $('l_t0').textContent = pc.tlabels[0]; $('l_t1').textContent = pc.tlabels[1]; $('n_t0').textContent = pc.tinfo;
   // (the held things' group: its title and words by what is held - a bow has no blade; a shield's its own)
   const bowNow = S.piece === 'weapon' && S.p.weapon === 'bow';
@@ -9496,6 +9510,7 @@ function syncPanel() {
   if (!S.nameTouched) S.name = autoName();   // a new piece: named by the rule as its kind and style change
   $('name').value = S.name;
   pinchSync();
+  if (typeof knightPanel === 'function') knightPanel();
   if (S.idle) { $('sidesRow').hidden = true; $('styleRow').hidden = true; }   // nothing being made: only the piece's choice
   $('groups').hidden = S.idle; $('pinchBox').hidden = S.idle;
   if (typeof projSync === 'function') projSync();
@@ -9508,6 +9523,7 @@ function setPiece(k, keep) {
   if (!keep) {   // trousers are cloth: the armour's own material and surface come back after them
     if (k === 'trousers' && was !== 'trousers') S.armour = { material: S.p.material, surface: S.p.surface };
     if (k !== 'trousers' && was === 'trousers' && S.armour) Object.assign(S.p, S.armour);
+    S.p.harness = '';
     S.p.fitted = false;   // (tights chosen before: not the next trousers' unless chosen again)
     Object.assign(S.p, PIECES[k].defaults);
     if (LIMB_KEEP[k] != null) S.p.limb_keep = LIMB_KEEP[k]; else delete S.p.limb_keep;   // (the skin kept under it: each its own, also with no style picked;
@@ -9658,7 +9674,7 @@ function rebuildNow() {
   $('remadeRow').hidden = true;
   if (isMade()) { rebuildMade(); return; }
   if (previewMask) { previewMask = null; hideBody(); }
-  const sides = ['limb', 'glove', 'held'].includes(PIECES[S.piece].family) ? S.sides : ['C'];
+  const sides = ['limb', 'joint', 'glove', 'held'].includes(PIECES[S.piece].family) ? S.sides : ['C'];
   const warn = [];
   let info = null;
   try {
@@ -9675,7 +9691,7 @@ function rebuildNow() {
     parts.forEach((part, pi) => { for (const m of meshesOf(part.acc)) { m.userData.part = pi; pieceGroup.add(m); } });
     paintAll();
     // (a rigid piece: the body under it as the bake will leave it - pressed in: underRule; welded to its plate: weldRule)
-    if (PRESS_IN[S.piece] != null && !isCloth() && parts.length && !parts.some((x) => x.mask) && (S.p.press_in ?? PRESS_IN[S.piece]) > 0) {
+    if (pressKind() && !isCloth() && parts.length && !parts.some((x) => x.mask) && (S.p.press_in ?? PRESS_IN[S.piece] ?? 0) > 0) {
       const tu = performance.now(), dp = MM(S.p.press_in ?? PRESS_IN[S.piece]), wp = parts.find((x) => x.weld);
       const m = wp ? weldRule(parts, wp.weld, dp) : underRule(parts, dp);
       if (m) { parts[0].mask = m; parts[0].underMs = performance.now() - tu; }
@@ -9878,7 +9894,7 @@ function rebuildMade() {
     // each queued after the other for minutes); when it is made, the state then is looked at again
     clearTimeout(madeTimer);
     if (!madePending && madeFailed !== key) madeTimer = setTimeout(() => {
-      if (madePending || S.piece !== piece) return;
+      if (madePending || S.piece !== piece || !isMade()) return;   // (a knight's harness picked meanwhile: built here)
       madePending = key;
       madePreview(piece, sides).then((x) => {   // (a failed one not tried again and again)
         if (x) { madeCache.set(key, x); madeShown = { piece, style, sides: sd, h: x }; } else madeFailed = key;
@@ -10469,6 +10485,19 @@ window.agLookAt = (p, dist, eye) => { controls.target.set(...p); camera.position
 window.agProjR = () => { const L = (S.p.paints || []).find((x) => x.proj); return L ? L.r : null; };   // (the tests)
 window.agParts = () => parts.map((x) => ({ side: x.side, v: Array.from(x.acc.v) }));   // the tests measure what is built
 window.agReach = () => reach.last || null;
+window.agShot = (p, dist, eye, w, h) => {   // (the tests: a picture of the scene from any side, the view on the screen left as it is)
+  const cam = new THREE.PerspectiveCamera(30, w / h, .01, 100), was = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio();
+  cam.position.set(...p).addScaledVector(new V3(...eye).normalize(), dist); cam.lookAt(new V3(...p));
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false); renderer.render(scene, cam);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(renderer.domElement, 0, 0);
+  renderer.setPixelRatio(pr); renderer.setSize(was.x, was.y, false); return cv;
+};
+window.agKeep = (on = true) => {   // (the tests: what is built now stays in sight while the next piece is made: a whole set on one picture; false: all of it off)
+  const G = (window.agKept ||= new THREE.Group()); scene.add(G);
+  if (!on) { for (const c of [...G.children]) c.removeFromParent(); return 0; }
+  for (const m of [...pieceGroup.children]) G.add(m);
+  if (helmetObj) { const c = helmetObj; helmetObj = null; G.add(c); madeCache.clear(); }
+  return G.children.length; };
 window.agItem = () => ({ item: itemName(), touched: S.nameTouched, shield: S.p.shield, paints: (S.p.paints || []).length, node: NODE_FIELDS.map(([f]) => S.p[f] || 0),
   shown: [...WORN.entries()].filter(([, w]) => w.on && w.root && w.root.visible).map(([k]) => k), brush: PINCH.on });   // (the tests)
 window.agStale = () => staleList().map((x) => x.item);   // (the tests: what «Rebuild by layers» would make again)
@@ -11295,7 +11324,7 @@ function payload() {   // every part in one mesh: positions (glTF axes), faces (
     cloth: (parts.find((x) => x.cloth) || {}).cloth || null,   // (cloth on chains: its cuts, belt, rules)
     // hair, a beard: what they hide is the skin under their base, as on screen (the body's own rule took the ears the
     // locks pass by)
-    skin_mask: ['hair', 'beard'].includes(S.piece) ? [...new Set(parts.flatMap((x) => (x.mask ? [...x.mask] : [])))].map((k) => k.split(',').map(Number)) : null,
+    skin_mask: ['hair', 'beard', 'footwear'].includes(S.piece) ? [...new Set(parts.flatMap((x) => (x.mask ? [...x.mask] : [])))].map((k) => k.split(',').map(Number)) : null,
     // a sleeve's: the arm inside its end left (clothPiece CUFF_FREE)
     //#GPT: Only the continuous pattern has three closed boundaries.
     trouser_rims: parts.length === 1 ? parts[0].acc.trouserRims : undefined,
@@ -11310,7 +11339,7 @@ function payload() {   // every part in one mesh: positions (glTF axes), faces (
     // came out through a rigid cuirass's lower edge in a step (body_mask.press_under)
     fit_moves: parts.flatMap(part=>[...(part.bandMoves || []),...(part.hairMoves || [])].map(([k,d])=>
       [...k.split(',').map(Number), ...d.map(x=>Math.round(x*100000)/100)])),
-    press_in: PRESS_IN[S.piece] != null ? (S.p.press_in ?? PRESS_IN[S.piece]) : null };
+    press_in: pressKind() ? (S.p.press_in ?? PRESS_IN[S.piece] ?? 0) : null };
 }
 let busy = false;
 // one request at a time: they go through the one hidden field of the app's page, a second one sent at once would take
@@ -11348,6 +11377,7 @@ async function sendNow(action, extra, wait, statusName) {
 const SURF_STYLES = ['mail', 'scales', 'lamellar', 'brigandine', 'splints', 'quilt'];
 const slugN = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
 function styleOf(kind, p, style) {
+  if (p.harness === 'knight') return 'knight';
   const own = { weapon: p.weapon, shield: p.shield, helmet: p.helmet, glove: p.glove, elbow: String(p.elbow || '').replace(/^elbow_/, ''), poleyn: String(p.poleyn || '').replace(/^poleyn_/, ''), codpiece: String(p.codpiece || '').replace(/^cod_/, ''), rondel: String(p.rondel || '').replace(/^rondel_/, ''), ailette: String(p.ailette || '').replace(/^ailette_/, ''),
     hauberk: String(p.hauberk || '').replace(/^hauberk_/, ''), coif: String(p.coif || '').replace(/^coif_/, ''), footwear: String(p.footwear || '').replace(/^foot_/, ''), undercloth: p.cloth_style, sheath: p.sheath, hair: p.hair_style, beard: p.beard_style, brows: p.brow_style, lashes: p.lash_style,
     ...Object.fromEntries(GARB.map((k) => [k, String(p[k] || '').replace(new RegExp('^' + k + '_'), '')])) }[kind];
@@ -11433,7 +11463,7 @@ async function make() {
     if ($('uvBox') && $('uvBox').open) uvRefresh(true);   // (the unwrap given out with it now)
     // pieces worn over it were fitted without it (a cuirass made before these trousers): said, and «Rebuild by layers»
     const mine = regionsOf(S.piece, S.p);   // (only where they meet it on the body)
-    const over = DATA.worn.filter((w) => w.item !== item && WORN.get(w.item) && WORN.get(w.item).on && layerOf(w) && isOuter(w)
+    const over = DATA.worn.filter((w) => w.item !== item && WORN.get(w.item) && WORN.get(w.item).on && layerOf(w) && !harnessKin(w.item) && isOuter(w)
       && !CLOTH_KINDS.includes(w.piece) && DATA.saved.some((x) => x.item === w.item)
       && meet(mine, regionsOf(w.piece, (DATA.saved.find((x) => x.item === w.item) || {}).params))).map((w) => w.item);
     if (over.length && !REBUILDING) $('status').textContent += '\n' + '{{js:ag.layers_stale}}'.replace('{0}', over.join(', '));
@@ -11446,7 +11476,7 @@ async function make() {
 // the server, which makes them in Blender one after another while the editor stays free (bake, <stem>_bake.wear.json);
 // each made one is put on as it comes. The pieces from Blender's generators (a helmet, elbows, shoes: fitted to the body
 // alone) and the held ones stay as they are.
-const ownKind = (x) => !HELD.includes(x.piece) && !MADE.includes(x.piece) && !!PIECES[x.piece];
+const ownKind = (x) => !HELD.includes(x.piece) && (!MADE.includes(x.piece) || knightOn(x.params)) && !!PIECES[x.piece];
 const madeAt = (item) => (DATA.worn.find((w) => w.item === item) || {}).v || 0;   // seconds
 // where on the body a piece is: a lower layer counts for a piece only where they meet (a coif is no reason to make
 // the trousers again, and through them all the armour over them)
@@ -11471,7 +11501,7 @@ function staleList() {
   for (const x of order) {
     const lx = LAYER[x.piece] || 0, rx = regionsOf(x.piece, x.params);
     const paramsOf = (w) => (DATA.saved.find((y) => y.item === w.item) || {}).params;
-    const under = DATA.worn.filter((w) => w.item !== x.item && !HELD.includes(w.piece) && (LAYER[w.piece] || 0) < lx && meet(rx, regionsOf(w.piece, paramsOf(w))));
+    const under = DATA.worn.filter((w) => w.item !== x.item && !harnessKin(w.item, x.params || {}) && !HELD.includes(w.piece) && (LAYER[w.piece] || 0) < lx && meet(rx, regionsOf(w.piece, paramsOf(w))));
     if (under.some((w) => out.some((y) => y.item === w.item) || madeAt(w.item) > madeAt(x.item) + 1 || !(x.under || []).includes(w.item))) out.push(x);
   }
   return out;
@@ -11632,7 +11662,7 @@ async function loadResult(glb) {   // the baked piece, on the character's own bo
 }
 function listSaved(sel) {
   $('savedRow').hidden = !DATA.saved.length;
-  $('layersRow').hidden = DATA.saved.filter((x) => !HELD.includes(x.piece) && !MADE.includes(x.piece)).length < 2;
+  $('layersRow').hidden = DATA.saved.filter(ownKind).length < 2;
   layersSync();
   $('saved').innerHTML = `<option value="">{{js:ag.saved_new}}</option>` + DATA.saved.map((x, i) => `<option value="${i}">${x.item} — ${LABEL[x.piece] || x.piece}</option>`).join('');
   $('saved').value = sel ? String(DATA.saved.findIndex((x) => x.item === sel)) : '';
@@ -12024,7 +12054,7 @@ async function uvUse(js) {   // the textures found or loaded: the piece made aga
 // sample's, put into its GLB (made again where it cannot be: paint on it, its unwrap changed)
 async function uvRemake(list) {   // pieces made again from their saved parameters (the bake queue), waited for: true when done
   const saved = list.map((w) => DATA.saved.find((x) => x.item === w.item)).filter(Boolean);
-  const own = saved.filter(ownKind).sort((a, b) => (LAYER[a.piece] || 0) - (LAYER[b.piece] || 0)), made = saved.filter((x) => MADE.includes(x.piece));
+  const own = saved.filter(ownKind).sort((a, b) => (LAYER[a.piece] || 0) - (LAYER[b.piece] || 0)), made = saved.filter((x) => MADE.includes(x.piece) && !knightOn(x.params));
   if (own.length) await rebuildLayers(own, true);
   if (made.length) {
     if (!BAKE.left.length) BAKE.batch = Date.now();

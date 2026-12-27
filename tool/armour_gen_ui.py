@@ -322,7 +322,7 @@ SURFACES = ("plates", "scales", "lamellar", "mail", "quilt", "plain", "splints",
 # reference styles
 CHOICES = {"opening_labels": ("none", "left", "right", "back", "front"), "closure_labels": ("across", "lace", "round"),
            "shoulder_labels": ("straps", "yoke", "none"),
-           "style_labels": ("leather", "steel", "mail", "splints", "covered", "plate_mail", "lamellar", "brigandine", "tights", "wool", "leather_tr",
+           "style_labels": ("knight", *(f"{k}_knight" for k in ("elbow", "poleyn", "foot", "glove")), "leather", "steel", "mail", "splints", "covered", "plate_mail", "lamellar", "brigandine", "tights", "wool", "leather_tr",
                             "mail_chausses", "plate_cuisses", "hidden_plate", "plate_and_mail", "compact", "extended", "carrier",
                             "short_mail", "wrap_mail", "carrier_mail", "lames", *HELMETS, *ELBOWS, *POLEYNS, "cod_plate", "cod_leather", "cod_cloth", "rondel_plain", "rondel_spike", "rondel_fluted", "ailette_square", "ailette_shield", "hauberk_long", "haubergeon", "coif_short", "coif_long", *FOOTWEAR, *GLOVES, *CLOTHS, *GARB_STYLES,
                             *(f"weapon_{w}" for w in WEAPONS), *(f"weapon_bow_{b}" for b in BOWS), *(f"shield_{x}" for x in SHIELDS), *(f"sheath_{x}" for x in SHEATHS), *HAIRS, *BEARDS, *BROWS, *LASHES),
@@ -734,6 +734,7 @@ def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
     # //#GPT: Use the same shoulder envelope in the generated preview and export.
     page = page.replace("/*@@SHOULDER_FIT@@*/", (ROOT / "shoulder_fit.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@TROUSER_PATTERN@@*/", (ROOT / "trouser_pattern.js").read_text(encoding="utf-8"))
+    page = page.replace("/*@@HARNESS@@*/", (ROOT / "armour_harness.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@BELT_SEAT@@*/", (ROOT / "belt_seat.js").read_text(encoding="utf-8"))
     data = {"rigged": rigged.resolve().as_posix(), "rigged_v": int(rigged.stat().st_mtime), "stem": LM._stem(rigged),
             "status_dir": WF.status_dir(None, rigged).resolve().as_posix(),   # where the answers to the page go
@@ -922,7 +923,7 @@ def generate(cfg, req) -> dict:
         return {"ok":False,"log":_t("web.refit_failed",item)}
     if had and had != piece and not req.get("replace"):
         return {"ok": False, "log": _t("ag.other_kind", item, had, piece)}
-    made = MADE.get(piece)
+    made = None if params.get("harness") == "knight" else MADE.get(piece)   # (a knight's harness: every piece the editor's own)
     if not made:
         (work / "mesh.json").write_text(json.dumps(req["mesh"]), encoding="utf-8")
     sides = [s for s in req.get("sides") or [] if s in ("L", "R")] if PIECES[piece][5] in ("limb", "joint", "glove", "held") else []
@@ -1020,6 +1021,8 @@ def generate(cfg, req) -> dict:
     layer = WF.layer_of(WF.path(rigged, item, ".fit.json", piece))   # (set by hand: kept when the piece is made again)
     if layer is None:   # (a style on its own layer: forearm wraps over the sleeves - the fitting room and SF3DEquip read it there)
         layer = STYLE_LAYER.get(str(params.get(piece) or ""))
+    if piece == "gorget" and params.get("harness") == "knight":   # (under its breastplate: the editor's kindLayer)
+        layer = 3.9
     WF.path(rigged, item, ".fit.json", piece).write_text(json.dumps(
         {"item": item, "src": f"{item}.src.glb", "saved": datetime.now().isoformat(timespec="seconds"),
          "procedural": {"piece": piece, "sides": sides, "params": params, "style": req.get("style")},
