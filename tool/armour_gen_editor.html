@@ -759,7 +759,8 @@ function hideUnder() {
     // (closed shells only: a helmet round the head, a boot round the foot and the shin - a trouser's leg tucked in a tall
     // boot came out through it at the ankle as the foot turned; not sandals: between their straps, holes)
     const shell = (u) => u.piece === 'helmet' || (u.piece === 'footwear' && !u.open);
-    const e = WORN.get(w.item), lw = layerOfW(w), ups = on.filter((u) => shell(u) && layerOfW(u) > lw).flatMap((u) => WORN.get(u.item).meshes.filter((o) => solid(u, o)).map(restGeo));
+    // (a gorget's steel collar stands round a helmet's rim, out past it by its make: cut there it is torn, not tucked in)
+    const e = WORN.get(w.item), lw = layerOfW(w), ups = on.filter((u) => shell(u) && layerOfW(u) > lw && !(w.piece === 'gorget' && u.piece === 'helmet')).flatMap((u) => WORN.get(u.item).meshes.filter((o) => solid(u, o)).map(restGeo));
     for (const o of e.meshes) {
       if (!o.geometry.index) continue;
       if (!o.userData.pieceIndex) o.userData.pieceIndex = o.geometry.index.array.slice();
@@ -2637,13 +2638,43 @@ function mainPart(S) {
   const cnt = new Map(), e1 = new V3(), e2 = new V3();
   for (const [a, b, c] of S.tris) { const r = find(a), ar = e1.subVectors(S.pos[b], S.pos[a]).cross(e2.subVectors(S.pos[c], S.pos[a])).length(); cnt.set(r, (cnt.get(r) || 0) + ar); }
   let best = -1, bc = 0; for (const [r, c] of cnt) if (c > bc) { bc = c; best = r; }
-  const map = new Int32Array(n).fill(-1), pos = [], w = [], tris = [], keys = new Set(), lks = [];
+  const map = new Int32Array(n).fill(-1), pos = [], w = [], tris = [], keys = new Set(), lks = [], rest = [];   // (rest: the other pieces' triangles, by S's points)
   for (const t of S.tris) {
-    if (find(t[0]) !== best) continue;
+    if (find(t[0]) !== best) { rest.push(t); continue; }
     tris.push(t.map((i) => { if (map[i] < 0) { map[i] = pos.length; pos.push(S.pos[i]); w.push(S.w[i]); lks.push(S.lks ? S.lks[i] : []); for (const k of lks.at(-1)) keys.add(k); } return map[i]; }));
   }
-  S._main = { pos, w, tris, keys: S.lks ? keys : S.keys, lks };
+  S._main = { pos, w, tris, keys: S.lks ? keys : S.keys, lks, rest };
   return S._main;
+}
+// the skin's main piece and, where it has a hole under the character's own clothes (a body cut open under its briefs'
+// front), those clothes over the hole: a suit made on the skin alone had the same hole, the briefs bare in it
+function skinWhole(S) {
+  if (S._whole) return S._whole;
+  const M = mainPart(S); if (!M.rest.length) return (S._whole = M);
+  const G = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(M.pos.flatMap((v) => v.toArray()), 3)); G.setIndex(M.tris.flat()); G.computeBoundsTree();
+  const c = new V3(), nn = new V3(), e1 = new V3(), e2 = new V3(); const bare = []; let on = new Uint8Array(S.pos.length);
+  for (const t of M.rest) {
+    const [A, B, C] = t.map((i) => S.pos[i]); nn.copy(e1.subVectors(B, A)).cross(e2.subVectors(C, A)); const ar = nn.length() / 2; if (!ar) continue; nn.normalize();
+    c.copy(A).add(B).add(C).multiplyScalar(1 / 3); _ray.origin.copy(c).addScaledVector(nn, MM(10)); _ray.direction.copy(nn).negate();
+    if (G.boundsTree.raycast(_ray, THREE.DoubleSide).some((h) => h.distance < MM(100) && h.face.normal.dot(nn) > .2)) continue;
+    // (the clothes' inner side faces the skin: not it)
+    _ray.origin.copy(c); _ray.direction.copy(nn); if (G.boundsTree.raycast(_ray, THREE.DoubleSide).some((h) => h.distance < MM(60) && h.face.normal.dot(nn) < -.2)) continue;
+    bare.push([t, ar]);
+  }
+  G.disposeBoundsTree?.(); G.dispose();
+  // (whole patches of 7 x 7 cm and more: the smaller ones are the clothes' turned hems)
+  const par = new Map(), find = (x) => { while ((par.get(x) ?? x) !== x) x = par.get(x); return x; }, sum = new Map();
+  for (const [t] of bare) { const a = find(t[0]); for (const i of [t[1], t[2]]) { const b = find(i); if (a !== b) par.set(b, a); } }
+  for (const [t, ar] of bare) { const q = find(t[0]); sum.set(q, (sum.get(q) || 0) + ar); }
+  for (const [t] of bare) if (sum.get(find(t[0])) >= MM(70) ** 2) for (const i of t) on[i] = 1;
+  if (!on.some((x) => x)) return (S._whole = M);
+  for (let q = 0; q < 3; q++) { const nx = on.slice(); for (const t of M.rest) if (t.some((i) => on[i])) for (const i of t) nx[i] = 1; on = nx; }   // (over the hole's edge)
+  const map = new Map(), W = { pos: [...M.pos], w: [...M.w], tris: [...M.tris], keys: new Set(M.keys), lks: [...M.lks], rest: [] };
+  for (const t of M.rest) if (t.every((i) => on[i])) W.tris.push(t.map((i) => {
+    if (!map.has(i)) { map.set(i, W.pos.length); W.pos.push(S.pos[i]); W.w.push(S.w[i]); W.lks.push(S.lks ? S.lks[i] : []); for (const k of W.lks.at(-1)) W.keys.add(k); }
+    return map.get(i);
+  }));
+  return (S._whole = W);
 }
 // S's triangles cut where f(point, its part) = 0, kept where it is >= 0 (metres): the new points on the edges crossed,
 // their weights blended, no keys (not the body's: nothing of it hidden by them); onCut: the points on the cut. The
@@ -2855,12 +2886,28 @@ function coif(p) {
 // the body's shape stays (the steps). The quilted ones (cut as clothes are) go on without armour
 const SKIN_FILL = 30, SKIN_SINK = 40, SKIN_BALL = 30;   // mm: no hollow filled deeper; no bump cut deeper; the smoothing's reach
 // o (a hauberk): {mat, role, uv(p, n, i)}, over: out over the pieces worn under it (their outermost close on it)
+// the points of a skin that lie under another sheet of the same skin (briefs modelled on a body, fused with it at their
+// edges, the skin going on under them): 1 for each. The first surface out of it within SKIN_BALL is met from behind
+function underSheet(pos, tris) {
+  const G = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos.flatMap((v) => v.toArray()), 3)); G.setIndex(tris.flat()); G.computeBoundsTree();
+  const N = normalsOfMesh(pos, tris), u = new Uint8Array(pos.length), cnt = new Uint16Array(pos.length), on = new Uint16Array(pos.length), far = MM(SKIN_BALL);
+  for (let i = 0; i < pos.length; i++) {
+    _ray.origin.copy(pos[i]).addScaledVector(N[i], MM(1)); _ray.direction.copy(N[i]);
+    let best = null; for (const h of G.boundsTree.raycast(_ray, THREE.DoubleSide)) if (h.distance < far && (!best || h.distance < best.distance)) best = h;
+    if (best && best.face.normal.dot(N[i]) > .5) u[i] = 1;
+  }
+  // (a speck is not a sheet: at least half of its triangles' other points too)
+  for (const t of tris) for (let k = 0; k < 3; k++) { cnt[t[k]] += 2; on[t[k]] += u[t[(k + 1) % 3]] + u[t[(k + 2) % 3]]; }
+  G.disposeBoundsTree?.(); G.dispose();
+  return u.map((x, i) => (x && 2 * on[i] >= cnt[i] ? 1 : 0));
+}
 function skinCloth(p, parts, keep, o = {}) {
   // (o.cut: the skin past the cut too - made whole over it, the cloth cut at the end; cut first, its edge was an open
   // edge all along: the normals tilted there, the hollows filled round it, it lagged and curled - a vest's front edge
   // 5 to 16 degrees off the skin's cut, the skin between hidden and bare, its border in spikes)
-  let S = o.mainOnly ? mainPart(bodySkin(new Set(parts), keep)) : bodySkin(new Set(parts), keep);
+  let S = o.mainOnly ? (o.sheets ? skinWhole : mainPart)(bodySkin(new Set(parts), keep)) : bodySkin(new Set(parts), keep);
   if (!S.tris.length) return [];
+  if (o.shape) S = o.shape(S);   // (the skin laid otherwise first: knNeckFlat)
   const n = S.pos.length, nb = Array.from({ length: n }, () => new Set());
   for (const [a, b, c] of S.tris) { nb[a].add(b).add(c); nb[b].add(a).add(c); nb[c].add(a).add(b); }
   const NB = nb.map((x) => [...x]), raw = S.pos.map((v) => v.clone());
@@ -2882,6 +2929,10 @@ function skinCloth(p, parts, keep, o = {}) {
   const near = raw.map((v) => { const out = [], [a, b, c] = fl(v);
     for (let x = a - 1; x <= a + 1; x++) for (let y = b - 1; y <= b + 1; y++) for (let z = c - 1; z <= c + 1; z++) for (const j of cell.get(key(x, y, z)) || []) if (raw[j].distanceTo(v) < r) out.push(j);
     return out; });
+  // (o.sheets: the skin under the character's own briefs, one mesh with them, has no say in how the cloth lies on them -
+  // its need to come out over them, spread by the smoothing, pushed the cloth 2 cm off the briefs too: «a nappy»)
+  const under = o.sheets ? underSheet(raw, S.tris) : null;
+  if (under) near.forEach((js, i) => { if (!under[i]) near[i] = js.filter((j) => !under[j]); });
   const A = new Float64Array(n), e1 = new V3(), e2 = new V3();
   for (const [a, b, c] of S.tris) { const x = e1.subVectors(raw[b], raw[a]).cross(e2.subVectors(raw[c], raw[a])).length() / 6; A[a] += x; A[b] += x; A[c] += x; }
   const wsum = near.map((js) => js.reduce((q, j) => q + A[j], 0) || 1);
@@ -2914,7 +2965,18 @@ function skinCloth(p, parts, keep, o = {}) {
     }
   }
   const edgeW = (i) => (dist ? 1 - smooth(MM(o.edge), 2 * MM(o.edge), dist[i]) : 0);
+  const was = o.sheets ? pos.map((v) => v.clone()) : null;
   for (let it = 0; it < 15; it++) { const nx = pos.map((v, i) => (NB[i].length && !rim[i] ? v.clone().lerp(avg(i, pos), .5) : v.clone())); for (let i = 0; i < n; i++) pos[i].copy(nx[i]); }
+  // (o.sheets: along the surface only, what each point sank given back: a coarse skin sank 13 to 25 mm into a body, and
+  // brought back out over it below, it took the finely modelled briefs beside it 20 mm out with it)
+  // (where its triangles are large; the small ones hardly sink, and folded over one another they stay unfolded)
+  let fine = null;   // (1 where the skin is modelled in small triangles)
+  if (was) {
+    let big = raw.map((v, i) => (NB[i].length ? NB[i].reduce((q, j) => q + raw[j].distanceTo(v), 0) / NB[i].length : 0));
+    for (let q = 0; q < 2; q++) big = big.map((x, i) => (NB[i].length ? .5 * x + .5 * NB[i].reduce((z, j) => z + big[j], 0) / NB[i].length : x));
+    const N = normalsOf(pos, S.tris); for (let i = 0; i < n; i++) pos[i].addScaledVector(N[i], smooth(MM(6), MM(14), big[i]) * was[i].sub(pos[i]).dot(N[i]));
+    fine = big.map((x) => 1 - smooth(MM(4), MM(8), x));
+  }
   // what is left of the hollows filled (each point out along its normal towards its neighbours' middle, never in)
   for (let it = 0, fs = Math.round(30 * k); it < fs; it++) {
     const N = normalsOf(pos, S.tris), next = pos.map((v) => v.clone());
@@ -2967,6 +3029,7 @@ function skinCloth(p, parts, keep, o = {}) {
         y = Math.max(y, d);
       }
       ownNeed[i] = y; edgeNeed[i] = w > .01 ? x * w : 0;
+      if (under && under[i]) ownNeed[i] = edgeNeed[i] = skinNeed[i] = 0;
     }
     // (the skin's bumps opened: what is narrower than twice o.open across goes - a nipple showed through the shirt, the cloth
     // drawn out over its tip; its tip under the cloth stays hidden, as one poking out of it: the mask's back look)
@@ -2979,6 +3042,34 @@ function skinCloth(p, parts, keep, o = {}) {
     let f = Array.from(need);
     for (let it = 0; it < 4; it++) { const g = ballS(f); f = f.map((_, i) => Math.max(need[i], g[i])); }
     for (let i = 0; i < n; i++) if (f[i] > 0) pos[i].addScaledVector(N[i], f[i]);
+    // (a thin suit: where the smoothed shape stands off the skin, brought back near it, evenly and never into it)
+    if (o.thin) {
+      const e = pos.map((v, i) => {   // (off the outermost of what it lies on there: a top modelled over the skin is met before it)
+        const off = v.clone().sub(raw[i]).dot(N0[i]); if ((under && under[i]) || off < MM(.8)) return 0;
+        const h = castAll(v, N0[i].clone().negate(), off + MM(1)).find((q) => bodyGeo.index.array[3 * q.faceIndex] < SKIN_VERTS);
+        return h ? Math.max(0, Math.min(off, h.distance) - MM(.8)) : 0;
+      }), g = ballS(e);
+      for (let i = 0; i < n; i++) { const d = .65 * (1 - edgeW(i)) * Math.min(e[i], g[i]); if (d > 0) pos[i].addScaledVector(N0[i], -d); }
+    }
+    // (a thin suit: between its points too - the edge of a top modelled on the body came through the middles of its triangles)
+    if (o.thin) for (let it = 0; it < 2; it++) {
+      const up = new Float64Array(n), c = new V3(), nn = new V3();
+      for (const t of S.tris) {
+        if (under && t.some((i) => under[i])) continue;   // (by the briefs' edge it dips under them: lifted, it stood up in spikes)
+        nn.copy(N[t[0]]).add(N[t[1]]).add(N[t[2]]).normalize();
+        for (const [u, v, w] of [[1 / 3, 1 / 3, 1 / 3], [.5, .5, 0], [0, .5, .5], [.5, 0, .5]]) {
+          c.set(0, 0, 0).addScaledVector(pos[t[0]], u).addScaledVector(pos[t[1]], v).addScaledVector(pos[t[2]], w).addScaledVector(nn, -MM(2));
+          if (!cast(c, nn, MM(6))) continue;
+          let far = 0; for (const q of castAll(c, nn, MM(6))) if (bodyGeo.index.array[3 * q.faceIndex] < SKIN_VERTS && skinOf(q, ['Hand', 'Head']) <= .5 && Math.abs(q.face.normal.dot(nn)) >= .6) far = q.distance;
+          const d = far - MM(2) + MM(.6); if (far && d > 0) for (const i of t) up[i] = Math.max(up[i], d);
+        }
+      }
+      const g = ballS(Array.from(up)); for (let i = 0; i < n; i++) { const d = Math.max(up[i], g[i]); if (d > 0) pos[i].addScaledVector(N[i], d); }
+    }
+    // (small triangles lifted each by its own need crumple: evened out over their neighbours, the cloth's edges as they are)
+    if (o.thin && fine) for (let it = 0; it < 12; it++) {
+      const nx = pos.map((v, i) => (fine[i] > 0 && NB[i].length && !rim[i] ? v.clone().lerp(avg(i, pos), .5 * fine[i] * (1 - edgeW(i))) : v)); for (let i = 0; i < n; i++) if (nx[i] !== pos[i]) pos[i].copy(nx[i]);
+    }
   }
   if (o.over) {   // over what is worn under it: out to the outermost of the layers lying close on it there
     const N = normalsOf(pos, S.tris), far = .05 * HEIGHT;
@@ -3006,9 +3097,14 @@ function skinCloth(p, parts, keep, o = {}) {
   if (o.snapRim) for (let i = 0; i < pos.length; i++) if (rimC[i]) { const q2 = o.snapRim(pos[i], i, S); if (q2) pos[i].copy(q2); }   // (its cut edges onto their lines: no staircase)
   if (o.projW) S = { ...S, w: weightsUnder(pos, normalsOf(pos, S.tris, S.pos), S.w) };
   const H = { pos, n: normalsOf(pos, S.tris, S.pos), w: S.w, tris: S.tris };
-  const R = .02 * HEIGHT, gap = MM(1) + p.gap * R, thick = MM(1.2) + p.thickness * R, acc = new Acc();
+  // (o.thin: a suit close on the skin, its outside about a millimetre off it - the user's)
+  const R = .02 * HEIGHT, gap = MM(o.thin ? .3 : 1) + p.gap * R, thick = MM(o.thin ? .5 : 1.2) + p.thickness * R, acc = new Acc();
   acc.w = (q) => q.direct;
-  const sh = shellOf(acc, H, S.tris.map((_, t) => t), gap, thick, o.mat ?? PLATE, o.role || 'plate', (i) => ({ direct: S.w[i] }), null, 8, o.uv ? (q, nn, i) => o.uv(q, nn, i, S) : null);   // (8: the cut's staircase smoothed)
+  // (o.sheets: no cloth on the skin under the briefs, it lies on them; two rings of it go on under their edge - ended right
+  // there, bare skin showed along it)
+  let un = under ? underSheet(S.pos, S.tris) : null;
+  if (un) for (let it = 0; it < 2; it++) { const q = un.slice(); for (const t of S.tris) if (!t.every((i) => un[i])) for (const i of t) q[i] = 0; un = q; }
+  const sh = shellOf(acc, H, S.tris.map((_, t) => t).filter((t) => !un || !S.tris[t].every((i) => un[i])), gap, thick, o.mat ?? PLATE, o.role || 'plate', (i) => ({ direct: S.w[i] }), null, 8, o.uv ? (q, nn, i) => o.uv(q, nn, i, S) : null);   // (8: the cut's staircase smoothed)
   let loops = null;
   if (o.rim) {   // its open edges as loops of its points, each in order (what goes on from it: a hauberk's skirt)
     const ec = new Map();
@@ -3050,6 +3146,10 @@ function fittedShirt(p) {   // the body down to the hips (in under the trousers'
   // (over the character's own briefs, top: their edges came out through it at the waist - torn-looking patches)
   const out = skinCloth(p, ['torso', 'upper_arm', 'forearm'], keep, { cut: cutF, partOf, projW: true, mainOnly: true, rim: true, ownAll: true,
     edge: CLOTH_EDGE, sinkEdge: CLOTH_SINK });
+  return freeEdges(out);
+}
+// the skin near a cloth's open edges (the neckline, the cuffs) left unhidden: skinCloth's result with its mask drawn in
+function freeEdges(out) {
   const sh0 = out[0], rim = sh0 && sh0.rim;
   if (rim && rim.loops && rim.S.lks) {   // (all its edges open: the neckline, the cuffs, the bottom under the trousers)
     const SS = rim.S, m = SS.pos.length, nbS = Array.from({ length: m }, () => []);
@@ -3072,6 +3172,7 @@ function undercloth(p) {
   const st = p.cloth_style;
   if (st === 'coif') return coif(p);
   if (st === 'fitted') return fittedShirt(p);
+  if (st === 'arming') return typeof knSuit === 'function' ? knSuit(p) : fittedShirt(p);
   if (st === 'braies' || st === 'braies_long') return braies(p, st === 'braies_long');
   // the plain linen shirt: cut as the everyday shirt is, one piece (clothPiece) - in from the waist, its skirt hanging on the
   // hips (of a body and a skirt apart it stood off the hips as a dome, no waist: the user), laced at the neck, slit at the sides
@@ -8888,7 +8989,7 @@ Object.assign(STYLES, {
     lames: { surface: 'plates', material: 'iron', plates: 4, splits: 4, sector: 360, flare: .3, t0: -45, t1: 10, straps: 1, strap_width: 35, wrap: false, front_panel: false, hem_band: false, gap: 16 },
   },
   // the helmet generators' constructions (vendor/blender_armour)
-  helmet: Object.fromEntries(['kettle_hat', 'open_bascinet', 'barbute', 'visored_bascinet', 'sallet', 'armet', 'nasal_helm', 'spangenhelm', 'great_helm', 'morion', 'close_helm'].map((k) => [k, { helmet: k }])),
+  helmet: Object.fromEntries(['kettle_hat', 'open_bascinet', 'barbute', 'visored_bascinet', 'sallet', 'armet', 'nasal_helm', 'spangenhelm', 'great_helm', 'morion', 'close_helm', 'knight_helm'].map((k) => [k, { helmet: k, ...(k === 'knight_helm' ? { made_mat: 'steel' } : {}) }])),   // (the harness's steel)
   elbow: Object.fromEntries(['leather', 'mail', 'early_plate', 'winged_plate', 'articulated_plate', 'plate_mail_hybrid'].map((k) => ['elbow_' + k, { elbow: 'elbow_' + k }])),
   rondel: Object.fromEntries(['plain', 'spike', 'fluted'].map((k) => ['rondel_' + k, { rondel: 'rondel_' + k }])),
   ailette: { ailette_square: { ailette: 'ailette_square' }, ailette_shield: { ailette: 'ailette_shield' } },
@@ -8969,7 +9070,7 @@ const LIMB_KEEP = { bracer: 20, greave: 20, cuisse: 55, rerebrace: 30, cuirass: 
 // a third or less on the guards' clips (2026-11-25; cuisse 180 -> 66 vertices, rerebrace 17 -> 0)
 const PRESS_IN = { cuirass: 25, cuisse: 25, rerebrace: 18, bracer: 12, greave: 15,
   pauldron: 40, brayette: 40, hauberk: 40, tassets: 25, pelerine: 25 };   // (their body_mask masks left 361-3648 holes; pressed: 0 holes, skin out 139 / 219 / 174 / 90 / 333 - a mail cape 40 mm deep broke the shoulder coming out of it into shards)   // (bracer, greave: their limb_cover masks left 344, 396 holes)   // (0 holes in the clips: old masks left 2071 hole vertices on a cuisse, 1341 on a steel cuirass)
-const pressKind = () => PRESS_IN[S.piece] != null || (['elbow', 'poleyn'].includes(S.piece) && knightOn(S.p));   // (a harness's cops: as the other plates)
+const pressKind = () => PRESS_IN[S.piece] != null || (['elbow', 'poleyn', 'codpiece'].includes(S.piece) && knightOn(S.p));   // (a harness's cops: as the other plates)
 function applyStyle(k) {
   const set = styleSet(); if (!set || !set[k]) return;
   // a shield of another shape is another shield: the last one's pictures, dents, pinches, its place on the arm and its
@@ -8982,6 +9083,7 @@ function applyStyle(k) {
   }
   if (knightOn(S.p) && !set[k].harness) Object.assign(S.p, PIECES[S.piece].defaults);   // (from the knight's harness back: its own measures not carried on)
   S.p.harness = '';
+  if (S.piece === 'helmet' && S.p.helmet === 'knight_helm' && S.p.made_mat === 'steel') S.p.made_mat = '';   // (that style's own steel, not the next one's)
   Object.assign(S.p, set[k]);
   if (isLimb() && !S.p.harness) S.p.straps = S.piece === 'greave' || S.piece === 'cuisse' ? 3 : 2;   // a greave has three straps, a bracer two
   if (LIMB_KEEP[S.piece] != null) S.p.limb_keep = LIMB_KEEP[S.piece];   // (the skin kept under it: each its own, from the clips)
@@ -9064,7 +9166,7 @@ SPEC.push(['{{js:ag.made_group}}', [], [
   ['foot_spring', 0, 25, 1, '{{js:ag.foot_spring}}', '{{js:ag.foot_spring_info}}', '', isP('footwear')],
   ['foot_width', 80, 125, 1, '{{js:ag.foot_width}}', '{{js:ag.foot_width_info}}', 'pc', () => S.piece === 'footwear' && S.p.footwear !== 'foot_sandal'],
   ['wing', 0, 150, 5, '{{js:ag.elbow_wing}}', '', 'pc', () => ['elbow', 'poleyn'].includes(S.piece) && /_(winged_plate|articulated_plate|plate_mail_hybrid)$/.test(S.p[S.piece] || '')],
-  ['visor_angle', 0, 65, 5, '{{js:ag.visor_angle}}', '', 'deg', hs('visored_bascinet', 'armet', 'close_helm')],
+  ['visor_angle', 0, 65, 5, '{{js:ag.visor_angle}}', '', 'deg', hs('visored_bascinet', 'armet', 'close_helm', 'knight_helm')],
   ['cheek_angle', 0, 35, 5, '{{js:ag.cheek_angle}}', '', 'deg', hs('armet', 'close_helm')],
   ['tail', 0, 130, 5, '{{js:ag.helmet_tail}}', '', 'pc', hs('sallet')],
   ['brim', 40, 170, 5, '{{js:ag.helmet_brim}}', '', 'pc', hs('kettle_hat')],
@@ -9526,6 +9628,7 @@ function setPiece(k, keep) {
     S.p.harness = '';
     S.p.fitted = false;   // (tights chosen before: not the next trousers' unless chosen again)
     Object.assign(S.p, PIECES[k].defaults);
+    if (S.p.helmet === 'knight_helm') { if (k === 'helmet') S.p.made_mat = S.p.made_mat || 'steel'; else if (was === 'helmet' && S.p.made_mat === 'steel') S.p.made_mat = ''; }
     if (LIMB_KEEP[k] != null) S.p.limb_keep = LIMB_KEEP[k]; else delete S.p.limb_keep;   // (the skin kept under it: each its own, also with no style picked;
     if (PRESS_IN[k] != null) S.p.press_in = PRESS_IN[k]; else delete S.p.press_in;       //  none carried on from the piece before - a codpiece made after a greave saved its 15 mm)
     if (HAIRY.includes(k)) S.p[k] = '';   // (no style chosen yet: Blender makes none until one is picked)
@@ -11489,7 +11592,7 @@ function regionsOf(kind, p) {
   if (kind === 'wraps' && (p || {}).wraps === 'wraps_arm') return new Set(['arms']);
   if (kind === 'undercloth') {
     const st = (p || {}).cloth_style;
-    return new Set((st === 'coif' ? 'head' : /^braies/.test(st || '') ? 'hips legs' : st === 'vest' ? 'torso hips' : 'torso arms hips').split(' '));
+    return new Set((st === 'coif' ? 'head' : /^braies/.test(st || '') ? 'hips legs' : st === 'arming' ? 'torso arms hips legs' : st === 'vest' ? 'torso hips' : 'torso arms hips').split(' '));
   }
   return new Set((REGIONS[kind] || 'torso arms hips legs feet hands head').split(' '));
 }

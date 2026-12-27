@@ -4,7 +4,7 @@ vendor/blender_armour (KettleHat, HelmetVariants) to the character's head and pu
     blender -b -P blender_helmet_gen.py -- job.json
 
 job.json: {"style": kettle_hat | open_bascinet | barbute | visored_bascinet | sallet | armet | (helmets_extra) nasal_helm |
-                    spangenhelm | great_helm | morion | close_helm,
+                    spangenhelm | great_helm | morion | close_helm | knight_helm,
            "params": {"gap": air over the head, a share of its half depth, "visor_angle", "cheek_angle" (degrees),
                       "tail": a sallet's tail, "brim": a kettle hat's brim, shares of their usual size,
                       "keep_mm": the skin kept round what is seen (under the rim, round the openings), mm on a man
@@ -227,6 +227,9 @@ def build(dims):
             p["visor_angle"] = clamp(float(prm.get("visor_angle", 0)), 0, 65)
             p["cheek_angle"] = clamp(float(prm.get("cheek_angle", 0)), 0, 35)
             p["visor_projection"] = SNOUT
+        if style in X.FITTED:
+            p["visor_angle"] = clamp(float(prm.get("visor_angle", 0)), 0, 65)
+            p["chin"], p["neck"] = frame_z(chin), neck_table(cfg["rx"], cfg["ry"])
         root, _ = X.build(style, p, tex)
         return root, p, EYE_Z
     if style in ("visored_bascinet", "armet"):
@@ -270,6 +273,79 @@ def flatten(root):
     return kids
 
 
+def neck_table(rx, ry, n=72):
+    """Where a helmet built to the head (X.FITTED) ends, in its frame, n ways round from the front: end - its rim's points
+    (x, y, z), met - 1 where the shell's own wall (the ellipse rx, ry) comes down on the skin there (a thick neck behind,
+    the shoulders' slope), 0 where it closes in round the neck under the chin, the points then on the neck with a gap -
+    and down - rows of points on down the neck from them, inside a gorget's collar."""
+    room, top_z, low_z = max(.09 * half_d, gap), chin + .75 * (E.z - chin), chin - .14 * half_d
+    def axis(z):   # the neck's own middle: its bone's line
+        t = clamp((z - N0.z) / max(J.z - N0.z, 1e-6), 0, 1)
+        q = N0.lerp(J, t)
+        return Vector((q.x, q.y, z))
+    dirs = [Vector((math.sin(math.tau * i / n), -math.cos(math.tau * i / n), 0)) for i in range(n)]
+    fr = lambda q: ((q.x - centre.x) / s, (q.y - centre.y) / s, frame_z(q.z))   # noqa: E731
+    skin = lambda i, z: hit(axis(z), dirs[i], 2.5 * half_d)   # noqa: E731
+    # the skin of the neck and the shoulders alone (a cheek, an ear lie on the wall too: they are not where it ends)
+    nv, nf_ = [], []
+    for o in body:
+        hg = {g.index for g in o.vertex_groups if g.name in head_bones}
+        own = [sum(g.weight for g in v.groups if g.group in hg) > .5 * sum(g.weight for g in v.groups) for v in o.data.vertices]
+        k0 = len(nv)
+        nv += [o.matrix_world @ v.co for v in o.data.vertices]
+        nf_ += [tuple(k0 + i for i in f.vertices) for f in o.data.polygons if not any(own[i] for i in f.vertices)]
+    t_neck = BVHTree.FromPolygons(nv, nf_) if nf_ else None
+    def ring(v, r, up=False):   # smoothed round; up: never below what it was
+        v = np.array(v, dtype=float)
+        k = np.ones(2 * r + 1) / (2 * r + 1)
+        if up:
+            v = np.max([np.roll(v, d) for d in range(-r, r + 1)], axis=0)
+        for _ in range(2):
+            v = np.convolve(np.concatenate([v[-r:], v, v[:r]]), k, mode="valid")
+        return v
+    ze, met = [], []
+    for i in range(n):
+        z, hitz = top_z, None
+        while z > low_z:
+            r = t_neck.ray_cast(axis(z), dirs[i], 2.5 * half_d)[3] if t_neck else None
+            if r is not None and i not in range(n // 9) and i not in range(n - n // 9, n):   # (not the chin itself in front)
+                x, y, _ = fr(axis(z) + dirs[i] * (r + room))
+                if (x / rx) ** 2 + (y / ry) ** 2 >= .93 ** 2:
+                    hitz = z
+                    break
+            z -= .04 * half_d
+        ze.append(low_z if hitz is None else hitz)
+        met.append(0.0 if hitz is None else 1.0)
+    ze = [max(a, b) for a, b in zip(ze, [ze[-i % n] for i in range(n)])]       # (the two sides alike)
+    met = [max(a, b) for a, b in zip(met, [met[-i % n] for i in range(n)])]
+    ze, met = ring(ze, 4, up=True), ring(met, 5)
+    re = [skin(i, float(ze[i])) or neck_r for i in range(n)]
+    re = ring(np.minimum(re, 1.4 * np.median(re)), 3)
+    re = np.maximum(re, re[[-i % n for i in range(n)]])
+    end = [fr(axis(float(ze[i])) + dirs[i] * (float(re[i]) + room)) for i in range(n)]
+    down = []
+    reach = np.zeros(n)
+    for i in range(n):   # as far on down as it stays a neck (beside a thick one too, that fills the wall: bare below the rim else)
+        for k in range(1, 20):   # (all round to the depth it has in front, a hand's breadth under the chin)
+            z = float(ze[i]) - k * .05 * half_d
+            if z < chin - .55 * half_d:
+                break
+            r = skin(i, z)
+            if r is None or r > re[i] + .22 * half_d:
+                break
+            reach[i] = k * .05 * half_d
+    reach = np.maximum(ring(np.minimum(reach, reach[[-i % n for i in range(n)]]), 4), .06 * half_d)
+    for k in range(1, 4):
+        row, near = [], min(room, (.055, .035, .03)[k - 1] * half_d)   # (closer to the neck than a gorget's collar: that stands round it)
+        for i in range(n):
+            z = float(ze[i]) - float(reach[i]) * k / 3
+            r = min(skin(i, z) or re[i], re[i] + .22 * half_d)
+            row.append(max(float(r), float(re[i]) * .9) + near)
+        row = ring(row, 3)
+        down.append([fr(axis(float(ze[i]) - float(reach[i]) * k / 3) + dirs[i] * float(row[i])) for i in range(n)])
+    return {"end": end, "met": [float(x) for x in met], "down": down}
+
+
 # the build's metres per the character's unit: its depth to the head's
 if style == "kettle_hat":
     ry_m = importlib.import_module("generate_kettle_hat").DEFAULTS["crown_radius_y"]
@@ -282,18 +358,20 @@ if style == "kettle_hat":   # the brim at the brow, the crown over the rest of t
 else:
     base_z = E.z - EYE_Z * s
     dims = {"rx": (half_w + gap) / s, "ry": ry_m, "height": ((E.z + top - base_z + gap) / s - style_base()["brow_z"]) * X.RISE.get(style, 1)}
-bpy.ops.object.select_all(action="DESELECT")   # their mesh preparation unwraps whatever is selected
-root, p, eye_z = build(dims)
-parts = flatten(root)
 
 
 def frame_z(z_world):   # a height on the character in the helmet's frame (metres)
     return (z_world - base_z) / s
 
 
+bpy.ops.object.select_all(action="DESELECT")   # their mesh preparation unwraps whatever is selected
+root, p, eye_z = build(dims)
+parts = flatten(root)
+
+
 # below the face, drawn up to end just under the chin (the generators reach a man's neck: here the shoulders)
 squeeze = 1.0
-if style != "kettle_hat":
+if style != "kettle_hat" and style not in X.FITTED:
     shell = [o for o in parts if not o.name.startswith(("Aventail_Rings", "Chinstrap", "Buckle"))]
     low = min(v.co.z for o in shell for v in o.data.vertices)
     target = frame_z(chin) - .006
@@ -478,11 +556,16 @@ def clear_head():
                 D[j, i] = need
     if D.max() <= 0:
         return 0.0
+    if style in X.FITTED:
+        D = np.maximum(D, D[:, [-i % NA for i in range(NA)]])
+        D = np.max([np.roll(np.pad(D, ((6, 6), (0, 0)))[6 + dj:6 + dj + NZ], di, axis=1) for dj in range(-6, 7) for di in range(-9, 10)], axis=0)
     need = D.copy()
-    r = 4
+    r = 6 if style in X.FITTED else 4
     wide = D.copy()
     k = np.ones(2 * r + 1) / (2 * r + 1)
-    for _ in range(8):   # smoothed round (wrapping) and up, never below what each place needs
+    if style in X.FITTED:
+        need = np.zeros_like(D)   # (spread wider than it is smoothed: nowhere under what it needs)
+    for _ in range(2 if style in X.FITTED else 8):   # smoothed round (wrapping) and up, never below what each place needs
         pad = np.concatenate([wide[:, -r:], wide, wide[:, :r]], axis=1)
         pad = np.pad(pad, ((r, r), (0, 0)), mode="edge")
         pad = np.apply_along_axis(lambda m: np.convolve(m, k, mode="same"), 0, pad)

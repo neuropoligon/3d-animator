@@ -5,7 +5,7 @@
 // Every plate is smooth, thick, its edges rolled; each moves whole with its bones (the lames slide over one another).
 // The style is a parameter of the piece (S.p.harness = 'knight'), so the sliders, the saved pieces and the bake are the
 // editor's own; the elbow cop, the knee cop and the sabaton (made by Blender scripts in the other styles) are built here.
-const KN_KINDS = ['bracer', 'rerebrace', 'greave', 'cuisse', 'cuirass', 'pauldron', 'tassets', 'gorget', 'elbow', 'poleyn', 'footwear', 'glove'];
+const KN_KINDS = ['bracer', 'rerebrace', 'greave', 'cuisse', 'cuirass', 'pauldron', 'tassets', 'gorget', 'elbow', 'poleyn', 'footwear', 'glove', 'codpiece'];
 const isKnight = (p) => p.harness === 'knight' && KN_KINDS.includes(S.piece);
 const knRel = (a, m) => ((a - m + Math.PI) % TAU + TAU) % TAU - Math.PI;
 const knDeg = THREE.MathUtils.degToRad;
@@ -338,7 +338,8 @@ function knGorget(p) {   // a standing collar of two lames, higher behind, on a 
   let br = g; for (let it = 0; it < 6; it++) br = blur(br.map((r, i) => r.map((x, j) => Math.max(x, raw[i][j]))), 1);
   g = g.map((r, i) => { const k = knStep(D(-6), D(-24), es[i]); return r.map((x, j) => x + (Math.max(x, br[i][j]) - x) * k); });
   g = g.map((r) => [...r, r[0]]);
-  const rs = knGrid(g, e0, e1, -Math.PI, Math.PI), S = { R: 1.5 * Rc, len: 1.6 * Rc, P: { faceAt: () => -1 }, r: (e, a) => rs(e, knRel(a, 0)) + gap + .4 * th, pt: (e, a, r) => C.clone().addScaledVector(dir(e, a), r) };
+  let lift = () => 0;
+  const rs = knGrid(g, e0, e1, -Math.PI, Math.PI), S = { R: 1.5 * Rc, len: 1.6 * Rc, P: { faceAt: () => -1 }, r: (e, a) => rs(e, knRel(a, 0)) + gap + .4 * th + lift(e, a), pt: (e, a, r) => C.clone().addScaledVector(dir(e, a), r) };
   const meet = as.map((a) => { for (let e = D(-45); e < e1; e += .02) if (S.r(e, a) * Math.cos(e) < rc(a) - .5 * th) return e;
     let m = 0, w = 1e9; for (let e = D(-45); e < D(35); e += .02) { const x = S.r(e, a) * Math.cos(e); if (x < w) { w = x; m = e; } } return m; });
   // where the head's own skin comes out over the collar, from outside (a ray up from inside the chin met nothing); the plate ends below it
@@ -347,6 +348,10 @@ function knGorget(p) {   // a standing collar of two lames, higher behind, on a 
   let top = meet.map((x, j) => { while (x > D(-45) && C.y + S.r(x, as[j]) * Math.sin(x) > headY[j] - MM(16)) x -= .02; return x; });
   top = top.map((x, j) => Math.min(x, top[NA - 1 - j])); for (let it = 0; it < 8; it++) { const at = (j) => top[(j + NA - 1) % (NA - 1)]; top = top.map((x, j) => (it < 2 ? Math.min(at(j - 1), x, at(j + 1)) : (at(j - 1) + 2 * x + at(j + 1)) / 4)); }
   const eT = (a) => { const y = (knRel(a, 0) + Math.PI) / TAU * (NA - 1), j = Math.min(NA - 2, Math.floor(y)); return top[j] + (top[j + 1] - top[j]) * (y - j); };
+  // (towards its foot over the shoulder's front too, where the evened surface went into the muscle: raised to the skin there, the collar's seat as it is)
+  let up0 = g.map((r, i) => r.map((x, j) => Math.max(0, raw[i][j % (NA - 1)] - x) * knStep(eT(as[j]) - .06, eT(as[j]) - .26, es[i])).slice(0, NA - 1)); const need = up0;
+  for (let it = 0; it < 5; it++) up0 = blur(up0.map((r, i) => r.map((x, j) => Math.max(x, need[i][j]))), 1);
+  const ls = knGrid(up0.map((r, i) => { const q = r.map((x, j) => Math.max(x, need[i][j])); return [...q, q[0]]; }), e0, e1, -Math.PI, Math.PI); lift = (e, a) => ls(e, knRel(a, 0));
   const low = (p.gorget_low ?? 40) / 40, foot = (a) => { const c = Math.cos(a), e = c > 0 ? .3 - .98 * c ** 1.4 : .3 - .5 * (-c) ** 1.4; return Math.min(eT(a) - .22, eT(a) + (e - eT(a)) * low); }, acc = new Acc(), parts = [], chest = PB.spine2 || PB.spine1;
   acc.w = knWhole({ spine2: 1 });
   knPlate(acc, S, { arc: [-Math.PI, Math.PI, true], lo: foot, hi: eT, th, off: () => 0, roll: { lo: MM(4.5), hi: 0 }, rw: MM(13), lines: [{ at: 'lo', d: MM(24), w: MM(4), h: MM(1.6) }] });
@@ -392,6 +397,115 @@ function knTassets(p) {   // a lame round the hips, a plate of five lames over e
   knPlate(acc, F, { bot: [[c - D(19), t0 + .05], [c, t0], [c + D(19), t0 + .05]].flatMap((q, i, l) => (i ? lin(0, 1, 9).slice(i > 1 ? 1 : 0).map((x) => [l[i - 1][0] + (q[0] - l[i - 1][0]) * x, l[i - 1][1] + (q[1] - l[i - 1][1]) * x]) : [])).filter((q, i, l) => !i || q[0] > l[i - 1][0] + 1e-6),
     top: lin(c - D(9), c + D(9), 17).map((a) => [a, top + .02]), th, off: (t) => flare(t) + 1.2 * th, roll: { lo: MM(3.5), hi: 0, side: MM(3.5) }, rw: MM(10) });
   return [{ side: 'C', acc, R }];
+}
+// the skin's outside from a point within it: the first hit and the layers lying close over it (underclothes)
+const knOut = (o, d, far) => { let r = NaN; for (const h of castAll(o, d, far)) { if (h.distance > r + .02 * HEIGHT) break; r = h.distance; } return r; };
+function knBrayette(p) {   // the groin: one plate from under the belt's lame down between the thighs and up behind, its leg edges rolled
+  const L = joint('upleg_L'), Rj = joint('upleg_R'); if (!L || !Rj) return [];
+  const { limb } = limbOf('cuirass', 'C'), H = HEIGHT, D = knDeg, k = (x) => (x ?? 100) / 100, hipW = L.distanceTo(Rj), far = .3 * H, back = FRONT.clone().negate();
+  const S1 = new V3().crossVectors(UP, FRONT).normalize(), M = L.clone().add(Rj).multiplyScalar(.5), O = M.clone();
+  // its middle: over the crotch, half way from the front to the back
+  O.y += .055 * H - (knOut(M, UP.clone().negate(), far) || .08 * H);
+  O.addScaledVector(FRONT, ((knOut(O, FRONT, far) || .06 * H) - (knOut(O, back, far) || .06 * H)) / 2);
+  const dir = (a) => FRONT.clone().multiplyScalar(Math.cos(a)).addScaledVector(UP, -Math.sin(a));   // (0: the front, 90 down, 180 behind)
+  const top = [limb.axis(.075).y + (p.cod_top ?? 0) / 100 * .03 * H, limb.axis(-.03).y], mid = (a) => knOut(O, dir(a), far);
+  const reach = (a, s, y, end) => { while (s * (end - a) > 0 && !(O.y - Math.sin(a) * (mid(a) || 0) >= y)) a += s * D(2); return a; };
+  const a0 = reach(0, -1, top[0], D(-75)), a1 = reach(Math.PI, 1, top[1], D(255));
+  const wF = .39 * hipW * k(p.cod_size), wB = .85 * wF, wC = .38 * wF, NA = 49, NX = 21, as = lin(a0 - .12, a1 + .12, NA), xs = lin(-1.3 * wF, 1.3 * wF, NX);
+  const w = (a) => { const c = Math.cos(a); return (wC + ((c > 0 ? wF : wB) - wC) * Math.min(1, 1.12 * Math.abs(c)) ** 1.15) * (1 - .22 * knStep(a0 + .3, a0, a) - .22 * knStep(a1 - .3, a1, a)); };
+  // the wall: the skin along the middle and beside it, where a ray does not go down into a thigh; the two sides alike
+  let r0 = fill([as.map(mid)])[0]; r0 = medRow(r0, 2);
+  let g = as.map((a, i) => xs.map((x) => { const q = knOut(O.clone().addScaledVector(S1, x), dir(a), far), c = r0[i] + .022 * H * Math.sqrt(Math.abs(Math.cos(a))); return Number.isNaN(q) ? r0[i] : Math.min(q, c); }));
+  g = g.map((r) => r.map((x, j) => Math.max(x, r[NX - 1 - j])));
+  for (let q = 0; q < 5; q++) g = knBridge(blur(g, 1, false), 6);
+  const rg = knGrid(g, as[0], as[NA - 1], xs[0], xs[NX - 1]), R = 1.2 * wF, th = p.thickness * R, acc = new Acc();
+  const bulge = (t, a) => k(p.cod_proj) * .02 * H * Math.max(0, Math.cos(a - D(34))) ** 1.6 * knStep(a0 + .25, D(20), a) * Math.max(0, 1 - (t / (1.05 * w(a))) ** 2) ** .8;
+  // (thin on the skin where it goes in under the belt's lame and the flap behind: a gap as below it, it came out through them)
+  const yBelt = limb.axis(.02).y, off0 = as.map((a, i) => MM(1.5) + (p.gap * R - MM(1.5)) * knStep(yBelt + .004 * H, yBelt - .035 * H, O.y - Math.sin(a) * r0[i]));
+  const under = (a) => { const x = Math.min(NA - 1.001, Math.max(0, (a - as[0]) / (as[NA - 1] - as[0]) * (NA - 1))), i = Math.floor(x); return off0[i] + (off0[i + 1] - off0[i]) * (x - i); };
+  const F = { R: median(r0), len: 1, P: { faceAt: () => -1 }, r: (t, a) => rg(a, t) + under(a), pt: (t, a, r) => O.clone().addScaledVector(S1, t).addScaledVector(dir(a), r) };
+  acc.w = knWhole({ hips: 1 });
+  knPlate(acc, F, { arc: [a0, a1, false], lo: (a) => -w(a), hi: w, th, off: bulge, roll: { lo: MM(4), hi: MM(4), side: 0 }, rw: MM(10), step: .008 });
+  return [{ side: 'C', acc, R }];
+}
+// the skin round the neck laid in one sheet where it is folded (a shirt's collar of the body's own modelled there: the suit
+// tore on the fold). Looked at from a point on the neck's line down in the chest: what lies behind another sheet is found,
+// its points slid apart over the outermost one (each to its neighbours' middle, the points round about staying)
+function knNeckFlat(S, NJ, NU, NL, neckR) {
+  if (S._knFlat) return S._knFlat;
+  const C = NJ.clone().addScaledVector(NU, -1.2 * NL), X = new V3(1, 0, 0).addScaledVector(NU, -NU.x).normalize(), Y = NU.clone().cross(X), LIM = 1.25, n = S.pos.length, G = 110;
+  const at = (v) => { const d = v.clone().sub(C), rr = d.length(), ph = Math.acos(Math.max(-1, Math.min(1, d.dot(NU) / rr))), az = Math.atan2(d.dot(Y), d.dot(X)); return [ph * Math.cos(az), ph * Math.sin(az), rr, ph]; };
+  const q = S.pos.map(at), inZ = q.map((a) => a[3] < LIM && a[2] < 4.5 * NL);
+  // (where the suit lies near the neck: by the share of it folded, whether to lay it flat at all - a plain neck's few turned triangles are left as they are)
+  const near = S.pos.map((v, i) => { if (!inZ[i]) return false; const d = v.clone().sub(NJ), h = d.dot(NU); return h > -.8 * NL && h < (KN_COLLAR + .1) * NL && d.addScaledVector(NU, -h).length() < 1.8 * neckR; });
+  // the outermost sheet: its distance over the directions
+  const g = new Float64Array(G * G), cell = (x) => Math.max(0, Math.min(G - 1, Math.round((x / LIM + 1) / 2 * (G - 1))));
+  for (const [a, b, c] of S.tris) {
+    if (!inZ[a] && !inZ[b] && !inZ[c]) continue;
+    const k = Math.min(24, 1 + Math.ceil(Math.max(...[[a, b], [b, c], [c, a]].map(([i, j]) => Math.hypot(q[i][0] - q[j][0], q[i][1] - q[j][1]))) / LIM * G));
+    for (let i = 0; i <= k; i++) for (let j = 0; i + j <= k; j++) {
+      const w0 = i / k, w1 = j / k, w2 = 1 - w0 - w1, v = S.pos[a].clone().multiplyScalar(w0).addScaledVector(S.pos[b], w1).addScaledVector(S.pos[c], w2), h = at(v);
+      if (h[3] < LIM) { const o = cell(h[0]) * G + cell(h[1]); if (h[2] > g[o]) g[o] = h[2]; }
+    }
+  }
+  const env = (x, y) => {
+    const fx = Math.max(0, Math.min(G - 1.001, (x / LIM + 1) / 2 * (G - 1))), fy = Math.max(0, Math.min(G - 1.001, (y / LIM + 1) / 2 * (G - 1))), i = Math.floor(fx), j = Math.floor(fy); let a = 0, w = 0;
+    for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const h = g[(i + di) * G + j + dj], k = (di ? fx - i : 1 - fx + i) * (dj ? fy - j : 1 - fy + j) + 1e-6; if (h > 0) { a += k * h; w += k; } }
+    return w ? a / w : 0;
+  };
+  const nb = Array.from({ length: n }, () => new Set()); for (const [a, b, c] of S.tris) { nb[a].add(b).add(c); nb[b].add(a).add(c); nb[c].add(a).add(b); }
+  // what is folded: behind the outer sheet, or in a triangle turned over against the most of them
+  const turn = ([a, b, c]) => (q[b][0] - q[a][0]) * (q[c][1] - q[a][1]) - (q[b][1] - q[a][1]) * (q[c][0] - q[a][0]);
+  let up = 0; for (const t of S.tris) if (t.every((i) => inZ[i])) up += turn(t);
+  const bad = new Uint8Array(n); let nBad = 0;
+  for (let i = 0; i < n; i++) if (inZ[i] && q[i][2] < env(q[i][0], q[i][1]) - .12 * NL) bad[i] = 1;
+  for (const t of S.tris) if (t.every((i) => inZ[i]) && turn(t) * up < 0) for (const i of t) bad[i] = 1;
+  let nNear = 0; for (let i = 0; i < n; i++) if (near[i]) { nNear++; nBad += bad[i]; }
+  if (nBad < .3 * nNear) return (S._knFlat = S);
+  for (let k = 0; k < 6; k++) { const add = []; for (let i = 0; i < n; i++) if (!bad[i] && inZ[i]) for (const j of nb[i]) if (bad[j]) { add.push(i); break; } for (const i of add) bad[i] = 1; }
+  const ids = [...bad.keys()].filter((i) => bad[i] && nb[i].size && [...nb[i]].every((j) => q[j][3] < 1.5 * LIM));
+  for (let k = 0; k < 400; k++) for (const i of ids) { let x = 0, y = 0; for (const j of nb[i]) { x += q[j][0]; y += q[j][1]; } q[i][0] = x / nb[i].size; q[i][1] = y / nb[i].size; }
+  const pos = S.pos.slice(), mv = new Map();
+  for (const i of ids) mv.set(i, env(q[i][0], q[i][1]) || q[i][2]);
+  for (let k = 0; k < 8; k++) for (const i of ids) { let a = 0; for (const j of nb[i]) a += mv.get(j) ?? q[j][2]; mv.set(i, .5 * mv.get(i) + .5 * a / nb[i].size); }   // (the ledge of its rim gone too)
+  for (const i of ids) { const ph = Math.hypot(q[i][0], q[i][1]), az = Math.atan2(q[i][1], q[i][0]); pos[i] = C.clone().addScaledVector(NU, Math.cos(ph) * mv.get(i)).addScaledVector(X, Math.sin(ph) * Math.cos(az) * mv.get(i)).addScaledVector(Y, Math.sin(ph) * Math.sin(az) * mv.get(i)); }
+  // (a triangle still turned over lies on the others: out)
+  const own = new Set(ids), tris = S.tris.filter((t) => !(t.some((i) => own.has(i)) && turn(t) * up <= 0));
+  return (S._knFlat = { ...S, pos, tris, _clip: undefined, _main: undefined });
+}
+const KN_COLLAR = .5;   // the suit's collar: this share of the neck up from its joint
+function knSuit(p) {   // what is worn under the harness: one plain close suit from a standing collar to the wrists and the ankles (no quilting)
+  const { limb: tl } = limbOf('cuirass', 'C'), { NJ, HJ2, neckR } = neckLine(), sideOf = (v) => (v.x >= tl.a.x ? 'L' : 'R');
+  // how far the skin's point is from the end of its limb's sleeve or leg (metres, + in)
+  const END = { forearm: ['forearm_', 'hand_', FIT_CUFF], shin: ['leg_', 'foot_', .93] };
+  const left = (v, part) => { const [j0, j1, e] = END[part], s = sideOf(v), A = joint(j0 + s), B = joint(j1 + s); if (!A || !B) return 1; const d = B.clone().sub(A); return e * d.length() - v.clone().sub(A).dot(d.normalize()); };
+  // the collar: up the neck, square to it (lower in front under the chin) - bare skin showed between the helmet and the gorget
+  const NU = NJ && HJ2 ? HJ2.clone().sub(NJ) : null, NL = NU ? NU.length() : 0; if (NU) NU.normalize();
+  const collar = (v) => { if (!neckR) return 1; const q = v.clone().sub(NJ), s = q.dot(NU); return s > -.5 * NL && q.addScaledVector(NU, -s).length() < 2.2 * neckR ? KN_COLLAR * NL - s : 1; };
+  const cut = (v, part) => (part === 'neck' || part === 'head' || part === 'torso' ? collar(v) : part === 'foot' ? left(v, 'shin') : END[part] ? left(v, part) : 1);
+  const partOf = (i, S) => { const [bi, bw] = S.w[i]; let k = 0; for (let j = 1; j < 4; j++) if (bw[j] > bw[k]) k = j; return bodyPart(boneNames[bi[k]]); };
+  const keep = (v, part) => (part === 'neck' || part === 'head' ? !!neckR && v.clone().sub(NJ).dot(NU) < (KN_COLLAR + .5) * NL : END[part] || part === 'foot' ? cut(v, part) > -MM(60) : true);
+  keep.key = 'kn_suit';
+  const PARTS = ['torso', 'neck', 'head', 'upper_arm', 'forearm', 'thigh', 'shin', 'foot'];
+  // the sleeves' and the legs' ends on one line round (the skin's own smoothing let them wander)
+  const snapRim = (q, i, S) => {
+    const part = S.part[i] === 'foot' ? 'shin' : S.part[i]; if (!END[part]) return null;
+    const d = left(q, part), A = joint(END[part][0] + sideOf(q)), B = joint(END[part][1] + sideOf(q));
+    return Math.abs(d) < MM(30) ? q.clone().addScaledVector(B.clone().sub(A).normalize(), d) : null;
+  };
+  const raw = skinCloth(p, PARTS, keep, { cut, partOf, projW: true, mainOnly: true, rim: true, ownAll: true, sheets: true, thin: true, edge: CLOTH_EDGE, sinkEdge: CLOTH_SINK - 1.5, snapRim, shape: neckR ? (S) => knNeckFlat(S, NJ, NU, NL, neckR) : null });
+  // (its ends only - not where the skin's own holes, under the character's briefs, are)
+  if (raw[0]?.rim?.loops) { const R = raw[0].rim; R.loops = R.loops.filter((l) => l.some((i) => Math.abs(cut(R.S.pos[i], R.S.part[i])) < MM(12))); }
+  const out = freeEdges(raw);
+  // the skin past its ends never hidden: the mask's looks are shares of the piece's size, and it is as big as the body -
+  // they reached the face, the palms and the feet, holes there
+  const past = (v, part) => (part === 'head' ? true : part === 'neck' || part === 'torso' ? collar(v) < 0 : part === 'hand' || part === 'forearm' ? left(v, 'forearm') < 0 : part === 'foot' || part === 'shin' ? left(v, 'shin') < 0 : false);
+  past.key = 'kn_past';
+  if (out[0]) {
+    const bare = bodySkin(new Set([...PARTS, 'hand']), past), free = new Set(bare.lks.flat());
+    out[0].mask = new Set([...out[0].mask].filter((k) => !free.has(k))); out[0].maskFree = [...new Set([...(out[0].maskFree || []), ...free])];
+  }
+  return out;
 }
 function knPauldron(side, p) {   // one dome over the shoulder, a lobe down in front and behind, a flange standing up at the neck
   if (!PB['shoulder_' + side] || !PB['arm_' + side]) return null;
@@ -578,6 +692,7 @@ const KN_SET = {
   pauldron: { t0: -46, t1: 52, sector: 226, flare: .8, arm_share: .55, straps: 0, gap: 8, plates: 1, cap: 1 },
   footwear: { footwear: 'foot_knight', foot_gap: 6, foot_keep: 20, foot_spring: 6, foot_width: 100, plates: 3, straps: 0 },
   glove: { glove: 'plate_fingers', straps: 0, cuff: 10, flare: .2, thickness: 7, gap: 2 },
+  codpiece: { codpiece: 'cod_plate', cod_size: 100, cod_proj: 100, cod_top: 0, cod_belt: false, straps: 0, gap: 7, thickness: 3.4, press_in: 30 },
   poleyn: { poleyn: 'poleyn_knight', limb_gap: 7, made_slide: 0, made_twist: 0, made_size: 100, wing: 0, straps: 2, press_in: 16 },
 };
 const knStyle = (k) => ({ ...KN_BASE, ...KN_SET[k] });
@@ -585,7 +700,8 @@ function knightStyles(ST) {
   Object.defineProperty(ST.limb, 'knight', { enumerable: true, get: () => knStyle(S.piece) });   // (each limb's piece its own)
   ST.elbow.elbow_knight = knStyle('elbow'); ST.poleyn.poleyn_knight = knStyle('poleyn');
   ST.footwear.foot_knight = knStyle('footwear'); ST.glove.glove_knight = knStyle('glove');
-  ST.cuirass.knight = knStyle('cuirass'); ST.tassets.knight = knStyle('tassets');
+  ST.cuirass.knight = knStyle('cuirass'); ST.tassets.knight = knStyle('tassets'); ST.codpiece.knight = knStyle('codpiece');
+  ST.undercloth = { cloth_arming: { cloth_style: 'arming', cloth_quilt: false, quilt_lines: false, cloth: '#3a332d', tint: '#2f2923', gap: 0, thickness: .5, relief: .15 }, ...ST.undercloth };
   ST.pauldron = { lames: { surface: 'plates', material: 'steel' }, knight: knStyle('pauldron') }; ST.gorget = { lames: { surface: 'plain', material: 'steel' }, knight: knStyle('gorget') };
 }
 // the sliders each piece answers to (the others mean nothing to it: not shown)
@@ -595,6 +711,7 @@ const KN_ROWS = {
   elbow: ['limb_gap', 'made_slide', 'made_twist', 'made_size', 'wing', 'thickness', 'press_in'], poleyn: ['limb_gap', 'made_slide', 'made_twist', 'made_size', 'wing', 'thickness', 'press_in', 'straps'],
   cuirass: ['t0', 'neckline', 'point', 'waist', 'ridge', 'gap', 'thickness', 'press_in', 'straps'], gorget: ['gorget_low', 'gorget_high', 'gap', 'thickness'],
   tassets: ['t0', 't1', 'plates', 'flare', 'gap', 'thickness', 'press_in', 'straps'], pauldron: ['t0', 't1', 'sector', 'flare', 'gap', 'thickness', 'press_in', 'arm_share'],
+  codpiece: ['cod_size', 'cod_proj', 'cod_top', 'gap', 'thickness', 'press_in'],
   footwear: ['foot_gap', 'foot_width', 'foot_spring', 'plates'], glove: ['cuff', 'flare', 'gap', 'thickness'],
 };
 function knightRows(SPEC) {   // (the panel's groups and rows, each by its own rule unless a piece of the harness is made)
@@ -607,10 +724,11 @@ function knightPanel() {   // the choices beside the sliders that are not the ha
   const on = isKnight(S.p), none = (el) => { if (el && on) el.hidden = true; };
   $('surfSeg').parentElement.hidden = on;
   for (const id of ['lowRow', 'r_stitch', 'r_auto_shoulder', 'r_mail_under', 'r_skin_weld', 'openRow', 'closeRow', 'r_hinges', 'shRow', 'r_wrap', 'r_front_panel', 'r_hem_band', 'r_bevor']) none($(id));
+  const cb = $('i_cod_belt'); if (cb) cb.closest('label').hidden = on;
 }
 function knightPiece(kind, sides, p) {
   const one = { bracer: knBracer, rerebrace: knRerebrace, cuisse: knCuisse, greave: knGreave, elbow: knElbow, poleyn: knPoleyn, pauldron: knPauldron, footwear: knSabaton, glove: knGauntlet }[kind];
-  const all = { cuirass: knCuirass, gorget: knGorget, tassets: knTassets }[kind];
+  const all = { cuirass: knCuirass, gorget: knGorget, tassets: knTassets, codpiece: knBrayette }[kind];
   if (all) return all(p);
   return one ? sides.map((side) => one(side, p)).filter(Boolean) : null;
 }

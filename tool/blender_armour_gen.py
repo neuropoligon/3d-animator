@@ -1021,7 +1021,7 @@ if job.get("mask"):   # what of the body the piece hides (the game takes it away
                     wd["shoulders"] = _sh
                 _wp = Path(job["mask"])   # (beside the mask: mask.json -> weld.json, <item>.mask.json -> <item>.weld.json)
                 _wp.with_name(_wp.name.replace("mask.json", "weld.json")).write_text(json.dumps(wd), encoding="utf-8")
-        elif kind in ("pauldron", "brayette", "tassets", "pelerine", "hauberk", "elbow", "poleyn") and float(mj.get("press_in") or 0) > 0:
+        elif kind in ("pauldron", "brayette", "tassets", "pelerine", "hauberk", "elbow", "poleyn", "codpiece") and float(mj.get("press_in") or 0) > 0:
             from body_mask import press_under   # (a pauldron, a codpiece, tassets, a mail cape, a mail shirt: their body_mask masks left
             zs = [(o.matrix_world @ v.co).z for o in body for v in o.data.vertices]   # 360-3650 hole vertices in the clips; pressed
             H_ = max(zs) - min(zs)               # in by the bone line, nothing hidden - 0 holes, a half to a third of the skin out)

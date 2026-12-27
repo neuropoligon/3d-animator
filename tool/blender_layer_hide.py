@@ -84,7 +84,9 @@ out = {}
 for p, meshes, arm in pieces:
     cape = lambda x: x["kind"] in ("coif", "pelerine")   # (one mail cape worn at a time: not one under the other)
     ups = [(q["item"], trees[q["item"]]) for q, _, _ in pieces
-           if shell(q) and q["layer"] > p["layer"] and trees[q["item"]] and not (cape(p) and cape(q))]
+           if shell(q) and q["layer"] > p["layer"] and trees[q["item"]] and not (cape(p) and cape(q))
+           # (a gorget's steel collar stands round a helmet's rim, out past it by its make: cut there it is torn, not tucked in)
+           and not (p["kind"] == "gorget" and q["kind"] == "helmet")]
     if not ups or arm is None:
         continue
     A = arm.matrix_world

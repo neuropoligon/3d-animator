@@ -160,7 +160,7 @@ WEAPONS = ("sword", "dagger", "axe", "mace", "spear", "staff", "bow", "greatswor
 BOWS = ("long", "flat", "recurve", "scythian", "mongol", "turkish", "yumi", "riser")   # the bow's kinds (weapon "bow")
 SHIELDS = ("round", "kite", "heater", "tower", "scutum")
 SHEATHS = ("scabbard", "dagger", "quiver", "quiver_hip")
-CLOTHS = ("cloth_fitted", "cloth_shirt", "cloth_aketon", "cloth_gambeson", "cloth_doublet", "cloth_voider", "cloth_vest", "cloth_braies", "cloth_braies_long",
+CLOTHS = ("cloth_arming", "cloth_fitted", "cloth_shirt", "cloth_aketon", "cloth_gambeson", "cloth_doublet", "cloth_voider", "cloth_vest", "cloth_braies", "cloth_braies_long",
           "cloth_coif")
 TUNICS = ("tunic_shirt", "tunic_short", "tunic_sleeveless", "tunic_long", "tunic_rolled", "tunic_layered", "tunic_dagged",
           "tunic_rags", "tunic_wrap", "tunic_ragskirt", "tunic_loincloth")   # (everyday clothes: armour_gen_editor TUNICS...)
@@ -177,7 +177,7 @@ BEARDS = ("beard_stubble", "beard_short", "beard_full", "beard_long", "beard_goa
 BROWS = ("brows_natural", "brows_thin", "brows_arched", "brows_straight", "brows_thick", "brows_bushy")
 LASHES = ("lashes_natural", "lashes_short", "lashes_long", "lashes_thick")
 HELMETS = ("kettle_hat", "open_bascinet", "barbute", "visored_bascinet", "sallet", "armet",
-           "nasal_helm", "spangenhelm", "great_helm", "morion", "close_helm")   # (the last five: helmets_extra.py)
+           "nasal_helm", "spangenhelm", "great_helm", "morion", "close_helm", "knight_helm")   # (the last six: helmets_extra.py)
 FOOTWEAR = ("foot_leather_shoe", "foot_ankle_boot", "foot_mail_foot", "foot_round_sabaton", "foot_pointed_sabaton", "foot_hybrid_boot",
             "foot_turnshoe", "foot_work_boot", "foot_sandal", "foot_tall_boot")   # (the last four: footwear_extra.py)
 ELBOWS = ("elbow_leather", "elbow_mail", "elbow_early_plate", "elbow_winged_plate", "elbow_articulated_plate", "elbow_plate_mail_hybrid")
@@ -289,7 +289,7 @@ def _hair_params(params) -> dict:
 # them, the editor's parameters -> the script's, the parameters a style's preview depends on besides the gap)
 _HELMET_OWN = {"visored_bascinet": ("visor_angle",), "armet": ("visor_angle", "cheek_angle"), "sallet": ("tail", "strap", "strap_fwd"),
                "kettle_hat": ("brim", "strap", "strap_fwd"), "barbute": ("strap", "strap_fwd"), "open_bascinet": ("strap", "strap_fwd"),
-               "close_helm": ("visor_angle", "cheek_angle"), "nasal_helm": ("strap", "strap_fwd"), "spangenhelm": ("strap", "strap_fwd"),
+               "close_helm": ("visor_angle", "cheek_angle"), "knight_helm": ("visor_angle",), "nasal_helm": ("strap", "strap_fwd"), "spangenhelm": ("strap", "strap_fwd"),
                "morion": ("strap", "strap_fwd")}
 MADE = {"helmet": ("blender_helmet_gen.py", HELMETS, "", _helmet_params,
                    {k: (*_HELMET_OWN.get(k, ()), "keep_mm") for k in HELMETS}),   # (the skin kept round what is seen: every one's)
@@ -954,7 +954,7 @@ def generate(cfg, req) -> dict:
         job["hem_spring"] = True
     if params.get(piece) == "wraps_arm":   # (a sleeve's cuff, an armhole move off the skin as a wrist turns, a fist closes:
         job["mask_erode"] = 5          # the skin hidden up to their very edge showed as holes there - more of it given back)
-    elif piece in ("tunic", "vest") or params.get("cloth_style") in ("shirt", "fitted"):   # (theirs: the skin by the open edges given back by the editor, mask_free -
+    elif piece in ("tunic", "vest") or params.get("cloth_style") in ("shirt", "fitted", "arming"):   # (theirs: the skin by the open edges given back by the editor, mask_free -
         job["mask_erode"] = 0          # given back by rings from every gap, half the skin under a shirt was shown: it came through)
     # held, not worn (the fingers round a grip stay); a cloak swings off the body; a belt, an apron, a hooded capelet go
     # over a shirt (the skin hidden under them would open holes as they move off it: a strap, a hanging apron, a cape)
