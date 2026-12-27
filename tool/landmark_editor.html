@@ -5413,14 +5413,37 @@ function solve8(H, g) {   // H x = g, 8x8, Gaussian elimination with partial piv
   for (let r = n - 1; r >= 0; r--) { let s = A[r][n]; for (let k = r + 1; k < n; k++) s -= A[r][k] * x[k]; x[r] = s / A[r][r]; }
   return x;
 }
-function wearFitCopy(c) {   // fits one copy; its correction goes into wear.fit[side] in the piece's own space
+// one piece on the body's middle is fitted twice, upright and free to lean forward or back, and leans only when that sits
+// clearly better (what is under the skin, a quarter of what stands off it): a long vest's hem hangs where there is no
+// torso to fit to and tipped the whole of it, a short cuirass and a helmet do need the lean
+const FIT_LEAN = .25, LEAN_GAIN = .9;
+function wearFitCopy(c) {
   if (wear.pca.cap) return wearFitCap(c);
+  if (!WEAR_MID[$('wPart').value]) return wearFitRun(c);
+  const F0 = wear.fit[c.side], run = (lean) => {
+    if (F0) wear.fit[c.side] = F0; else delete wear.fit[c.side];
+    if (!wearFitRun(c, lean)) return null;
+    const F = wear.fit[c.side], st = wearNodeStats({ ...c, M: c.M0.clone().multiply(F) });
+    return { F, cost: st.n ? (st.under + .25 * st.air) / st.n : 1 };
+  };
+  const up = run(0), leant = run(FIT_LEAN), best = !up ? leant : leant && leant.cost < LEAN_GAIN * up.cost ? leant : up;
+  if (best) wear.fit[c.side] = best.F;
+  return !!best;
+}
+function wearFitRun(c, lean = 0) {   // fits one copy; its correction goes into wear.fit[side] in the piece's own space
   const L = c.L, F0 = wear.fit[c.side] || new THREE.Matrix4(), M = c.M0.clone().multiply(F0), G = wearGapDist(L), sig = .15 * L.r;
   let nodes = wearNodes(M, L); if (nodes.length < 30) return false;
   const pts0 = nodes.map((nd) => nodeAt(nd, M)), C = pts0.reduce((s, p) => s.add(p), new V3()).multiplyScalar(1 / pts0.length);
-  const ts = pts0.map((p) => limbCyl(L, p.x, p.y, p.z)[0]), [q1, q2] = limbOval(L, Math.min(...ts), Math.max(...ts)), u = L.u;
+  const ts = pts0.map((p) => limbCyl(L, p.x, p.y, p.z)[0]), u = L.u;
+  let [q1, q2] = limbOval(L, Math.min(...ts), Math.max(...ts));
   const P = new Array(8).fill(0);   // shift along q1 q2 u (in limb radii), turn about q1 q2 u, log scale across, oval
   const LIM = [.5, .5, .25 * L.len / L.r, .25, .25, .35, .35, .2];
+  // one piece on the body's middle (a cuirass, a helmet, a skirt): the body's two sides are alike, so it is neither leaned
+  // to a side nor turned about - fitted freely as a tube a vest went on 11 degrees aslant (the user, 2026-12-27)
+  if (WEAR_MID[$('wPart').value]) {
+    q1 = new V3(1, 0, 0).addScaledVector(u, -u.x).normalize(); q2 = u.clone().cross(q1).normalize();
+    LIM[3] = lean; LIM[4] = LIM[5] = 0;
+  }
   // a helmet is one rigid shell: moved, turned and sized alike every way - scaled across alone and squeezed to the
   // head's oval it came out flattened and skewed, and «Сбросить» fitted it so again (the user, 2026-12-10)
   const rigid = $('wPart').value === 'head';
@@ -6052,18 +6075,36 @@ async function wearExport() {   // the copies as shown, as one GLB (plain meshes
   return btoa(bin);
 }
 const wv = (id) => +$(id).value;
-// the gizmo's frame on a limb (move, turn, size and the points' arrows): Y along the bone, X the body's own sideways
-// (left-right) square to the bone, Z forward square to both - the body's frame laid onto the bone. The shortest turn from
-// the world's up onto the bone (setFromUnitVectors) left X and Z wherever it fell - a thigh pointing down: half a turn
-// about an arbitrary axis - so the rings stood aslant to the leg and a piece had to be turned at odd angles (the user,
-// 2026-12-19: «привязывать к оси той части тела на которой находится предмет»)
-function limbFrameQ(u) {
-  const y = u.clone().normalize();
-  let x = new V3(1, 0, 0).addScaledVector(y, -y.x);
-  if (x.lengthSq() < 1e-6) x = new V3(0, 0, 1).addScaledVector(y, -y.z);   // (a bone across the body: the forward instead)
-  x.normalize();
-  const z = new V3().crossVectors(x, y).normalize();
-  return new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+// the gizmo's frame (move, turn, size and the points' arrows) is the piece's own: the axes of its file (width, height,
+// depth) as they lie on the body now, with the turn the placing and the fit by the skin gave it. In the body part's frame
+// (2026-12-19) a piece that went on aslant had straight arrows, and straightening or sizing it took turns about all
+// three (the user, 2026-12-27: «координаты относительно модели изначальной до примерки»)
+const OWN_AXIS_OFF = Math.cos(THREE.MathUtils.degToRad(15));
+function turnOf(M) {   // the pure turn in M: no scale, no reflection (polar decomposition, Newton's steps)
+  let A = new THREE.Matrix3().setFromMatrix4(M); const k = Math.cbrt(Math.abs(A.determinant())) || 1;
+  A.multiplyScalar(1 / k); if (A.determinant() < 0) A.multiply(new THREE.Matrix3().set(-1, 0, 0, 0, 1, 0, 0, 0, 1));
+  for (let i = 0; i < 12; i++) { const T = A.clone().invert().transpose(), e = A.elements; for (let j = 0; j < 9; j++) e[j] = .5 * (e[j] + T.elements[j]); }
+  return new Q().setFromRotationMatrix(new THREE.Matrix4().setFromMatrix3(A));
+}
+function pieceFrameQ(L) {
+  const F = wear.fit && wear.fit[$('wSide').value], M = wearPlacement(L).M, q = turnOf(F ? M.multiply(F) : M), a = wear.pca.axis;
+  if (wear.pca.cap) return q;
+  // a piece lying askew in its file (cut off a posed figure): the file axis nearest to the piece's own turned onto it
+  const near = [new V3(1, 0, 0), new V3(0, 1, 0), new V3(0, 0, 1)].sort((x, y) => Math.abs(y.dot(a)) - Math.abs(x.dot(a)))[0];
+  if (near.dot(a) < 0) near.negate();
+  return near.dot(a) > OWN_AXIS_OFF ? q : q.multiply(new Q().setFromUnitVectors(near, a));
+}
+// the frame follows the piece (its twist, a new fit); the piece does not move: E = T(h) q S q0^-1 stays the same when the
+// turn between the two frames leaves the size as it is - sized unevenly across it, the frame stays as it was
+function wearOwnAxes() {
+  if (!wear || !wear.q0 || !wear.pca || !(wear.s > 0) || isReady() || isSkelMode() || tcW.dragging) return;
+  const L = limbOf($('wPart').value, $('wSide').value); if (!L) return;
+  const now = pieceFrameQ(L), r = wear.q0.clone().invert().multiply(now);
+  if (Math.abs(r.w) > 1 - 1e-12) return;
+  const s = wearHelper.scale, big = Math.max(Math.abs(s.x), Math.abs(s.y), Math.abs(s.z), 1e-9);
+  const R = new THREE.Matrix4().makeRotationFromQuaternion(r), S = new THREE.Matrix4().makeScale(s.x, s.y, s.z), T = R.clone().multiply(S).multiply(R.clone().transpose());
+  if (T.elements.some((x, i) => i < 15 && Math.abs(x - S.elements[i]) > 1e-6 * big)) return;
+  wearHelper.quaternion.multiply(r).normalize(); wear.q0 = now;
 }
 const limbFrameOld = (u) => new Q().setFromUnitVectors(new V3(0, 1, 0), u);   // (the frame fittings were saved in before)
 function wearAuto() {
@@ -6102,9 +6143,8 @@ function wearAuto() {
   $('wConform').value = part === 'head' ? 0 : .5;
   wearDeform();
   wear.off = new V3(); wear.fit = {}; wearHelper.scale.set(1, 1, 1);
-  // the gizmo's own frame: at the middle of the bone, its Y along the bone (turning about Y = about its own axis), X
-  // and Z the body's own sideways and forward turned onto the bone (limbFrameQ)
-  wear.q0 = limbFrameQ(L.u); wearHelper.quaternion.copy(wear.q0);
+  // the gizmo: at the middle of the bone, in the piece's own axes once it is placed and fitted (wearOwnAxes, wearDraw)
+  wear.q0 = new Q(); wearHelper.quaternion.identity();
   wear.mid = L.A.clone().addScaledVector(L.u, .5 * L.len);
   if (cap) return wearAutoCap(L);
   // a glove keeps its proportions too, its fingertips at the hand's: the hand's segment (the wrist to the hand's end) was
@@ -6394,7 +6434,7 @@ function wearDraw() {
     wearGroup.add(g);
   }
   wearGroup.updateMatrixWorld(true);
-  if (!tcW.dragging && wear.mid) wearHelper.position.copy(wear.mid.clone().add(wear.off || new V3()));
+  if (!tcW.dragging && wear.mid) { wearOwnAxes(); wearHelper.position.copy(wear.mid.clone().add(wear.off || new V3())); }
   const r = .011 * H / Math.max(1, camera.zoom);   // the surface points, on every copy (near side bright, far side faint)
   if (pointsShown()) for (const { M, L } of mats) if (L || isReady()) {
     const centre = (wear.pca && wear.pca.mid ? wear.pca.mid.clone() : new V3()).applyMatrix4(M);
@@ -6831,7 +6871,8 @@ function wearSelect(i, copy = wear.selCopy || 0, tw = false) {
 function wearState() {
   const st = { autoAxis:wear.autoAxis!==false,autoGap:wear.autoGap!==false, part: $('wPart').value, side: $('wSide').value, mirror: $('wMirror').checked,
                off: (wear.off || new V3()).toArray(), q: wearHelper.quaternion.toArray(), sc: wearHelper.scale.toArray(),
-               q0: wear.q0 ? wear.q0.toArray() : null,   // (the frame q is in: limbFrameQ; none - the old one)
+               q0: wear.q0 ? wear.q0.toArray() : null,   // (the frame q is in: wearOwnAxes; none - the old one)
+               s: wear.s, lenFit: wear.lenFit,   // (the size it was first given: by the gap and the bend of that moment)
                topFirst: !wear.wideFirst,   // (an upright piece's top to the limb's upper joint: wearShape; none - the wide end)
                fit: Object.fromEntries(Object.entries(wear.fit || {}).map(([k, m]) => [k, Array.from(m.elements)])),
                handles: wear.handles.map((h) => ({ p: h.p.toArray(), d: h.d.toArray(), r: h.r })),
@@ -6861,22 +6902,18 @@ function wearRestore(st) {
     for (const id of BELT_NUMS) if (st[id] != null) $(id).value = st[id];
   }
   if (!wearAuto()) return false;
+  // its own first size, not one measured anew: with its arm guard not yet bent a saved pauldron came back a fifth larger
+  if (st.s > 0 && wear.s > 0) { wear.s = st.s; wear.lenFit = st.lenFit || 1; }
   wear.elbowGuard = !!st.elbowGuard;
   $('wCapWidth').checked = wear.fitWidth = !!st.fitWidth;
   for (const id of WEAR_SLIDERS) if (st[id] != null) $(id).value = st[id];
   if (st.off || !isBelt()) wear.off = new V3().fromArray(st.off || [0, 0, 0]);   // (on a belt with none saved: where its numbers put it)
   if (st.q) wearHelper.quaternion.fromArray(st.q);
   if (st.sc) wearHelper.scale.fromArray(st.sc);
-  // the turn saved was made in the frame it names (q0), or before the body's frame (none: the shortest turn onto the
-  // bone): the same turn of the piece in this one - it stays where it was put. Sized unevenly across the bone (x != z)
-  // it cannot change frames without changing shape: it keeps the frame it was made in
+  // the turn saved was made in the frame it names (q0; none: the shortest turn onto the bone, the first fittings);
+  // wearOwnAxes carries it into the piece's own axes, the piece staying where it was put
   const Lr = !isReady() && !isSkelMode() && wear.q0 ? limbOf($('wPart').value, $('wSide').value) : null;
-  if (st.q && Lr) {
-    const was = st.q0 ? new Q().fromArray(st.q0) : limbFrameOld(Lr.u), s = wearHelper.scale;
-    if (Math.abs(s.x - s.z) <= 1e-4 * Math.max(Math.abs(s.x), Math.abs(s.z), 1e-9)) {
-      wearHelper.quaternion.copy(wearHelper.quaternion.clone().multiply(was.clone().invert()).multiply(wear.q0));
-    } else wear.q0 = was;
-  }
+  if (st.q && Lr) wear.q0 = st.q0 ? new Q().fromArray(st.q0) : limbFrameOld(Lr.u);
   wear.fit = Object.fromEntries(Object.entries(st.fit || {}).map(([k, m]) => [k, new THREE.Matrix4().fromArray(m)]));
   wear.handles = (st.handles || []).map((h) => ({ p: new V3().fromArray(h.p), d: new V3().fromArray(h.d), r: h.r }));
   wear.rings = (st.rings || []).map((g) => ({ pts: g.pts.map((p) => new V3().fromArray(p)), s: g.s, b: g.b, sym: g.sym }));
