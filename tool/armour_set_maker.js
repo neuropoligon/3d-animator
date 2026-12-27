@@ -142,8 +142,10 @@ function kitThumbs(list, size = 168) {
       for (const o of e.meshes) if ((o.userData.part || 0) > 0 && j.sides.length === 2) { o.visible = false; off.push(o); }
       // up along the arm from the hand, seen from its back; anything else upright
       const dir = KIT_ARM.includes(j.piece) && joint('arm_L') && joint('hand_L') ? joint('arm_L').clone().sub(joint('hand_L')).normalize() : null;
-      let eye = dir ? new V3(0, 1, .45).addScaledVector(dir, -dir.dot(new V3(0, 1, .45))).normalize() : new V3(...(KIT_EYE[j.piece] || [.3, .1, 1])).normalize();
-      const pts = []; for (const o of e.meshes) if (o.visible) { const P = o.geometry.attributes.position, st = Math.max(1, Math.floor(P.count / 1500)); for (let k = 0; k < P.count; k += st) pts.push(o.getVertexPosition(k, v).applyMatrix4(o.matrixWorld).clone()); }
+      const see = j.piece === 'elbow' ? new V3(0, .55, -1) : new V3(0, 1, .45);   // (an elbow's cop is behind the arm)
+      let eye = dir ? see.clone().addScaledVector(dir, -dir.dot(see)).normalize() : new V3(...(KIT_EYE[j.piece] || [.3, .1, 1])).normalize();
+      let pts = []; for (const o of e.meshes) if (o.visible) { const P = o.geometry.attributes.position, st = Math.max(1, Math.floor(P.count / 1500)); for (let k = 0; k < P.count; k += st) pts.push(o.getVertexPosition(k, v).applyMatrix4(o.matrixWorld).clone()); }
+      if (dir) { const s = Math.sign(joint('arm_L').x), one = pts.filter((q) => q.x * s > 0); if (one.length) pts = one; }   // (a pair in one mesh, as Blender makes the elbows: one of them fills the picture)
       for (const q of pts) box.expandByPoint(q); if (box.isEmpty()) { e.root.visible = vis; for (const o of off) o.visible = true; continue; }
       const held = ['weapon', 'sheath', 'shield'].includes(j.piece) ? kitHeld(j.piece, pts) : null; if (held) eye = held.eye;
       const mid = box.getCenter(new V3()); cam.up.copy(held ? held.up : dir || new V3(0, 1, 0)); cam.position.copy(mid).add(eye); cam.lookAt(mid); cam.updateMatrixWorld(true);
