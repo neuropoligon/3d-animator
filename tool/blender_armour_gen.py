@@ -226,7 +226,7 @@ def _vnoise3(p):
 
 def patchy(P, L):
     """Rust, soot and blood lie in patches: the editor's value noise (patchy), over glTF's axes as it has them."""
-    if L.get("look") not in ("rust", "soot", "blood"):
+    if L.get("look") not in ("rust", "soot", "blood", "mud"):
         return 1.0
     g = np.stack((P[:, 0], P[:, 2], -P[:, 1]), axis=1).astype(np.float64) / (.5 * float(L["r"]))   # Blender -> glTF
     n = .65 * _vnoise3(g) + .35 * _vnoise3(2.7 * g)
@@ -283,11 +283,13 @@ _DECALS = {}
 def decal_weight(P, L, NR=None):
     """A picture's (alpha, rgb) at the points P: projected along the surface's direction where it was put, its right
     across the up direction then turned, as the editor's decalFrame has it."""
-    im = _DECALS.get(L["img"])
+    f = Path(L["img"]); cut = f.parent / "cut" / f.name   # paint and gilding go by the engraving alone, where there is one
+    f = str(cut if L.get("look") != "image" and cut.exists() else f)
+    im = _DECALS.get(f)
     if im is None:
-        b = bpy.data.images.load(L["img"])
+        b = bpy.data.images.load(f)
         w, h = b.size
-        im = _DECALS[L["img"]] = (_pixels_wh(b, w, h).reshape(h, w, 4), w / h)
+        im = _DECALS[f] = (_pixels_wh(b, w, h).reshape(h, w, 4), w / h)
         bpy.data.images.remove(b)
     px, asp = im
     o = np.array((L["p"][0], -L["p"][2], L["p"][1]), np.float32); n = np.array((L["n"][0], -L["n"][2], L["n"][1]), np.float32)
@@ -346,6 +348,7 @@ def damage_effect(P, L, col, rough, metal, NR=None):
     if not len(idx):
         return
     c = col[idx]
+    M = np.clip(metal[idx], 0, 1)   # (a scratch in leather is lighter leather, not steel)
     if L["kind"] in ("claws", "scratch"):
         core, shade = np.zeros(len(idx)), np.zeros(len(idx))
         for j in range(5 if L["kind"] == "claws" else 1):
@@ -354,13 +357,17 @@ def damage_effect(P, L, col, rough, metal, NR=None):
             inr = (qx >= a0) & (qx <= b0)
             t = np.clip((qx - a0) / (b0 - a0), 0, 1); bend = (_dh(s + 3) - .5) * .3
             yc = fj * .2 + (_dh(s) - .5) * .05 + bend * (1 - (2 * t - 1) ** 2) + fj * .06 * (t - .5) + .012 * (_dh(np.floor(t * 23) + s) - .5)
-            w = .045 * np.power(np.sin(math.pi * t), .6) * (1.3 if L["kind"] == "scratch" else 1.) + .002
+            w = .045 * np.power(np.sin(math.pi * t), .6) * (.4 + .8 * _dh(s + 5) if L["kind"] == "scratch" else 1.) + .002
             d = qy - yc; ad = np.abs(d)
             core = np.maximum(core, np.where(inr, 1 - _smooth(.35 * w, .8 * w, ad), 0))
             shade += np.where(inr, np.sign(d) * Lv[1] * _smooth(.35 * w, .8 * w, ad) * (1 - _smooth(w, 2.4 * w, ad)), 0)
-        c = c + ((c * .35 + .62) - c) * (core * a)[:, None]
-        c = c * (1 - .55 * np.maximum(shade, 0) * a)[:, None] + (.3 * np.maximum(-shade, 0) * a)[:, None]
-        rough[idx] += (.3 - rough[idx]) * core * a
+        hi = np.maximum(c.max(axis=1), .02)   # bare metal: bronze shines as bronze, a lacquer or blackened steel as steel
+        hue = .75 * _smooth(.08, .25, c.min(axis=1) / hi)[:, None]
+        bare = (c * .35 + .62) * (1 - hue) + c / hi[:, None] * .85 * hue
+        cut = (c * 1.9 + .03) * (1 - M)[:, None] + bare * M[:, None]
+        c = c + (cut - c) * (core * a)[:, None]
+        c = c * (1 - .55 * np.maximum(shade, 0) * a)[:, None] + ((.03 + .27 * M) * np.maximum(-shade, 0) * a)[:, None]
+        rough[idx] += ((.8 - .5 * M) - rough[idx]) * core * a
     else:
         rr = np.hypot(qx, qy); an = np.arctan2(qy, qx)
         R0 = .3 + .07 * (_dh(np.floor((an + 3.1416) * 5) + seed) - .5)
@@ -374,7 +381,8 @@ def damage_effect(P, L, col, rough, metal, NR=None):
             al = qx * math.cos(ca) + qy * math.sin(ca); pe = np.abs(qx * math.sin(ca) - qy * math.cos(ca))
             crack = np.maximum(crack, np.where((al > R0) & (al < ln), (1 - _smooth(.006, .016, pe)) * (1 - (al - R0) / np.maximum(ln - R0, 1e-4)), 0))
         c = c * (1 - .5 * soot * a)[:, None]
-        c = c + ((c * .3 + .6) - c) * (rim * .7 * a)[:, None]
+        torn = (c * 1.6 + .02) * (1 - M)[:, None] + (c * .3 + .6) * M[:, None]
+        c = c + (torn - c) * (rim * .7 * a)[:, None]
         c = c * (1 - .45 * rim * np.maximum(dx * Lv[0] + dy * Lv[1], 0) * a)[:, None]
         c = c * (1 - .65 * crack * a)[:, None]
         c = c + (.012 - c) * (hole * a)[:, None]

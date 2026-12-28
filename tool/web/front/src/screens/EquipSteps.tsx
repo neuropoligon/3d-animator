@@ -10,7 +10,7 @@ import { useI18n } from '../i18n';
 import { latest, useFitJobs, validFit } from './fitJobs';
 import LayerScan from './LayerScan';
 import PieceIcon from '../components/PieceIcon';
-import { StylePic } from './EquipSet';
+import { StylePic } from './EquipTexture';
 import LoadingVeil from '../components/LoadingVeil';
 import { ZoomImage } from '../components/Zoom';
 import Viewer3D from '../components/Viewer3D';

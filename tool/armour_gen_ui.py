@@ -394,23 +394,33 @@ DECALS = ROOT / "decals"   # the shared emblems and digits (decals/make_decals.p
 
 
 def decals(folder: Path) -> list:
-    """The pictures the «Paint» brush can put on (export/decals): the shared set is copied there the first time, and
-    any PNG put there is offered too. [{name, path, label}]"""
-    if not any(DECALS.glob("*.png")):   # the repository keeps the script, not the pictures: drawn once here
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("make_decals", DECALS / "make_decals.py")
-        md = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(md)
+    """The pictures the «Paint» brush can put on (export/decals): the shared set is copied there, and any PNG put
+    there is offered too. [{name, path, label, cut}] (cut: the engraving alone of one of the set, for paint and gilding)"""
+    import filecmp
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_decals", DECALS / "make_decals.py")
+    md = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(md)
+    own = md.NAMES + [f"digit_{d}" for d in md.DIGITS]
+    made = lambda f: f.stat().st_mtime if f.exists() else 0
+    if any(made(f) < made(DECALS / "make_decals.py") for f in [DECALS / f"{n}.png" for n in own] + [DECALS / "cut" / f"{n}.png" for n in md.NAMES]):   # the repository keeps the script, not the pictures
         md.main(DECALS)
-    if not folder.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        for f in DECALS.glob("*.png"):
-            shutil.copy2(f, folder / f.name)
-    own = {f.stem for f in DECALS.glob("*.png")}
-    key = lambda f: (f.stem not in own, f.stem.startswith("digit_"), f.stem)   # the set's heads, its digits, then one's own
-    return [{"name": f.stem, "path": f.resolve().as_posix(),
+    (folder / "cut").mkdir(parents=True, exist_ok=True)
+    for n in own:
+        if made(folder / f"{n}.png") < made(DECALS / f"{n}.png"):
+            shutil.copy2(DECALS / f"{n}.png", folder / f"{n}.png")
+    cut = lambda n: folder / "cut" / f"{n}.png"
+    for n in md.NAMES:   # beside a picture drawn over by hand the engraving is not kept: it would be another picture
+        if not filecmp.cmp(folder / f"{n}.png", DECALS / f"{n}.png", shallow=False):
+            cut(n).unlink(missing_ok=True)
+        elif made(cut(n)) < made(DECALS / "cut" / f"{n}.png"):
+            shutil.copy2(DECALS / "cut" / f"{n}.png", cut(n))
+    # the set before this one (beasts' heads): kept in the folder, for made pieces point at them, but not offered any more
+    old = lambda f: f.stem not in own and (DECALS / f.name).exists() and filecmp.cmp(f, DECALS / f.name, shallow=False)
+    key = lambda f: (own.index(f.stem) if f.stem in own else len(own), f.stem)   # the set in its order, its digits, then one's own
+    return [{"name": f.stem, "path": f.resolve().as_posix(), **({"cut": cut(f.stem).resolve().as_posix()} if f.stem in own and cut(f.stem).exists() else {}),
              "label": f.stem[6:] if f.stem.startswith("digit_") else _t(f"ag.decal_{f.stem}") if f.stem in own else f.stem}
-            for f in sorted(folder.glob("*.png"), key=key)]
+            for f in sorted(folder.glob("*.png"), key=key) if not old(f)]
 
 
 VENDOR = Path(__file__).resolve().parent / "vendor"
@@ -790,7 +800,7 @@ def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
     page = page.replace("/*@@TROUSER_PATTERN@@*/", (ROOT / "trouser_pattern.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@HARNESS@@*/", (ROOT / "armour_harness.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@SETS@@*/", (ROOT / "armour_sets.js").read_text(encoding="utf-8"))
-    page = page.replace("/*@@SETMAKER@@*/", i18n.fill((ROOT / "armour_set_maker.js").read_text(encoding="utf-8")))
+    page = page.replace("/*@@SETMAKER@@*/", i18n.fill((ROOT / "armour_set_maker.js").read_text(encoding="utf-8") + "\n" + (ROOT / "armour_texture.js").read_text(encoding="utf-8")))
     page = page.replace("/*@@BELT_SEAT@@*/", (ROOT / "belt_seat.js").read_text(encoding="utf-8"))
     data = {"rigged": rigged.resolve().as_posix(), "rigged_v": int(rigged.stat().st_mtime), "stem": LM._stem(rigged),
             "status_dir": WF.status_dir(None, rigged).resolve().as_posix(),   # where the answers to the page go

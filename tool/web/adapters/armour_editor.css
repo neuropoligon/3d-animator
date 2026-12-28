@@ -43,14 +43,16 @@ body[data-step="fit"] #battleWear { display:none !important; }
 body[data-step="materials"] .rail > .box:first-child, body[data-step="materials"] #groups > .box:not(#g_4),
 body[data-step="materials"] #pinchOn, body[data-step="materials"] #pinchClear, body[data-step="materials"] #pinchOnly { display:none !important; }
 
-/* Check (and Catalog, Release, where the shell covers it): the stage alone */
-body[data-step="check"] .wrap, body[data-step="catalog"] .wrap, body[data-step="release"] .wrap { grid-template-columns:minmax(0,1fr) !important; height:100% !important; }
-/* (the whole set on show, EquipSet.tsx: the sides and the poses to look at it in; the rest of the toolbar is for one piece) */
-body[data-step="catalog"] #skins, body[data-step="catalog"] .toolbar .sep, body[data-step="catalog"] .toolbar .seg:has(#poseEd), body[data-step="catalog"] .toolbar .seg:has(#undoBtn),
-body[data-step="catalog"] #poses button:is([data-p="fist"], [data-p^="stance"], [data-p*="hand"], [data-p*="shield"], [data-p*="two"]), body[data-step="catalog"] #info, body[data-step="catalog"] #shows { display:none !important; }
-body[data-step="catalog"] .toolbar button { font-size:12px; padding:3px 8px; }
-body[data-step="catalog"] .stage { min-height:0; }
-body[data-step="check"] #rail, body[data-step="catalog"] #rail, body[data-step="release"] #rail { display:none !important; }
+/* Check (and Catalog, Texture, Release, where the shell has its own panels): the stage alone */
+body:is([data-step="check"], [data-step="catalog"], [data-step="texture"], [data-step="release"]) .wrap { grid-template-columns:minmax(0,1fr) !important; height:100% !important; }
+/* (the whole set on show, EquipSet.tsx, EquipTexture.tsx: the sides and the poses to look at it in; the rest of the toolbar is for one piece) */
+body:is([data-step="catalog"], [data-step="texture"]) :is(#skins, .toolbar .sep, .toolbar .seg:has(#poseEd), #info, #shows,
+#poses button:is([data-p="fist"], [data-p^="stance"], [data-p*="hand"], [data-p*="shield"], [data-p*="two"])), body[data-step="catalog"] .toolbar .seg:has(#undoBtn) { display:none !important; }
+body:is([data-step="catalog"], [data-step="texture"]) .toolbar button { font-size:12px; padding:3px 8px; }
+body:is([data-step="catalog"], [data-step="texture"]) .stage { min-height:0; }
+body:is([data-step="check"], [data-step="catalog"], [data-step="texture"], [data-step="release"]) #rail { display:none !important; }
+/* (the brush's line of keys beside the light's button, not under it) */
+body[data-step="texture"] .hint { left:46px; max-width:calc(100% - 60px); }
 
 /* «Refresh the preview»: shown only while the parameters changed and the Blender-made preview is the old one - the
    step to take, so the primary colour (it was a grey button lost under the sliders) */

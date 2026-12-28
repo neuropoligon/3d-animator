@@ -17,6 +17,7 @@ import FitBar from './FitBar';
 import { WearPanel, OutfitPanel } from './EquipTools';
 import { CatalogPage, CheckPanel, FittingPage, ReleasePage, type CatBlock, type Made, type PieceOn } from './EquipSteps';
 import { SetGallery, SetPanel } from './EquipSet';
+import { TexGallery, TexPanel } from './EquipTexture';
 import { useKit } from './useKit';
 import { get, onTaskFinished } from '../api';
 import { useI18n } from '../i18n';
@@ -58,10 +59,13 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   const [view, setView] = useState<'set' | 'piece' | 'edit'>('set');
   const [from, setFrom] = useState<'set' | 'piece'>('piece');
   const editing = step === 'catalog' && view === 'edit';
+  // «Текстура брони» is the next step over the same editor; full: a piece of it in the editor's own rail of materials
+  const [full, setFull] = useState(false);
+  const texturing = step === 'texture', rail = editing || (texturing && full);
   const setBrowse = (on: boolean) => setView(on ? 'piece' : 'edit');
   // (what the editor shows: under the three ways to a piece, its catalogue)
   // (the Fitting room covers it as Release does: its rail as there)
-  const editorStep = editing ? (TABS.includes(tab) ? tab : 'shape') : PICK.includes(step) ? 'catalog' : step === 'fitting' ? 'release' : step;
+  const editorStep = editing ? (TABS.includes(tab) ? tab : 'shape') : texturing ? (full ? 'materials' : 'texture') : PICK.includes(step) ? 'catalog' : step === 'fitting' ? 'release' : step;
   const stepNow = useRef(editorStep);
   stepNow.current = editorStep;
   // a new page only for another character, theme or language (the step it opens on is the one shown then)
@@ -70,9 +74,10 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   const loading = useFrameLoading(frame, src);
   const toEditor = (msg: object) => frame.current?.contentWindow?.postMessage(msg, location.origin);
   const kitPost = useCallback((msg: object) => { const f = frame.current?.contentWindow; if (!f) return false; f.postMessage(msg, location.origin); return true; }, []);
-  // (a set made: what he wears in the fitting room is this set, with his hair and the clothes under it)
-  const kitMade = (items: string[]) => {
-    loadMade();
+  // (a set made: what he wears in the fitting room is this set, with his hair and the clothes under it; pieces only
+  // textured are not put on him by that, «To the fitting room» does)
+  const kitMade = (items: string[], whole: boolean) => { loadMade(); if (whole) wearOnly(items); };
+  const wearOnly = (items: string[]) => {
     if (!rigged) return;
     const key = 'sf3d.outfit.' + rigged, off: Record<string, boolean> = {};
     for (const r of made?.rows ?? []) if (!items.includes(r.item) && (r.set || !['undercloth', 'trousers', 'brayette'].includes(r.piece || ''))) off[r.item] = true;
@@ -80,6 +85,13 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
   };
   const kit = useKit(kitPost, src, kitMade);
 
+  // the texture step: nothing open in the generation's editor under it; left, the piece taken alone goes back to the others
+  useEffect(() => {
+    if (step === 'texture') { if (view === 'edit' && from === 'set' && kit.set) void kit.back(); setView('set'); return; }
+    setFull(false);
+    if (kit.one) void kit.back();
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!kit.one) setFull(false); }, [kit.one]);
   const kitHeard = useRef(kit.heard);
   kitHeard.current = kit.heard;
   useEffect(() => { toEditor({ type: 'sf3d-step', step: editorStep }); }, [editorStep]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -133,7 +145,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
 
   // (a tile or a piece made: the editor in this step; from Release, Check or the Fitting room too)
   // (a piece alone: a set on him not made yet is taken off first)
-  const alone = () => { if (kit.set) void kit.close(); setFrom('piece'); setView('edit'); if (step !== 'catalog') goStep('catalog'); };
+  const alone = () => { if (kit.set || kit.opened) void kit.close(); setFrom('piece'); setView('edit'); if (step !== 'catalog') goStep('catalog'); };
   const pick = (p: string, style: string | null) => { alone(); toEditor({ type: 'sf3d-pick', piece: p, style }); };
   const open = (item: string) => { alone(); toEditor({ type: 'sf3d-open', item }); };
   const editOne = async (i: number) => { if (await kit.edit(i)) { setFrom('set'); setView('edit'); } };
@@ -156,8 +168,8 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
 
   const scanRows = [...(made?.rows ?? []), ...(hairMade?.rows ?? [])];
   const pieceName = <Text size="sm" fw={600} style={{ whiteSpace: 'nowrap' }}>{t('web.piece')}: <Text span c={piece?.label ? undefined : 'dimmed'} fw={600}>{piece?.label || t('web.no_piece')}</Text></Text>;
-  const about = editing ? t(`web.eq_tab_${editorStep}_about`) : step === 'catalog' ? t(view === 'set' ? 'web.set_about' : 'web.set_about_piece') : info ? t(info.about) : '';
-  const kitOn = step === 'catalog' && view === 'set' && !!rigged;
+  const about = rail ? t(`web.eq_tab_${editorStep}_about`) : step === 'catalog' ? t(view === 'set' ? 'web.set_about' : 'web.set_about_piece') : info ? t(info.about) : '';
+  const kitOn = ((step === 'catalog' && view === 'set') || (texturing && !full)) && !!rigged;
   const cover = (PICK.includes(step) && !editing && !kitOn) || step === 'release' || step === 'fitting';
   const madeSets = useMemo(() => new Set((made?.rows ?? []).map((r) => r.set || '').filter(Boolean)), [made]);
   return (
@@ -167,7 +179,8 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
         {step === 'catalog' && !editing && <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as 'set' | 'piece')} style={{ flex: 'none' }}
           data={[{ value: 'set', label: t('web.set_tab') }, { value: 'piece', label: t('web.set_tab_piece') }]} />}
         {editing && <Button size="compact-sm" variant="light" style={{ flex: 'none' }} leftSection={<IconArrowLeft size={14} />} onClick={leave}>{t(from === 'set' ? 'web.set_back' : 'web.set_back_pieces')}</Button>}
-        {(editing || !PICK.includes(step)) && step !== 'release' && step !== 'fitting' && pieceName}
+        {texturing && full && <Button size="compact-sm" variant="light" style={{ flex: 'none' }} leftSection={<IconArrowLeft size={14} />} onClick={() => setFull(false)}>{t('web.tex_back')}</Button>}
+        {(rail || (!PICK.includes(step) && !texturing)) && step !== 'release' && step !== 'fitting' && pieceName}
         {editing && <SegmentedControl size="xs" value={editorStep} onChange={(v) => setTab(v as Tab)}
           data={TABS.map((k) => ({ value: k, label: t(`web.eq_tab_${k}`) }))} />}
         {step === 'ready' && rigged ?
@@ -185,7 +198,7 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
           <ZoomImage key={s.path} src={s.path} group={shots.map((x) => x.path)} captions={shots.map((x) => x.caption)} title={s.caption} h={150} w="auto" fit="contain" />))}
         </div>)}
       <div className={'eq-body' + (step === 'check' ? ' check' : kitOn ? ' kit' : '')}>
-        {kitOn && <SetGallery key="gallery" kit={kit} made={madeSets} />}
+        {kitOn && (texturing ? <TexGallery key="textured" kit={kit} rows={made?.rows ?? []} toCatalog={() => goStep('catalog')} toFinish={() => goStep('finish')} /> : <SetGallery key="gallery" kit={kit} made={madeSets} />)}
         <div className="eq-editor" key="editor">
           {src ? <div className="frame-box">
             <iframe ref={frame} key={src} src={src} className="equip-frame" title={t('web.editor_title')} onLoad={() => toEditor({ type: 'sf3d-hello' })} />
@@ -193,7 +206,9 @@ export default function EquipWorkspace({ step, info, bridge, wear, go }:
           </div>
             : <div className="placeholder"><Text c="ember.3">{asCharacter(cur) ? t('web.need_rig', cur.name) : t('web.need_character')}</Text></div>}
         </div>
-        {kitOn && <SetPanel kit={kit} catalog={catalog} edit={editOne} toFitting={() => goStep('fitting')} />}
+        {kitOn && !texturing && <SetPanel kit={kit} catalog={catalog} edit={editOne} toFitting={() => goStep('fitting')} toTexture={() => goStep('texture')} />}
+        {kitOn && texturing && <TexPanel kit={kit} full={() => setFull(true)}
+          toFitting={() => { const l = kit.items.filter((x) => x.on && x.again && x.item).map((x) => x.item!); if (l.length > 1) wearOnly(l); goStep('fitting'); }} />}
         {step === 'check' && rigged && <CheckPanel rigged={rigged} piece={piece} press={press} />}
         {(src || step === 'finish') && cover && (
           <div className="eq-cover">

@@ -1,6 +1,6 @@
 // The procedural equipment editor inside the new web UI (served by tool/web/equip.py, the editor file untouched):
 // - the shell says which step of the chain is shown (postMessage {type: 'sf3d-step', step}: the Workshop's tabs shape,
-//   fit, materials; check; catalog / release, where the shell covers the editor; look); the rail shows that part
+//   fit, materials; check; texture; catalog / release, where the shell covers the editor; look); the rail shows that part
 //   (armour_editor.css). Looks = only hair, beard, brows, lashes; the equipment = everything else.
 // - the editor tells the shell which piece is on (postMessage {type: 'sf3d-piece', piece, style, label, item}) and
 //   what its catalogue holds ({type: 'sf3d-catalog', blocks: [{title, hair, items: [{piece, style, label}]}]}).

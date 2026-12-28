@@ -178,7 +178,7 @@
             <div class="row"><span class="note">{{ag.paint_number}}</span><input type="text" id="i_paint_num" style="width:70px" maxlength="6" placeholder="10">
               <label class="chk" style="margin:0 0 0 8px"><input type="checkbox" id="i_paint_flip"> {{ag.paint_flip}}</label></div>
           </div>
-          <div class="row" id="paintLookRow" style="margin:4px 0 2px"><span class="seg" id="paintLook"><button data-l="paint">{{ag.look_paint}}</button><button data-l="gold">{{ag.look_gold}}</button><button data-l="silver">{{ag.look_silver}}</button><button data-l="rust">{{ag.look_rust}}</button><button data-l="soot">{{ag.look_soot}}</button><button data-l="blood">{{ag.look_blood}}</button><button data-l="image">{{ag.look_image}}</button></span></div>
+          <div class="row" id="paintLookRow" style="margin:4px 0 2px"><span class="seg" id="paintLook"><button data-l="paint">{{ag.look_paint}}</button><button data-l="gold">{{ag.look_gold}}</button><button data-l="silver">{{ag.look_silver}}</button><button data-l="rust">{{ag.look_rust}}</button><button data-l="soot">{{ag.look_soot}}</button><button data-l="blood">{{ag.look_blood}}</button><button data-l="mud">{{ag.look_mud}}</button><button data-l="image">{{ag.look_image}}</button></span></div>
           <div class="row" id="paintColRow" style="margin:4px 0 2px"><span class="note">{{ag.paint_colour}}</span><input type="color" id="i_paint_c"></div>
           <div class="sl" id="paintOpRow"><span class="lab">{{ag.paint_opacity}}</span><span class="val" id="v_paint_a"></span>
             <input type="range" id="i_paint_a" min="0.1" max="1" step="0.05"><span class="inf">{{ag.paint_opacity_info}}</span></div>
@@ -460,19 +460,18 @@ function softCut(mt) { if (mt.alphaTest > 0 && /^hair_/.test(mt.name || '')) { m
 // pieces already put on: shown on the character's own bones; ticked ones the new piece is fitted over
 const WORN = new Map();
 //#GPT: keep the saved layer on the loaded mesh group for belt support selection.
+async function loadWorn(w) {   // a made piece's files, its bones the character's own; not on yet
+  const [gltf, mask] = await Promise.all([new GLTFLoader().loadAsync(fileUrl(w.glb) + '?v=' + (w.v || Date.now())), w.mask ? loadMask(w.mask) : null]), meshes = [];   // (loaded first: no frame drawn in the rest pose below)
+  restPose();
+  gltf.scene.traverse((o) => {
+    if (o.isSkinnedMesh) { o.skeleton.bones = o.skeleton.bones.map((b) => byName[b.name] || b); o.frustumCulled = false; meshes.push(o); }
+    if (o.isMesh) for (const mt of [].concat(o.material)) { mt.side = THREE.DoubleSide; softCut(mt); }
+  });
+  gltf.scene.visible = false; scene.add(gltf.scene); gltf.scene.updateMatrixWorld(true);
+  const e = { root: gltf.scene, meshes, on: false, piece: w.piece, layer: w.layer, mask }; WORN.set(w.item, e); return e;
+}
 async function wearPiece(w, on) {
-  let e = WORN.get(w.item);
-  if (!e) {
-    const gltf = await new GLTFLoader().loadAsync(fileUrl(w.glb) + '?v=' + (w.v || Date.now()));
-    const meshes = [], mask = w.mask ? await loadMask(w.mask) : null;   // (loaded first: no frame drawn in the rest pose below)
-    restPose();
-    gltf.scene.traverse((o) => {
-      if (o.isSkinnedMesh) { o.skeleton.bones = o.skeleton.bones.map((b) => byName[b.name] || b); o.frustumCulled = false; meshes.push(o); }
-      if (o.isMesh) for (const mt of [].concat(o.material)) { mt.side = THREE.DoubleSide; softCut(mt); }
-    });
-    scene.add(gltf.scene); gltf.scene.updateMatrixWorld(true);
-    e = { root: gltf.scene, meshes, on: false, piece: w.piece, layer: w.layer, mask }; WORN.set(w.item, e);
-  }
+  const e = WORN.get(w.item) || await loadWorn(w);
   e.on = on; e.root.visible = on;
   restPose(); buildBody(); hideBody(); applyPose(); changed('worn');   // (the pose back at once: not a frame of T-pose)
 }
@@ -492,22 +491,19 @@ async function loadMask(path) {   // positions in thousandths
     return m;
   } catch (e) { return null; }
 }
-function weldOf(m, x, y, z) {   // the weights a weld puts on the vertex at this place (as inMask), or null
-  const opts = [x, y, z].map((v) => { const q = v * 1000, r = Math.round(q), f = q - r; return Math.abs(f) > .3 ? [r, r + Math.sign(f)] : [r]; });
-  for (const a of opts[0]) for (const b of opts[1]) for (const c of opts[2]) { const d = m.weld.get(`${a},${b},${c}`); if (d) return d; }
-  return null;
-}
-// a position in a mask: the nearest thousandth, and the next one too where a coordinate is near the cells' edge
+// a position's keys in a mask: the nearest thousandth, and the next one too where a coordinate is near the cells' edge
 // (Blender's import moves vertices by ~1e-5)
-function inMask(m, x, y, z) {
-  const opts = [x, y, z].map((v) => { const q = v * 1000, r = Math.round(q), f = q - r; return Math.abs(f) > .3 ? [r, r + Math.sign(f)] : [r]; });
-  for (const a of opts[0]) for (const b of opts[1]) for (const c of opts[2]) if (m.has(`${a},${b},${c}`)) return true;
-  return false;
+function maskKeys(x, y, z) {
+  const opts = [x, y, z].map((v) => { const q = v * 1000, r = Math.round(q), f = q - r; return Math.abs(f) > .3 ? [r, r + Math.sign(f)] : [r]; }), out = [];
+  for (const a of opts[0]) for (const b of opts[1]) for (const c of opts[2]) out.push(`${a},${b},${c}`);
+  return out;
 }
-function pressOf(m, x, y, z) {   // how far a mask moves the vertex at this place (as inMask), or null
-  const opts = [x, y, z].map((v) => { const q = v * 1000, r = Math.round(q), f = q - r; return Math.abs(f) > .3 ? [r, r + Math.sign(f)] : [r]; });
-  for (const a of opts[0]) for (const b of opts[1]) for (const c of opts[2]) { const d = m.press.get(`${a},${b},${c}`); if (d) return d; }
-  return null;
+function atKeys(map, keys) { for (const k of keys) { const d = map.get(k); if (d) return d; } return null; }
+const pressOf = (m, x, y, z) => atKeys(m.press, maskKeys(x, y, z));   // how far a mask moves the vertex at this place, or null
+// of each vertex of a character's mesh, once: a set of ten pieces asks them for every mask again and again (a second a time)
+function restKeys(o) {
+  const R = o.userData.restPos || o.geometry.attributes.position.array;
+  return o.userData.restKeys ||= Array.from({ length: R.length / 3 }, (_, i) => maskKeys(R[3 * i], R[3 * i + 1], R[3 * i + 2]));
 }
 // what a rigid piece being made does to the body under it, shown as the bake will make it (2026-12-02, the user: «hide
 // what must be hidden under the armour» - the shirt baked into the hero goblin's skin showed in the gaps by the armholes
@@ -678,14 +674,14 @@ function hideBody() {
     ...(!showResult && previewMask ? [previewMask] : [])];
   for (const o of charMeshes) {
     const full = o.userData.fullIndex; if (!full) continue;
-    const P = o.geometry.attributes.position, presses = keys.filter((m) => m.press);
+    const P = o.geometry.attributes.position, presses = keys.filter((m) => m.press), K = keys.length ? restKeys(o) : null;
     // (the vertices a mask moves: from the places they have at rest, which the masks are written for)
     if (presses.length && !o.userData.restPos) o.userData.restPos = P.array.slice();
     const R = o.userData.restPos;
     if (R && (presses.length || o.userData.pressed)) {
       P.array.set(R);
       for (let i = 0; i < P.count; i++) for (const m of presses) {
-        const d = pressOf(m, R[3 * i], R[3 * i + 1], R[3 * i + 2]);
+        const d = atKeys(m.press, K[i]);
         if (d) { P.setXYZ(i, R[3 * i] + d[0], R[3 * i + 1] + d[1], R[3 * i + 2] + d[2]); break; }
       }
       P.needsUpdate = true; o.userData.pressed = presses.length > 0; o.geometry.computeBoundingSphere();
@@ -698,7 +694,7 @@ function hideBody() {
       for (let i = 0; i < P.count; i++) {
         SI.setXYZW(i, oi.getX(i), oi.getY(i), oi.getZ(i), oi.getW(i)); SW.setXYZW(i, ow.getX(i), ow.getY(i), ow.getZ(i), ow.getW(i));
         for (const m of welds) {
-          const e = weldOf(m, R ? R[3 * i] : P.getX(i), R ? R[3 * i + 1] : P.getY(i), R ? R[3 * i + 2] : P.getZ(i)); if (!e) continue;
+          const e = atKeys(m.weld, K[i]); if (!e) continue;
           const bw = [0, 1, 2, 3].map((j) => (e[j] && slot.has(e[j][0]) ? [slot.get(e[j][0]), e[j][1]] : [0, 0])), t = bw.reduce((a, x) => a + x[1], 0);
           if (t > 0) { SI.setXYZW(i, ...bw.map((x) => x[0])); SW.setXYZW(i, ...bw.map((x) => x[1] / t)); }
           break;
@@ -708,10 +704,7 @@ function hideBody() {
     }
     if (!keys.length) { o.geometry.setIndex(new THREE.BufferAttribute(full, 1)); continue; }
     const hid = new Uint8Array(P.count);
-    for (let i = 0; i < P.count; i++) {
-      const x = R ? R[3 * i] : P.getX(i), y = R ? R[3 * i + 1] : P.getY(i), z = R ? R[3 * i + 2] : P.getZ(i);
-      if (keys.some((m) => inMask(m, x, y, z))) hid[i] = 1;
-    }
+    for (let i = 0; i < P.count; i++) if (keys.some((m) => K[i].some((k) => m.has(k)))) hid[i] = 1;
     const keep = [];
     for (let t = 0; t < full.length; t += 3) if (!(hid[full[t]] && hid[full[t + 1]] && hid[full[t + 2]])) keep.push(full[t], full[t + 1], full[t + 2]);
     o.geometry.setIndex(keep);
@@ -8664,6 +8657,7 @@ function lookTexture(spec, wear, seed, pat, n) {
     const u = x / S, v = y / S;
     const big = fbm(u * 2, v * 2, 2, 4, seed * 7 + 1), fine = fbm(u * 14, v * 14, 14, 3, seed * 7 + 3);
     // Blender's noise keeps close to .5: the blotches stay half way to the dark, rust shows only past its threshold
+    // (the bake has a little more of it, 1.3 % of a steel plate at the wear .35; here it would show as a grid: the tile repeats)
     const r = smooth(r0, r0 + .08, .5 + (fine - .5) * .35), k = 4 * (y * S + x);
     const PN = pat ? pat.n || PT : PT, pi = pat ? Math.floor((v * n % 1) * PN) * PN + Math.floor((u * n % 1) * PN) : 0;
     const gp = pat ? pat.g[pi] : 1, iv = pat && pat.ink && spec.ink ? pat.ink[pi] : 0;   // (a border's thread: its colour over the band's)
@@ -8746,7 +8740,7 @@ const DMG = { uDmgN: { value: 0 }, uDmgP: { value: Array.from({ length: DMG_N },
   uDmgK: { value: Array.from({ length: DMG_N }, () => new THREE.Vector4()) }, uDmgL: { value: Array.from({ length: DMG_N }, () => new THREE.Vector2()) } };
 const DMG_GLSL = `uniform int uDmgN; uniform vec3 uDmgP[${DMG_N}], uDmgU[${DMG_N}], uDmgV[${DMG_N}], uDmgNr[${DMG_N}]; uniform vec4 uDmgK[${DMG_N}]; uniform vec2 uDmgL[${DMG_N}];
 float dh(float x) { return fract(sin(x * 127.1) * 43758.5453); }
-vec4 damages(inout vec3 col) {   // -> (roughness, its weight, metalness, its weight)
+vec4 damages(inout vec3 col, float M) {   // M: metal here (a scratch in leather is lighter leather, not steel) -> (roughness, its weight, metalness, its weight)
   vec4 o = vec4(0.);
   for (int i = 0; i < ${DMG_N}; i++) {
     if (i >= uDmgN) break;
@@ -8764,13 +8758,15 @@ vec4 damages(inout vec3 col) {   // -> (roughness, its weight, metalness, its we
         if (q.x < a0 || q.x > b0) continue;
         float t = (q.x - a0) / (b0 - a0), bend = (dh(s + 3.) - .5) * .3;
         float yc = fj * .2 + (dh(s) - .5) * .05 + bend * (1. - (2. * t - 1.) * (2. * t - 1.)) + fj * .06 * (t - .5) + .012 * (dh(floor(t * 23.) + s) - .5);
-        float w = .045 * pow(sin(3.14159 * t), .6) * (kind > .5 ? 1.3 : 1.) + .002, d = q.y - yc, ad = abs(d);
+        float w = .045 * pow(sin(3.14159 * t), .6) * (kind > .5 ? .4 + .8 * dh(s + 5.) : 1.) + .002, d = q.y - yc, ad = abs(d);   // (one scratch is a hairline, another a cut)
         core = max(core, 1. - smoothstep(.35 * w, .8 * w, ad));
         shade += sign(d) * L.y * smoothstep(.35 * w, .8 * w, ad) * (1. - smoothstep(w, 2.4 * w, ad));
       }
-      col = mix(col, col * .35 + .62, core * a);
-      col *= 1. - .55 * max(shade, 0.) * a; col += .3 * max(-shade, 0.) * a;
-      o = vec4(mix(o.x, .3, core * a), max(o.y, core * a), o.z, o.w);
+      float hi = max(max(col.r, col.g), max(col.b, .02));   // bare metal: bronze shines as bronze, a lacquer or blackened steel as steel
+      vec3 bare = mix(col * .35 + .62, col / hi * .85, .75 * smoothstep(.08, .25, min(min(col.r, col.g), col.b) / hi));
+      col = mix(col, mix(col * 1.9 + .03, bare, M), core * a);
+      col *= 1. - .55 * max(shade, 0.) * a; col += mix(.03, .3, M) * max(-shade, 0.) * a;
+      o = vec4(mix(o.x, mix(.8, .3, M), core * a), max(o.y, core * a), o.z, o.w);
     } else {   // a hole: a dark middle with a torn rim, the metal turned out round it, soot and cracks
       float rr = length(q), an = atan(q.y, q.x), R0 = .3 + .07 * (dh(floor((an + 3.1416) * 5.) + seed) - .5);
       vec2 dir = rr > 1e-4 ? q / rr : vec2(0., 1.);
@@ -8783,7 +8779,7 @@ vec4 damages(inout vec3 col) {   // -> (roughness, its weight, metalness, its we
         if (al > R0 && al < len) crack = max(crack, (1. - smoothstep(.006, .016, pe)) * (1. - (al - R0) / (len - R0)));
       }
       col *= 1. - .5 * soot * a;
-      col = mix(col, col * .3 + .6, rim * .7 * a); col *= 1. - .45 * rim * max(dot(dir, L), 0.) * a;
+      col = mix(col, mix(col * 1.6 + .02, col * .3 + .6, M), rim * .7 * a); col *= 1. - .45 * rim * max(dot(dir, L), 0.) * a;
       col *= 1. - .65 * crack * a;
       col = mix(col, vec3(.012), hole * a);
       o = vec4(mix(o.x, 1., hole * a), max(o.y, max(hole, rim * .5) * a), 0., max(o.w, hole * a));
@@ -8815,7 +8811,7 @@ for (const m of Object.values(mats)) m.onBeforeCompile = (sh) => {
     withBW(sh.vertexShader).replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPaint = aPaint; vPaintRM = aPaintRM; vRest = position; vRestN = normal;');
   Object.assign(sh.uniforms, DMG);
   sh.fragmentShader = 'varying vec4 vPaint; varying vec2 vPaintRM; varying vec3 vRest; varying vec3 vRestN;\n' + DECAL_GLSL + DMG_GLSL + BRUSH_GLSL + sh.fragmentShader
-    .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, vPaint.rgb, vPaint.a);\n  vec3 dRM = decals(diffuseColor.rgb);\n  vec4 dmg = damages(diffuseColor.rgb);')
+    .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, vPaint.rgb, vPaint.a);\n  vec3 dRM = decals(diffuseColor.rgb);\n  float dM = metalness;\n#ifdef USE_METALNESSMAP\n  dM *= texture2D(metalnessMap, vMetalnessMapUv).b;\n#endif\n  vec4 dmg = damages(diffuseColor.rgb, clamp(mix(mix(dM, vPaintRM.y, vPaint.a), dRM.y, dRM.z), 0., 1.));')
     .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, vPaintRM.x, vPaint.a);\n  roughnessFactor = mix(roughnessFactor, dRM.x, dRM.z);\n  roughnessFactor = mix(roughnessFactor, dmg.x, dmg.y);')
     .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, vPaintRM.y, vPaint.a);\n  metalnessFactor = mix(metalnessFactor, dRM.y, dRM.z);\n  metalnessFactor = mix(metalnessFactor, dmg.z, dmg.w);')
     .replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -9708,6 +9704,7 @@ function changed(what, range = false) {
   histNote(what);
   syncPanel();
   if (what !== "look") guide?.live();
+  if (window.agKit && KIT.edit >= 0) kitSay({ type: 'one', ...kitOneNow() });
   if (what === 'look') { applyLook(S.p, LOOK.R); if (isMade()) madeLook(); if (!pending) return; }
   if (resultRoot && what !== 'look' && what !== 'worn') setShow(false);   // (other pieces put on or off: the result made is still the piece - kept on show with them)
   if (pending) return;
@@ -9832,6 +9829,7 @@ function rebuildNow() {
       LOOK.R = parts[0].R; applyLook(S.p, LOOK.R); parts = buildPiece(S.piece, sides, p);
     }
     if (S.piece === 'cuirass') prepareCuirass(parts);
+    for (const part of parts) part.v0 = part.acc.v.slice();   // (before the dents: a set's pieces are given others, armour_texture.js)
     for (const part of parts) applyPinches(part.acc.v, S.p.pinches, null, () => part.acc.f.filter((f, k) => SMOOTHED.has(part.acc.role[k])));
     parts.forEach((part, pi) => { for (const m of meshesOf(part.acc)) { m.userData.part = pi; pieceGroup.add(m); } });
     paintAll();
@@ -9871,6 +9869,17 @@ function rebuildNow() {
   applyPose();
   if (!framed && parts.length) { framed = true; view(curView); }   // a new piece: the camera on it
 }
+function evenSeams(g) {   // a tube's seam: its two columns share their normals
+  const P = g.attributes.position.array, N = g.attributes.normal, same = new Map();
+  for (let i = 0; i < P.length / 3; i++) {
+    const key = `${P[3 * i].toFixed(6)},${P[3 * i + 1].toFixed(6)},${P[3 * i + 2].toFixed(6)}`;
+    (same.get(key) || same.set(key, []).get(key)).push(i);
+  }
+  for (const ids of same.values()) if (ids.length > 1) {
+    const n = new V3(); for (const i of ids) n.add(new V3().fromBufferAttribute(N, i)); n.normalize();
+    for (const i of ids) N.setXYZ(i, n.x, n.y, n.z);
+  }
+}
 function meshesOf(acc) {   // one skinned mesh per role (each lights up on its own), quads as two triangles
   const out = [];
   for (const role of Object.keys(ROLE_MAT)) {
@@ -9890,15 +9899,7 @@ function meshesOf(acc) {   // one skinned mesh per role (each lights up on its o
     g.setIndex(idx); g.computeVertexNormals();
     g.setAttribute('aPaint', new THREE.Float32BufferAttribute(new Float32Array(4 * src.length), 4));   // the paint (none yet)
     g.setAttribute('aPaintRM', new THREE.Float32BufferAttribute(new Float32Array(2 * src.length), 2));
-    const N = g.attributes.normal, same = new Map();   // a tube's seam: its two columns share their normals
-    for (let i = 0; i < pos.length / 3; i++) {
-      const key = `${pos[3 * i].toFixed(6)},${pos[3 * i + 1].toFixed(6)},${pos[3 * i + 2].toFixed(6)}`;
-      (same.get(key) || same.set(key, []).get(key)).push(i);
-    }
-    for (const ids of same.values()) if (ids.length > 1) {
-      const n = new V3(); for (const i of ids) n.add(new V3().fromBufferAttribute(N, i)); n.normalize();
-      for (const i of ids) N.setXYZ(i, n.x, n.y, n.z);
-    }
+    evenSeams(g); const N = g.attributes.normal;
     const spec = (LOOK.specs || [])[ROLE_MAT[role]];
     if (spec && spec.tex) {   // a library material: laid by the position (each point on the plane its normal is most across), as
       // Blender's box projection lays it - a loft's own UVs (round a shield's middle, along a grip) would twist it
@@ -10855,13 +10856,13 @@ const trisOf = (g) => { const I = g.index.array, out = []; for (let i = 0; i < I
 // the baked textures per pixel (blender_armour_gen.paint_layers), so the result is as sharp as the texture
 const PAINT = { fill: 'brush', look: 'paint', c: '#8a1c1c', a: 1, dmg: 'claws', decal: ((DATA.decals || [])[0] || {}).name || '', num: '', flip: false };
 // a look: its colour (sRGB; paint's is chosen), roughness and metalness — the same table goes to Blender with the mesh
-const LOOKS = { paint: [null, .5, 0], gold: ['#d9a441', .28, 1], silver: ['#d8d8d4', .22, 1], rust: ['#7a3f1d', .9, 0], soot: ['#1c1916', .95, 0], blood: ['#5a0a08', .35, 0] };
+const LOOKS = { paint: [null, .5, 0], gold: ['#d9a441', .28, 1], silver: ['#d8d8d4', .22, 1], rust: ['#7a3f1d', .9, 0], soot: ['#1c1916', .95, 0], blood: ['#5a0a08', .35, 0], mud: ['#4b3a26', .95, 0] };
 const lookOf = (L) => { const [c, r, m] = LOOKS[L.look] || LOOKS.paint; return { c: c || L.c || '#8a1c1c', r, m }; };
 const LOOK_LIN = new WeakMap();
 const lookLin = (L) => { let x = LOOK_LIN.get(L); if (!x) { const k = lookOf(L), c = new THREE.Color(k.c); x = [c.r, c.g, c.b, k.r, k.m]; LOOK_LIN.set(L, x); } return x; };
 // rust, soot and blood lie in patches: their weight times a value noise over the rest pose (Blender's paint_layers has
 // the same one), cells half the brush's radius
-const PATCHY = new Set(['rust', 'soot', 'blood']);
+const PATCHY = new Set(['rust', 'soot', 'blood', 'mud']);
 const hash3 = (i, j, k) => { const x = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return x - Math.floor(x); };
 function vnoise3(x, y, z) {
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), sm = (t) => t * t * (3 - 2 * t), u = sm(x - i), v = sm(y - j), w = sm(z - k);
@@ -10927,10 +10928,11 @@ function paintAll() { fillMembers(); for (const m of pieceGroup.children) paintM
 const DECAL_IMG = new Map();   // path -> a loaded image
 const decalImg = (path) => {
   let im = DECAL_IMG.get(path);
-  if (!im) { im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => decalSync(); im.src = fileUrl(path); DECAL_IMG.set(path, im); }
+  if (!im) { im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { decalSync(); if (window.agKit) kitDecals(); }; im.src = fileUrl(path); DECAL_IMG.set(path, im); }
   return im;
 };
-const ATLAS = 2048, CELL = ATLAS / 4;   // (a picture over the whole character wants more than a brush's)
+const decalCut = (path) => ((DATA.decals || []).find((d) => d.path === path) || {}).cut || path;   // the engraving alone of one of the set: what paint and gilding go by
+const ATLAS = 2048;   // (a picture over the whole character wants more than a brush's)
 const atlasCanvas = document.createElement('canvas'); atlasCanvas.width = atlasCanvas.height = ATLAS;
 const atlasTex = new THREE.CanvasTexture(atlasCanvas); atlasTex.colorSpace = THREE.SRGBColorSpace; DECAL.uDecalAtlas.value = atlasTex;
 let decalGhost = null;   // the picture under the pointer before it is put on (a layer not yet in the list)
@@ -10939,34 +10941,36 @@ function decalFrame(n, ang) {   // the picture's right and up on the surface: ri
   const c = Math.cos(ang), s = Math.sin(ang);
   return [right.clone().multiplyScalar(c).addScaledVector(upv, s), right.clone().multiplyScalar(-s).addScaledVector(upv, c), N];
 }
-function decalSync() {
-  const all = [...(S.p.paints || []).filter((L) => L.t === 'decal'), ...(decalGhost || [])], pj = all.filter((L) => L.proj);
+function decalSync() { decalInto(DECAL, atlasCanvas, atlasTex, [...(S.p.paints || []).filter((L) => L.t === 'decal'), ...(decalGhost || [])]); }
+function decalInto(U0, canvas, tex, all) {   // (each piece of a set has its own uniforms and atlas: armour_texture.js)
+  const pj = all.filter((L) => L.proj), CELL = canvas.width / 4;
   const list = [...pj, ...all.filter((L) => !L.proj).slice(-(DECAL_N - pj.length))];   // (the views' pictures first: under the others, always kept)
-  const ctx = atlasCanvas.getContext('2d'); ctx.clearRect(0, 0, ATLAS, ATLAS);
+  const ctx = canvas.getContext('2d'); ctx.clearRect(0, 0, canvas.width, canvas.width);
   list.forEach((L, i) => {
-    const im = decalImg(L.img), [R, U, N] = decalFrame(L.n, L.ang || 0), asp = L.asp || 1;
+    const im = decalImg(L.look === 'image' ? L.img : decalCut(L.img)), [R, U, N] = decalFrame(L.n, L.ang || 0), asp = L.asp || 1;
     if (im.complete && im.naturalWidth) ctx.drawImage(im, (i % 4) * CELL, (3 - Math.floor(i / 4)) * CELL, CELL, CELL);   // the canvas's top row is the texture's last
-    DECAL.uDecalP.value[i].fromArray(L.p); DECAL.uDecalNr.value[i].copy(N);
-    DECAL.uDecalU.value[i].copy(R).multiplyScalar((L.flip ? -1 : 1) / (L.r * asp)); DECAL.uDecalV.value[i].copy(U).multiplyScalar(1 / L.r);
+    U0.uDecalP.value[i].fromArray(L.p); U0.uDecalNr.value[i].copy(N);
+    U0.uDecalU.value[i].copy(R).multiplyScalar((L.flip ? -1 : 1) / (L.r * asp)); U0.uDecalV.value[i].copy(U).multiplyScalar(1 / L.r);
     const lk = L.look === 'image' ? null : new THREE.Color(lookOf(L).c);
-    DECAL.uDecalCol.value[i].set(lk ? lk.r : L.proj ? 1 : 0, lk ? lk.g : 0, lk ? lk.b : 0, lk ? 0 : 1);
-    DECAL.uDecalA.value[i].set(L.look === 'image' ? .5 : lookOf(L).r, L.look === 'image' ? 0 : lookOf(L).m, L.ghost ? .6 * L.a : L.a, L.proj ? 1e3 : L.r);
+    U0.uDecalCol.value[i].set(lk ? lk.r : L.proj ? 1 : 0, lk ? lk.g : 0, lk ? lk.b : 0, lk ? 0 : 1);
+    U0.uDecalA.value[i].set(L.look === 'image' ? .5 : lookOf(L).r, L.look === 'image' ? 0 : lookOf(L).m, L.ghost ? .6 * L.a : L.a, L.proj ? 1e3 : L.r);
   });
-  DECAL.uDecalN.value = list.length; atlasTex.needsUpdate = true;
+  U0.uDecalN.value = list.length; tex.needsUpdate = true;
 }
 const decalOf = (name) => (DATA.decals || []).find((d) => d.name === name);
 let dmgGhost = null;
 const DMG_KIND = { claws: 0, scratch: 1, hole: 2 };
-function damageSync() {
-  const list = [...(S.p.paints || []).filter((L) => L.t === 'damage'), ...(dmgGhost ? [dmgGhost] : [])].slice(-DMG_N);
+function damageSync() { damageInto(DMG, [...(S.p.paints || []).filter((L) => L.t === 'damage'), ...(dmgGhost ? [dmgGhost] : [])]); }
+function damageInto(U0, all) {
+  const list = all.slice(-DMG_N);
   list.forEach((L, i) => {
     const [R, U, N] = decalFrame(L.n, L.ang || 0), l = new THREE.Vector2(UP.dot(R), UP.dot(U));
-    DMG.uDmgP.value[i].fromArray(L.p); DMG.uDmgNr.value[i].copy(N);
-    DMG.uDmgU.value[i].copy(R).multiplyScalar(1 / L.r); DMG.uDmgV.value[i].copy(U).multiplyScalar(1 / L.r);
-    DMG.uDmgK.value[i].set(DMG_KIND[L.kind], L.seed, L.ghost ? .7 * L.a : L.a, L.r);
-    DMG.uDmgL.value[i].copy(l.lengthSq() > 1e-4 ? l.normalize() : l.set(0, 1));
+    U0.uDmgP.value[i].fromArray(L.p); U0.uDmgNr.value[i].copy(N);
+    U0.uDmgU.value[i].copy(R).multiplyScalar(1 / L.r); U0.uDmgV.value[i].copy(U).multiplyScalar(1 / L.r);
+    U0.uDmgK.value[i].set(DMG_KIND[L.kind], L.seed, L.ghost ? .7 * L.a : L.a, L.r);
+    U0.uDmgL.value[i].copy(l.lengthSq() > 1e-4 ? l.normalize() : l.set(0, 1));
   });
-  DMG.uDmgN.value = list.length;
+  U0.uDmgN.value = list.length;
 }
 let nextSeed = Math.round(Math.random() * 1000) / 10;
 function damageLayer(hit, ghost) {
@@ -11245,6 +11249,7 @@ function pinchSync() {
     $('i_' + id).value = PINCH[k]; $('v_' + id).textContent = f(PINCH[k]);
   }
   if (!PINCH.on) showBrush(null);
+  if (window.agKit && KIT.edit >= 0) kitSay({ type: 'brush', brush: brushNow() });
 }
 const toolButton = (tool) => () => { PINCH.on = !(PINCH.on && PINCH.tool === tool); PINCH.tool = tool; if (!PINCH.on) hot([], null); pinchSync(); };
 $('pinchOn').addEventListener('click', toolButton('pinch')); $('paintOn').addEventListener('click', toolButton('paint'));
@@ -11282,54 +11287,70 @@ $('i_paint_flip').addEventListener('change', (e) => { PAINT.flip = e.target.chec
 // «Battle wear»: by a seed, dents, scratches, now and then claw marks, and soot patches where blows land (the piece's
 // bulges, facing forward and up more than back and down), each kept apart from the others; pressed again, another set
 // (the last one goes: those are marked auto). Its size and number go by the piece's size; what was put by hand stays.
-function battleWear(seed) {
-  let st = seed >>> 0;
-  const rnd = () => { st = (st + 0x6D2B79F5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const r5 = (x) => Math.round(x * 1e5) / 1e5, H = HEIGHT, cands = [];
-  for (const part of parts) {   // the plates' vertices with their normals (from the faces round them) and how they bulge
-    const a = part.acc, n = new Float32Array(a.v.length), c = new V3();
+// o: which marks («Armour texture» has rust, blood and mud too, armour_texture.js); m: how much of them, 0..1. Each kind
+// by its own numbers: one switched on or off leaves the others where they are
+const WEAR_FEW = { scratch: 1, dent: 1, soot: 1 };
+function battleWear(seed, o = WEAR_FEW, m = .5) {
+  const rndOf = (name) => { let st = (seed + [...name].reduce((s, c) => (Math.imul(s, 31) + c.charCodeAt(0)) | 0, 7)) >>> 0; return () => { st = (st + 0x6D2B79F5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+  const r5 = (x) => Math.round(x * 1e5) / 1e5, H = HEIGHT, metal = (PRESETS[S.p.material] || [0, 0, 0])[2] > 0, hard = metal || S.p.material === 'leather';
+  const mat = { plate: metal ? 'metal' : hard ? 'leather' : 'cloth', mail: 'mail', quilt: 'cloth', backing: 'leather', strap: 'leather' }, cands = [];
+  for (const part of parts) {   // the vertices with their normals (from the faces round them) and how they bulge
+    const a = part.acc, n = new Float32Array(a.v.length), c = new V3(), of = new Array(a.v.length / 3);
     for (let i = 0; i < a.v.length; i += 3) c.x += a.v[i], c.y += a.v[i + 1], c.z += a.v[i + 2];
     c.multiplyScalar(3 / Math.max(3, a.v.length));
     const P = (i) => new V3(a.v[3 * i], a.v[3 * i + 1], a.v[3 * i + 2]);
     a.f.forEach((f, k) => {
-      if (a.role[k] !== 'plate' || f.length < 3) return;
+      if (!mat[a.role[k]] || f.length < 3) return;
       const fn = P(f[1]).sub(P(f[0])).cross(P(f[2]).sub(P(f[0])));
-      for (const i of f) { n[3 * i] += fn.x; n[3 * i + 1] += fn.y; n[3 * i + 2] += fn.z; }
+      for (const i of f) { n[3 * i] += fn.x; n[3 * i + 1] += fn.y; n[3 * i + 2] += fn.z; of[i] = a.role[k]; }
     });
     for (let i = 0; i < a.v.length / 3; i++) {
       const nv = new V3(n[3 * i], n[3 * i + 1], n[3 * i + 2]); if (nv.lengthSq() < 1e-20) continue; nv.normalize();
       const p = P(i), out = p.clone().sub(c); if (out.lengthSq() < 1e-12) continue;
       // (a shield: its whole face - the board is near flat, nothing on it bulges from its middle; its back is not 'plate')
       const bulge = S.piece === 'shield' ? 1 : Math.max(0, nv.dot(out.normalize()));
-      const w = bulge * (1 + .6 * Math.max(0, nv.dot(FRONT)) + .3 * Math.max(0, nv.dot(UP)));
-      if (w > .05) cands.push({ p, n: nv, w });
+      cands.push({ p, n: nv, bulge, role: of[i], mat: mat[of[i]] });
     }
   }
   if (!cands.length) return null;
-  const size = parts.reduce((s, x) => s + x.R, 0) / parts.length, tot = cands.reduce((s, x) => s + x.w, 0), picked = [];
-  const pick = (r) => {   // a place by its weight, not too near one taken
-    for (let t = 0; t < 40; t++) {
-      let u = rnd() * tot, k = 0; while (k < cands.length - 1 && (u -= cands[k].w) > 0) k++;
-      const c = cands[k]; if (picked.some((q) => q.p.distanceTo(c.p) < q.r + r)) continue;
-      picked.push({ p: c.p, r }); return c;
-    }
-    return null;
+  const size = parts.reduce((s, x) => s + x.R, 0) / parts.length, blow = (c) => c.bulge * (1 + .6 * Math.max(0, c.n.dot(FRONT)) + .3 * Math.max(0, c.n.dot(UP)));
+  const k = Math.max(1, Math.min(3, size / (.06 * H))), much = .35 + 1.3 * m, dents = [], paints = [];
+  // places for one kind: where it can be (w: how likely there), each not too near the ones taken
+  const places = (name, w) => {
+    const rnd = rndOf(name), l = cands.map((c) => ({ ...c, w: w(c) })).filter((c) => c.w > .05), tot = l.reduce((s, x) => s + x.w, 0), picked = [];
+    return { rnd, any: l.length > 0, count: (a, b) => Math.round((a + b * rnd()) * k * much), pick: (r) => {
+      for (let t = 0; t < 40; t++) {
+        let u = rnd() * tot, i = 0; while (i < l.length - 1 && (u -= l[i].w) > 0) i++;
+        const c = l[i]; if (!c || picked.some((q) => q.p.distanceTo(c.p) < q.r + r)) continue;
+        picked.push({ p: c.p, r }); return c;
+      }
+      return null;
+    } };
   };
-  const k = Math.max(1, Math.min(3, size / (.06 * H))), dents = [], paints = [];
-  for (let i = 0; i < Math.round((2 + 3 * rnd()) * k); i++) {
-    const r = (.022 + .022 * rnd()) * H, c = pick(r); if (!c) continue;
-    dents.push({ dent: 1, auto: 1, p: c.p.toArray().map(r5), n: c.n.toArray().map(r5), r: r5(r), h: r5((.3 + .25 * rnd()) * r) });
+  const spot = (c) => ({ p: c.p.toArray().map(r5), n: c.n.toArray().map(r5) }), big = .8 + .4 * m, dense = .75 + .5 * m;
+  if (o.dent) {
+    const q = places('dent', (c) => (c.role === 'plate' && c.mat === 'metal' ? blow(c) : 0));
+    if (q.any) for (let i = q.count(2, 3); i > 0; i--) { const r = (.022 + .022 * q.rnd()) * H * big, c = q.pick(r); if (c) dents.push({ dent: 1, auto: 1, ...spot(c), r: r5(r), h: r5((.3 + .25 * q.rnd()) * r) }); }
   }
-  const dmg = (kind, r, a) => { const c = pick(r); if (c) paints.push({ t: 'damage', kind, auto: 1, p: c.p.toArray().map(r5), n: c.n.toArray().map(r5), r: r5(r), ang: r5(rnd() * Math.PI), seed: Math.round(rnd() * 1000) / 10, a }); };
-  const room = DMG_N - (S.p.paints || []).filter((q) => q.t === 'damage' && !q.auto).length - 1;   // the shader shows DMG_N of them
-  for (let i = 0; i < Math.min(room, Math.round((3 + 3 * rnd()) * k)); i++) dmg('scratch', (.035 + .045 * rnd()) * H, 1);
-  if (rnd() < .45) dmg('claws', (.05 + .03 * rnd()) * H, .9);
-  for (let i = 0; i < Math.round((2 + 2 * rnd()) * k); i++) {   // soot: a short smudge
-    const r = (.02 + .03 * rnd()) * H, c = pick(r * .6); if (!c) continue;
-    const side = new V3().crossVectors(c.n, Math.abs(c.n.y) < .9 ? UP : FRONT).normalize(), pts = [];
-    for (let j = 0; j < 3; j++) pts.push([...c.p.clone().addScaledVector(side, (j - 1) * .5 * r).toArray(), ...c.n.toArray()].map(r5));
-    paints.push({ t: 'brush', auto: 1, pts, r: r5(r), s: .8, a: r5(.55 + .3 * rnd()), look: 'soot' });
+  if (o.scratch) {
+    const q = places('scratch', (c) => (c.role === 'plate' && c.mat !== 'cloth' ? blow(c) : 0)), room = DMG_N - (S.p.paints || []).filter((x) => x.t === 'damage' && !x.auto).length - 1;   // the shader shows DMG_N of them
+    const dmg = (kind, r, a) => { const c = q.pick(r); if (c) paints.push({ t: 'damage', kind, auto: 1, ...spot(c), r: r5(r), ang: r5(q.rnd() * Math.PI), seed: Math.round(q.rnd() * 1000) / 10, a }); };
+    if (q.any) { for (let i = Math.min(room, q.count(4, 5)); i > 0; i--) dmg('scratch', (.014 + .05 * q.rnd() ** 1.6) * H * big, 1); if (q.rnd() < .9 * m) dmg('claws', (.05 + .03 * q.rnd()) * H, .9); }
   }
+  // the stains: short smudges of the brush; run: which way they go
+  const smear = (look, q, n, r0, r1, a0, a1, run, long = 1) => {
+    if (q.any) for (let i = n; i > 0; i--) {
+      const r = (r0 + r1 * q.rnd()) * H * big, c = q.pick(r * .6); if (!c) continue; const d = run(c, q.rnd), pts = [];
+      for (let j = 0; j < 3; j++) pts.push([...c.p.clone().addScaledVector(d, (j - 1) * .5 * r * long).toArray(), ...c.n.toArray()].map(r5));
+      paints.push({ t: 'brush', auto: 1, pts, r: r5(r), s: .8, a: r5(Math.min(1, (a0 + a1 * q.rnd()) * dense)), look });
+    }
+  };
+  const across = (c) => new V3().crossVectors(c.n, Math.abs(c.n.y) < .9 ? UP : FRONT).normalize(), down = (c) => { const d = c.n.clone().multiplyScalar(c.n.y).sub(UP); return d.lengthSq() > 1e-4 ? d.normalize() : across(c); };
+  const some = (c, rnd) => across(c).applyAxisAngle(c.n, rnd() * Math.PI);
+  if (o.rust) { const q = places('rust', (c) => (c.mat === 'metal' || c.mat === 'mail' ? .5 + .5 * (1 - c.bulge) : 0)); smear('rust', q, q.count(3, 3), .018, .034, .6, .3, some); }
+  if (o.soot) { const q = places('soot', blow); smear('soot', q, q.count(2, 2), .02, .03, .55, .3, across); }
+  if (o.mud) { const ground = Math.min(...['foot_L', 'foot_R'].map((x) => (joint(x) || new V3()).y)) - .04 * H, q = places('mud', (c) => Math.max(0, 1 - (c.p.y - ground) / (.42 * H)) ** 1.5); smear('mud', q, q.count(3, 4), .02, .035, .7, .3, some, 1.4); }
+  if (o.blood) { const q = places('blood', (c) => blow(c) ** 2 * (.4 + Math.max(0, c.n.dot(FRONT)))); smear('blood', q, q.count(1, 1.6), .012, .02, .75, .25, down, 1.8); }
   return { dents, paints };
 }
 $('battleWear').addEventListener('click', () => {
@@ -11395,10 +11416,11 @@ function histStep(from, to) {
   finally { HIST.restoring = false; }
   histSync();
 }
-function histSync() { const h = POSE_ED.on ? POSE_HIST : HIST; $('undoBtn').disabled = !h.undo.length; $('redoBtn').disabled = !h.redo.length; }
+function histSync() { const h = POSE_ED.on ? POSE_HIST : window.agKit && KIT.was && KIT.edit < 0 ? KIT.hist : HIST; $('undoBtn').disabled = !h.undo.length; $('redoBtn').disabled = !h.redo.length; }
 function histReset() { clearTimeout(HIST.timer); HIST.timer = 0; HIST.undo.length = HIST.redo.length = 0; HIST.at = snapS(); histSync(); }
 window.agHistReset = histReset;   // (the app's catalog picking a piece: tool/web/adapters/armour_editor.js)
-const undo = () => (POSE_ED.on ? poseHistStep(true) : histStep(HIST.undo, HIST.redo)), redo = () => (POSE_ED.on ? poseHistStep(false) : histStep(HIST.redo, HIST.undo));
+const overSet = () => window.agKit && KIT.was && KIT.edit < 0;   // (a whole set is on: its own steps, armour_texture.js)
+const undo = () => (POSE_ED.on ? poseHistStep(true) : overSet() ? kitStep(true) : histStep(HIST.undo, HIST.redo)), redo = () => (POSE_ED.on ? poseHistStep(false) : overSet() ? kitStep(false) : histStep(HIST.redo, HIST.undo));
 $('undoBtn').addEventListener('click', undo); $('redoBtn').addEventListener('click', redo);
 // Ctrl+A outside a field selects nothing; any click takes a selection away (the 3D view's clicks do not on their own)
 const inField = (t) => !!(t && t.closest && t.closest('input[type=text], input[type=number], textarea, select'));
