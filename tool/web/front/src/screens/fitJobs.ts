@@ -16,6 +16,7 @@ export function useFitJobs(rigged: string) {
   const motion = latest(tasks, rigged, '', 'motion_fit');
   const scan = latest(tasks, rigged, '', 'layer_scan');
   const pack = latest(tasks, rigged, '', 'outfit_export');
+  const skin = latest(tasks, rigged, '', 'skin_fix');
   const busy = (task?: TaskSummary) => task?.status === 'queued' || task?.status === 'running';
-  return { motion, scan, pack, exporting: busy(pack), scanning: busy(scan), pending: busy(motion) };
+  return { motion, scan, pack, skin, mending: busy(skin), exporting: busy(pack), scanning: busy(scan), pending: busy(motion) };
 }

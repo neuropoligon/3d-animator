@@ -511,6 +511,23 @@ function restKeys(o) {
 // normal and four rays 30 degrees round it all meet the piece within 6 % of the height) pressed `depth` into the body
 // along its way in averaged round it, the skin beside it less and less over `fade`. Not hidden: the middle hidden as well
 // left holes in the hero's clips and more skin out (work/cuirass_round). A mask (an empty Set, .press: the moves)
+// On screen the press starts from SHOW_PRESS by the piece's edge, grows by SHOW_SLOPE inwards and stops short of the
+// mouth's lining and the eyes (mask.show): the bake gives back the skin that is seen past the piece (skin_seen.py: from
+// all round, in poses), too long a sum for a slider - pressed whole, an arm by a mail shirt's sleeve end fell in on
+// itself here and the sleeve's inside showed.
+const SHOW_PRESS = 5, SHOW_SLOPE = .55;
+let INNER = null;   // the face's own parts' points at rest, by cells of 2 % of the height
+function innerDist(v) {
+  const c = .02 * HEIGHT, k = (x, y, z) => [Math.floor(x / c), Math.floor(y / c), Math.floor(z / c)];
+  if (!INNER || INNER.of !== charRoot) {
+    INNER = new Map(); INNER.of = charRoot; const p = new V3();
+    charRoot.traverse((o) => { if (!o.isMesh || !PARTS.some((x) => x !== 'Icosphere' && o.name.startsWith(x))) return;
+      const P = o.geometry.attributes.position; for (let i = 0; i < P.count; i++) { p.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); const q = k(p.x, p.y, p.z).join(); (INNER.get(q) || INNER.set(q, []).get(q)).push(p.clone()); } });
+  }
+  const [x, y, z] = k(v.x, v.y, v.z); let best = c;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) for (const q of INNER.get([x + a, y + b, z + d].join()) || []) best = Math.min(best, q.distanceTo(v));
+  return best;
+}
 function underRule(parts, depth, fade = MM(30)) {
   const pts = skinUnder(accGeo(parts.map((x) => x.acc)), fade); if (!pts) return null;
   const H = HEIGHT;
@@ -527,10 +544,10 @@ function underRule(parts, depth, fade = MM(30)) {
       return m.lengthSq() > 1e-12 ? m.normalize() : q.n; });
     pts.forEach((q, i) => { q.n = sm[i]; });
   }
-  const nearUnder = grid(under, fade);
+  const nearUnder = grid(under, fade), nearBare = grid(pts.filter((q) => !q.under), fade);
   //#GPT: The inner wall of a shirt fold can have its normal pointing into the shoulder.
   const band = parts.flatMap(part=>part.acc.bandContacts || []), corrected = new Set();
-  const mask = new Set(); mask.press = new Map();
+  const mask = new Set(); mask.press = new Map(); mask.show = new Map();
   const inv = new Map();
   for (const q of pts) {
     let s = 1;
@@ -539,7 +556,10 @@ function underRule(parts, depth, fade = MM(30)) {
     const normal = band.length ? shoulderPressNormal(q,band,depth) : q.n;
     if (normal !== q.n) corrected.add(restKey(q.o,q.i));
     const L0 = q.W.clone().applyMatrix4(mi), L1 = q.W.clone().addScaledVector(normal, -depth * s).applyMatrix4(mi);
-    mask.press.set(restKey(q.o, q.i), [L1.x - L0.x, L1.y - L0.y, L1.z - L0.z]);
+    const rk = restKey(q.o, q.i), mvd = [L1.x - L0.x, L1.y - L0.y, L1.z - L0.z];
+    mask.press.set(rk, mvd);
+    const near = innerDist(q.W), most = Math.min(MM(SHOW_PRESS) + (q.under ? SHOW_SLOPE * nearBare(q.W, fade) : 0), near < .0125 * HEIGHT ? .25 * near : Infinity), ks = Math.min(1, most / Math.max(1e-9, depth * s));
+    mask.show.set(rk, mvd.map((x) => x * ks));
   }
   if (corrected.size) parts[0].bandMoves=[...corrected].map(k=>[k,mask.press.get(k)]);
   return mask;
@@ -681,7 +701,7 @@ function hideBody() {
     if (R && (presses.length || o.userData.pressed)) {
       P.array.set(R);
       for (let i = 0; i < P.count; i++) for (const m of presses) {
-        const d = atKeys(m.press, K[i]);
+        const d = atKeys(m.show || m.press, K[i]);
         if (d) { P.setXYZ(i, R[3 * i] + d[0], R[3 * i + 1] + d[1], R[3 * i + 2] + d[2]); break; }
       }
       P.needsUpdate = true; o.userData.pressed = presses.length > 0; o.geometry.computeBoundingSphere();
@@ -9845,7 +9865,7 @@ function rebuildNow() {
       if (moves.length) {
         const mask=parts[0].mask ||= new Set();
         mask.press ||= new Map();
-        for (const [k,d] of moves) mask.press.set(k,d);
+        for (const [k,d] of moves) { mask.press.set(k,d); mask.show?.set(k,d); }
         parts[0].hairMoves=moves;
       }
     }

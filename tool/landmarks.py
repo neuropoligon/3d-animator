@@ -664,6 +664,10 @@ def _wear(cfg, req, rigged: Path, item: str, put_on: bool) -> dict:
     if not keep:
         mask_keep.unlink(missing_ok=True)
         out.with_suffix(".weld.json").unlink(missing_ok=True)
+    # (a hand or a foot replaced whole, a closed helmet's head: taken away on purpose, not by the rule)
+    if not (hang or job["replace"] or job["replace_own"] or job["head_hide"]):
+        import skin_seen
+        skin_seen.apply(rigged, out, work / "mask.json", kind=str(item).split("_")[0])
     if (work / "mask.json").exists():   # what of the body it hides: SF3DEquip.wear() takes it away while it is on
         shutil.copy2(work / "mask.json", WF.path(rigged, item, ".mask.json"))
     equip = ROOT / "godot" / "sf3d_equip.gd"   # the folder goes into a Godot project as is: SF3DEquip.wear() puts it on

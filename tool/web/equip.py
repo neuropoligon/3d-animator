@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 ADAPTER_CSS = HERE / "adapters" / "armour_editor.css"
 ADAPTER_JS = HERE / "adapters" / "armour_editor.js"
 THUMBS_JS = HERE / "adapters" / "style_thumbs.js"   # (a picture on each hair / beard style's button)
-HEAVY = {"outfit_export": "web.pack_start", "layer_scan": "web.scan_start", "motion_fit": "web.motion_fit", None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
+HEAVY = {"outfit_export": "web.pack_start", "layer_scan": "web.scan_start", "motion_fit": "web.motion_fit", "skin_fix": "web.skin_fix", None: "web.eq_generate", "generate": "web.eq_generate", "made_preview": "web.eq_preview", "qa": "web.eq_qa",
          "fix": "web.eq_fix", "contour_learn": "web.eq_learn"}
 _quick = ThreadPoolExecutor(max_workers=1, thread_name_prefix="equip-quick")
 _paint = ThreadPoolExecutor(max_workers=1, thread_name_prefix="equip-paint")   # (an image model thinks for minutes: not in the others' way)
@@ -77,6 +77,9 @@ def run(text: str, progress=None) -> dict:
     if req.get("action") == "motion_fit":
         import wear_motion
         return wear_motion.preview(T.load_config(), req)
+    if req.get("action") == "skin_fix":
+        import skin_seen
+        return skin_seen.refresh(T.load_config(), req, progress)
     log, shots = _ag().handle(T.load_config(), text)
     # //#GPT: Generate returns [] for a successful refit without previews and None on failure.
     if req.get("action") in (None, "generate") and shots is None:

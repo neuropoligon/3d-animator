@@ -1064,6 +1064,12 @@ def generate(cfg, req) -> dict:
         except (ValueError, KeyError, TypeError, IndexError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             return {"ok":False,"log":_t("web.refit_failed",item)+" "+str(exc)}
     shutil.copy2(product, out)
+    # what the mask took away and is seen past the piece from outside: given back (the generator's own mask stays in the
+    # work folder and as .base_mask.json)
+    if cut and cut.is_file():
+        import skin_seen
+        if skin_seen.apply(rigged, product, cut, work / "mask_seen.json", piece):
+            cut = work / "mask_seen.json"
     if (work / "uv").exists():   # the unwrap's pictures next to the piece (<item>_uv/), a texture painted there kept
         ud = uv_dir(rigged, item, piece)
         ud.mkdir(parents=True, exist_ok=True)

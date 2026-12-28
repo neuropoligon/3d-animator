@@ -5709,5 +5709,13 @@
  "web.tex_lost_title": "The changes are not applied",
  "web.tex_lost_text": "Pieces changed: {}. If you open other armour, these changes will be lost.",
  "web.tex_lost_go": "Open anyway",
- "web.tex_lost_stay": "Stay"
+ "web.tex_lost_stay": "Stay",
+ "web.skin_fix": "Mend the skin under the armour",
+ "web.skin_hint": "For pieces made earlier: gives the skin back where a sleeve, a collar or a helmet shows a gap under it. Only what the piece hides changes, the piece itself stays. New pieces are checked by themselves.",
+ "web.skin_running": "Checking the skin under the pieces, up to half a minute each…",
+ "web.skin_now": "Skin under the armour: {} of {}, {}",
+ "web.skin_done": "Skin checked under the pieces: {}. As it was: work/skin_seen.",
+ "web.skin_none": "None of the ticked pieces hides any skin.",
+ "web.skin_left": "{}: left alone, its skin is taken away on purpose (a replaced foot or hand, a closed helmet).",
+ "web.skin_failed": "{}: it did not work out, left as it was."
 }

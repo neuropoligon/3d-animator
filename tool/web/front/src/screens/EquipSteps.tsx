@@ -103,7 +103,7 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
   const [message, setMessage] = useState('');
   useEffect(() => { try { localStorage.setItem(storage, JSON.stringify(off)); } catch { /* session only */ } }, [off, storage]);
   const selected = rows.filter(r => !off[r.item]).map(r => r.item);
-  const { motion, scan, pack, exporting, scanning, pending } = useFitJobs(rigged);
+  const { motion, scan, pack, skin, mending, exporting, scanning, pending } = useFitJobs(rigged);
   const valid = validFit(rows.filter(r => !off[r.item]));
   //#GPT: Export the current checked pieces and the same motion strength as the fitting room.
   const room = async (fit = false, packProject = false) => {
@@ -113,6 +113,7 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
       setMessage(r.log || '');
     } catch (e) { setMessage(String(e)); } finally { setOpening(false); }
   };
+  const mend = () => { setMessage(''); post('/api/equip/action', { action: 'skin_fix', rigged, selected, id: Date.now() }).catch(e => setMessage(String(e))); };
   const extras = rows.filter((r) => r.glb).map((r) => ({ url: fileUrl(r.glb, r.when), visible: !off[r.item] }));
   const all = rows.length > 0 && rows.every((r) => !off[r.item]);
   // the sets he has pieces of: one click leaves that set on him, with what goes under it and his hair
@@ -150,6 +151,10 @@ export function FittingPage({ rigged, made, hair, open, fit, reload }:
             onClick={() => room(true)}>{t('web.motion_fit')}</Button>
           <Text size="xs" c="dimmed">{t(pending ? 'web.motion_running' : valid ? 'web.motion_tip' : 'web.motion_empty')}</Text>
           {motion?.status === 'done' && <Text size="xs">{motion.result?.log}</Text>}
+          <Button size="xs" variant="light" loading={mending} disabled={!made || !selected.length || opening || pending || scanning || exporting} onClick={mend}>{t('web.skin_fix')}</Button>
+          <Text size="xs" c="dimmed">{t(mending ? 'web.skin_running' : 'web.skin_hint')}</Text>
+          {skin?.status === 'done' && <Text size="xs" style={{ whiteSpace: 'pre-line' }}>{skin.result?.log}</Text>}
+          {skin?.status === 'error' && <Text size="xs" c="rust">{skin.error}</Text>}
           {motion?.status === 'error' && <Text size="xs" c="rust">{motion.error}</Text>}
           <Button size="xs" variant="light" onClick={() => room(true, true)} loading={exporting}
             disabled={!made || !hair || opening || pending || scanning || !valid}>{t('web.pack_start')}</Button>

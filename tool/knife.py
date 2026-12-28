@@ -372,6 +372,9 @@ def fit(cfg, req, rigged) -> dict:
     rep["own_atlas"] = own_atlas(fw / "piece.glb")
     out.write_bytes((fw / "piece.glb").read_bytes())
     if (fw / "mask.json").exists():
+        if job.get("mask_way") != "bones":   # (there the hand, the foot is hidden whole on purpose)
+            import skin_seen
+            rep["skin_seen"] = skin_seen.apply(rigged, fw / "piece.glb", fw / "mask.json", kind=kind)
         mask.write_bytes((fw / "mask.json").read_bytes())
     _write_fit(rigged, item, kind, req, p, w / "segment_wall.glb" if (w / "segment_wall.glb").exists() else seg)
     equip = ROOT / "godot" / "sf3d_equip.gd"   # (the folder goes into a Godot project as is, as landmarks._wear does)
