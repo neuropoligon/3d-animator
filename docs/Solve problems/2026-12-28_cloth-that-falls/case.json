@@ -1,0 +1,110 @@
+{
+ "id": "2026-12-28_cloth-that-falls",
+ "title_ru": "Почему юбка в игре была похожа на ведро?",
+ "title_en": "Why did the skirt look like a bucket?",
+ "hook_ru": "Чтобы одежда стала тканью, её пришлось сшить свободнее тела и уронить",
+ "status": "partial",
+ "date": "2026-12-28",
+ "sessions": [
+  {
+   "name": "Правки проекта",
+   "id": "local_e34b3455-30a6-47ca-b378-81932d2b8d06"
+  }
+ ],
+ "commits": [],
+ "tags": [
+  "clothes",
+  "cloth",
+  "codex",
+  "godot"
+ ],
+ "video": {
+  "potential": 4,
+  "why_ru": "Разница видна без объяснений",
+  "wow_moment_ru": "Одна рубаха от заплат до парчи",
+  "length_seconds": 60,
+  "thumbnail": {
+   "image": "img/02_levels.jpg",
+   "text_ru": "ТКАНЬ, А НЕ КАРТОН"
+  }
+ },
+ "numbers": [],
+ "media": [
+  {
+   "file": "img/01_before_after.jpg",
+   "clean": null,
+   "kind": "render",
+   "role": "before",
+   "pair": null,
+   "caption_ru": "Юбка, платье, таборд и плащ: было и стало"
+  },
+  {
+   "file": "img/02_levels.jpg",
+   "clean": null,
+   "kind": "render",
+   "role": "result",
+   "pair": null,
+   "caption_ru": "Четыре уровня отделки"
+  },
+  {
+   "file": "img/03_godot.jpg",
+   "clean": null,
+   "kind": "render",
+   "role": "result",
+   "pair": null,
+   "caption_ru": "Шесть нарядов в движении в Godot"
+  },
+  {
+   "file": "img/04_codex_men.jpg",
+   "clean": null,
+   "kind": "render",
+   "role": "context",
+   "pair": null,
+   "caption_ru": "Рисунок Codex: мужская одежда"
+  },
+  {
+   "file": "img/05_codex_women.jpg",
+   "clean": null,
+   "kind": "render",
+   "role": "context",
+   "pair": null,
+   "caption_ru": "Рисунок Codex: женская одежда"
+  }
+ ],
+ "models": [],
+ "beats": [
+  {
+   "n": 1,
+   "seconds": 12,
+   "say_ru": "Вот юбка из нашего генератора одежды. Похожа на ведро, правда? Программа просто раздувала кожу персонажа, поэтому складкам неоткуда было взяться.",
+   "sub_ru": "Одежда из раздутой кожи",
+   "show": [
+    "img/01_before_after.jpg"
+   ]
+  },
+  {
+   "n": 2,
+   "seconds": 8,
+   "say_ru": "Мы сделали как портной: сшили вещь свободнее тела и дали ей упасть. Складки легли сами.",
+   "sub_ru": "Сшить и уронить",
+   "show": [
+    "img/01_before_after.jpg",
+    "img/03_godot.jpg"
+   ]
+  },
+  {
+   "n": 3,
+   "seconds": 15,
+   "say_ru": "Потом нейросеть нарисовала, как одевались крестьянин, горожанин, купец и знать. Теперь одна кнопка превращает мешковину в парчу с мехом.",
+   "sub_ru": "Деревня → Знать",
+   "show": [
+    "img/04_codex_men.jpg",
+    "img/02_levels.jpg"
+   ]
+  }
+ ],
+ "reproduce_in_app": [
+  "Экипировка → Процедурная генерация брони → Отдельная вещь → Рубаха / туника → Отделка → Чья одежда"
+ ],
+ "regenerate": []
+}

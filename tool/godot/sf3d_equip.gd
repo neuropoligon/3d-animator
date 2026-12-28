@@ -626,9 +626,11 @@ class Cloth extends SkeletonModifier3D:
 	# (the places so smoothed over the grid in BACK_SMOOTH passes)
 	const SIDE_IN := 0.3   # a particle in a limb at the step's start no deeper than this share of it: still on its side (CLOTH_SIDE_IN)
 	const FRICTION := 0.5   # a particle on a limb: its speed into it gone, along it so much of it (CLOTH_FRICTION): no shaking
-	const LEG_RIDE := 0.7   # a skirt's place over a thigh goes with it so much (the editor's CLOTH_LEG_RIDE)
 	const RELAX := 0.8   # below the armpit back out round so much (the editor's CLOTH_RELAX)
 	const LEG0 := 0.25   # a thigh's capsule from so far down its bone (CLOTH_LEG0: no ball round the hip joint out of the hips' sides)
+	const CARRY := [.5, .9]   # a skirt: how far off its rest the knee is, by the thigh's length, when the thigh carries the cloth
+	const LIE := [0.5, 0.9]   # a skirt lying on a raised thigh (its way out turned up so far): its folds flat there, a skirt over it down on it (CLOTH_LIE)
+	const SAG := 0.2   # a skirt lying on the thighs (sitting): so far under its place it may sink, in heights: into the lap, down past the knees (CLOTH_SAG)
 	const ARM0 := 0.15   # an upper arm's capsule, the arm down: from so far down its bone (CLOTH_ARM0: no ball over the shoulder)
 	const BACK_SMOOTH := 6
 	var external_force := Vector3.ZERO   # wind, heights a second squared
@@ -640,6 +642,12 @@ class Cloth extends SkeletonModifier3D:
 	var dirs := []   # [column][link] -> the way to the next particle in the bone's own frame
 	var home := []   # per particle: [[bone, weight, place in its rest frame, the way out in its rest frame], ...]
 	var maxd := PackedFloat32Array()
+	var legs := []   # a skirt's legs (_ride_legs): [{bone, a, b, u, l: the thigh at rest; per particle w: its part of it, pk: its place level with the knee, over: how far below the knee, st: how far off the thigh}, ...]
+	var hip := -1   # .. and the hips' bone, its rest inverted
+	var hip_inv := Transform3D()
+	var outs := PackedVector3Array()   # .. the particles' ways out at rest
+	var push := PackedFloat32Array()   # .. how far a leg holds each place out now (_round_legs)
+	var lying := PackedFloat32Array()   # .. how much it lies on a raised thigh (its way out up): between the thighs it sags (SAG)
 	var keep := PackedFloat32Array()
 	var LA := PackedInt32Array()   # the links: from, to, rest length, both ways (1) or only not longer (0)
 	var LB := PackedInt32Array()
@@ -794,11 +802,11 @@ class Cloth extends SkeletonModifier3D:
 		# thrown back off a raised arm only a cloth hung from above the arms (a cloak; not a skirt from the waist)
 		b_back = arm_y.size() > 0 and ring_y > (arm_y[0] + arm_y[-1]) * .5 - .1 * h
 		var opts := String(grid.get("opts", ""))   # the editor's rules (n, l), cuts (c<column>, k<joint>), belt (b<joint>)
-		var legs := not b_back
+		var on_legs := not b_back
 		if opts != "":
 			var toks := opts.split("-")
 			b_back = not toks.has("n")
-			legs = toks.has("l")
+			on_legs = toks.has("l")
 			for t in toks:
 				if t.begins_with("c"):
 					b_cuts.append(int(t.substr(1)))
@@ -806,7 +814,7 @@ class Cloth extends SkeletonModifier3D:
 					b_kc = int(t.substr(1))
 				elif t.begins_with("b"):
 					b_kb = int(t.substr(1))
-		if legs:   # (LEG_RIDE)
+		if on_legs:
 			_ride_legs(sk, rest, v0)
 		var id := func(c, k): return c * nk + k
 		for c in nc:
@@ -851,42 +859,211 @@ class Cloth extends SkeletonModifier3D:
 		P.resize(rest.size())
 		Q.resize(rest.size())
 
-	# a cloth hung below the arms (a skirt): its place over a thigh goes with the thigh, more the nearer (by the distance
-	# from the thigh's line; between the legs half each): a knee raised lifts it, not comes through it (the editor's
-	# CLOTH_LEG_RIDE)
+	# a cloth hung below the arms (a skirt) and the legs: each particle's part of each leg (left, right by its side; between
+	# them half each), its place level with the knee, how far below the knee it hangs, how far off the thigh it stands
+	# (the editor's C.legs)
 	func _ride_legs(sk: Skeleton3D, rest: Array, v0: float) -> void:
-		var legs := []
+		var th := []
 		for cp in caps:
 			var nm := String(sk.get_bone_name(cp[0]))
 			if nm.ends_with("UpLeg") or nm.ends_with("UpperLeg"):
-				legs.append([cp[0], sk.get_bone_global_rest(cp[0]).origin, sk.get_bone_global_rest(cp[1]).origin])
-		if legs.is_empty():
+				th.append(cp)
+		if th.size() < 2 or home.is_empty():
 			return
+		hip = sk.get_bone_parent(th[0][0])
+		hip_inv = sk.get_bone_global_rest(hip).affine_inverse()
 		for i in rest.size():
-			if i % nk == 0:
+			outs.append((sk.get_bone_global_rest(home[i][0][0]).basis * (home[i][0][3] as Vector3)).normalized())
+		for li in 2:
+			var a := sk.get_bone_global_rest(th[li][0]).origin
+			var b := sk.get_bone_global_rest(th[li][1]).origin
+			var o := sk.get_bone_global_rest(th[1 - li][0]).origin
+			var x := a - o
+			x.y = 0.0
+			var half := x.length() * .5
+			x = x.normalized()
+			var u := (b - a).normalized()
+			var l := a.distance_to(b)
+			var r0 := float(th[li][5]) if (th[li] as Array).size() > 5 else float(th[li][2])
+			var W := PackedFloat32Array()
+			var K := PackedVector3Array()
+			var O := PackedFloat32Array()
+			var S := PackedFloat32Array()
+			for i in rest.size():
+				var p: Vector3 = rest[i]
+				var d := (p - a).dot(u)
+				var v := v0 + (1.0 - v0) * float(i % nk) / float(nk - 1)
+				W.append(0.0 if i % nk == 0 else clampf(.5 + .5 * (p - (a + o) * .5).dot(x) / (.7 * half), 0.0, 1.0) * smoothstep(-.02 * h, .07 * h, d) * smoothstep(V0_TOP, .2, v))
+				O.append(maxf(0.0, d - l))
+				K.append(p - u * O[i])
+				S.append(maxf(0.0, (p - a - u * d).length() - r0 - THICK * h))
+				if i % nk > 0:
+					maxd[i] = maxf(maxd[i], .15 * h * smoothstep(.05, .3, v))
+			var shin: int = th[li][1]
+			var foot := -1
+			for cp in caps:
+				if cp[0] == shin:
+					foot = cp[1]
+			var toes := sk.get_bone_children(foot) if foot >= 0 else PackedInt32Array()
+			legs.append({"a": a, "shin": shin, "f": sk.get_bone_global_rest(foot).origin if foot >= 0 else b - Vector3(0, l, 0), "toe": toes[0] if toes.size() > 0 else -1, "bone": th[li][0], "inv": sk.get_bone_global_rest(th[li][0]).affine_inverse(), "b": b, "u": u, "l": l, "w": W, "pk": K, "over": O, "st": S})
+
+	# a skirt's place as the legs move: a leg first moves within the skirt's own width; where it would come through, it
+	# carries the cloth on it: down to the knee lying on the thigh, from the knee straight down; the rest hangs from the
+	# hips (the editor's clothLegs)
+	func _legs(sk: Skeleton3D, G: Transform3D, pl: PackedVector3Array, ns: PackedVector3Array) -> void:
+		var sc := G.basis.get_scale().x
+		var mh := G * sk.get_bone_global_pose(hip) * hip_inv
+		var sum := PackedFloat32Array()
+		sum.resize(pl.size())
+		var p1 := PackedVector3Array()
+		p1.resize(pl.size())
+		var n1 := PackedVector3Array()
+		n1.resize(pl.size())
+		for g in legs:
+			var T: Transform3D = G * sk.get_bone_global_pose(g.bone) * (g.inv as Transform3D)
+			var sw: Vector3 = T * (g.b as Vector3) - mh * (g.b as Vector3)
+			sw.y = 0.0
+			var go := smoothstep(CARRY[0], CARRY[1], sw.length() / (float(g.l) * sc))   # (in a stride it goes round the legs: _round_legs)
+			if go <= 0.0:
 				continue
-			var p: Vector3 = rest[i]
-			var v := v0 + (1.0 - v0) * float(i % nk) / float(nk - 1)
-			var lw := []
-			var tot := 0.0
-			for lg in legs:
-				var q := Geometry3D.get_closest_point_to_segment(p, lg[1], lg[2])
-				var w := 1.0 - smoothstep(.06 * h, .14 * h, p.distance_to(q))
-				lw.append(w)
-				tot += w
-			var r := LEG_RIDE * minf(1.0, tot) * smoothstep(.05, .3, v)
-			if r <= 0.0:
-				continue
-			var hs: Array = home[i]
-			var R0 := sk.get_bone_global_rest(hs[0][0])
-			var out: Vector3 = R0.basis * (hs[0][3] as Vector3)   # (its way out, in the skeleton)
-			for w in hs:
-				w[1] = float(w[1]) * (1.0 - r)
-			for li in legs.size():
-				if lw[li] > 0.0:
-					var R := sk.get_bone_global_rest(legs[li][0])
-					hs.append([legs[li][0], r * lw[li] / tot, R.affine_inverse() * p, R.basis.inverse() * out, 0])
-			maxd[i] = maxf(maxd[i], r * .25 * h)
+			var dn := (mh.basis * (g.u as Vector3)).normalized().lerp(Vector3.DOWN, go).normalized()
+			var W: PackedFloat32Array = g.w
+			var K: PackedVector3Array = g.pk
+			var O: PackedFloat32Array = g.over
+			var S: PackedFloat32Array = g.st
+			for i in pl.size():
+				if W[i] <= 0.0:
+					continue
+				var n := (T.basis * outs[i]).normalized()
+				var q := T * K[i] - n * (S[i] * sc)
+				if O[i] > 0.0:
+					q += dn * (O[i] * sc)
+					n = n.lerp(ns[i], smoothstep(0.0, .12 * h, O[i]))
+				var to := q - pl[i]
+				var r := W[i] * go * smoothstep(-.01 * h * sc, .05 * h * sc, maxf(to.dot(ns[i]), to.dot(n)))
+				p1[i] += q * r
+				n1[i] += n * r
+				sum[i] += r
+		lying.resize(pl.size())
+		lying.fill(0.0)
+		for i in pl.size():
+			if sum[i] > 0.0:
+				pl[i] = pl[i] * (1.0 - sum[i]) + p1[i]
+				ns[i] = (ns[i] * (1.0 - sum[i]) + n1[i]).normalized()
+				lying[i] = minf(1.0, sum[i]) * smoothstep(.3, .7, ns[i].y)
+		_round_legs(sk, G, pl, ns, mh)
+
+	# the legs inside the skirt, wherever they go: at each height the cloth goes round them as a tape does. Where a leg went
+	# from its place under the hips, the cloth on that side is moved the same way past it, less and less to the skirt's sides
+	# (the straight way from the leg to them); under it the cloth falls straight down, over it it rises to it; a column keeps
+	# its length, so its hem comes up (the editor's clothRound)
+	func _round_legs(sk: Skeleton3D, G: Transform3D, pl: PackedVector3Array, ns: PackedVector3Array, mh: Transform3D) -> void:
+		var hh := h * G.basis.get_scale().x
+		var n := pl.size()
+		push.resize(n)
+		push.fill(0.0)
+		var way := PackedVector3Array()
+		way.resize(n)
+		var any := false
+		for g in legs:
+			var A0: Vector3 = mh * (g.a as Vector3)
+			var B0: Vector3 = mh * (g.b as Vector3)
+			var F0: Vector3 = mh * (g.f as Vector3)
+			var segs := []   # [from, to, radius, how much]
+			for cp in caps:
+				if cp[0] != g.bone and cp[0] != g.shin:
+					continue
+				var a := G * sk.get_bone_global_pose(cp[0]).origin
+				var b := G * sk.get_bone_global_pose(cp[1]).origin
+				var how := 1.0
+				if cp[0] == g.bone:   # (a thigh raised high carries the cloth on it: _legs)
+					how = 1.0 - smoothstep(CARRY[0], CARRY[1], Vector2(b.x - B0.x, b.z - B0.z).length() / (A0.distance_to(B0)))
+				var thk := float(cp[2]) if cp[0] == g.bone else maxf(float(cp[2]), float(cp[5]))   # (a shin: as thick as its calf, else that showed between two columns)
+				segs.append([a, b, (thk + THICK * h) * hh / h, how])
+				if cp[0] == g.shin and g.toe >= 0 and b.y - F0.y > .05 * hh:
+					segs.append([b, G * sk.get_bone_global_pose(g.toe).origin, .044 * hh, 1.0])
+			var U := []   # each particle: the leg's place at its height, the way it went, how thick it is there, how much
+			U.resize(n)
+			for i in n:
+				if i % nk == 0:
+					continue
+				var y := pl[i].y
+				var a := A0 if y > B0.y else B0
+				var b := B0 if y > B0.y else F0
+				var p0 := a.lerp(b, clampf((y - a.y) / minf(-1e-6, b.y - a.y), 0.0, 1.0))
+				var far := 0.0
+				for sg in segs:   # (of the leg's part at that height, the farthest from its place)
+					var A: Vector3 = sg[0]
+					var B: Vector3 = sg[1]
+					var dy := B.y - A.y
+					var w: float = .8 * float(sg[2])
+					var s := 0.0
+					var e := 1.0
+					if absf(dy) > 1e-6:
+						var p := (y - w - A.y) / dy
+						var q := (y + w - A.y) / dy
+						s = maxf(0.0, minf(p, q))
+						e = minf(1.0, maxf(p, q))
+					elif absf(A.y - y) > w:
+						continue
+					if s > e:
+						continue
+					for t in [s, e]:
+						var x := A.lerp(B, t)
+						var d := Vector3(x.x - p0.x, 0.0, x.z - p0.z)
+						var dl := d.length()
+						if dl * float(sg[3]) > far:
+							far = dl * float(sg[3])
+							U[i] = [x, d / dl, sg[2], float(sg[3]) * smoothstep(.02 * hh, .06 * hh, dl)]
+			for i in n:
+				if U[i] == null or U[i][3] <= 0.0:
+					continue
+				var x: Vector3 = U[i][0]
+				var u: Vector3 = U[i][1]
+				var r: float = U[i][2]
+				var need := r - (pl[i] - x).dot(u)
+				if ns[i].dot(u) <= 0.0 or need <= 0.0:
+					continue
+				var across := Vector3(u.z, 0.0, -u.x)
+				var l := (pl[i] - x).dot(across)
+				if l < 0.0:
+					across = -across
+				var side := 0.0
+				for c in nc:
+					side = maxf(side, (pl[c * nk + i % nk] - x).dot(across))
+				var w := r + .55 * pl[i].distance_to(pl[i + nk if i + nk < n else i - nk])   # (the cloth goes straight between two columns: both past the leg)
+				var k := float(U[i][3]) * need * clampf(1.0 - (absf(l) - w) / maxf(1e-6, side - w), 0.0, 1.0)
+				if k > push[i]:
+					push[i] = k
+					way[i] = u
+					any = true
+		if not any:
+			return
+		for c in nc:
+			var L := PackedFloat32Array()
+			L.append(0.0)
+			for k in range(1, nk):
+				var i := c * nk + k
+				L.append(pl[i].distance_to(pl[i - 1]))
+				var q := push[i - 1] - maxf(0.0, (pl[i] - pl[i - 1]).dot(way[i - 1]))   # (straight down from the row above it)
+				if q > push[i]:
+					push[i] = q
+					way[i] = way[i - 1]
+			for k in range(nk - 2, 0, -1):
+				var i := c * nk + k
+				var q := push[i + 1] - .9 * L[k + 1]
+				if q > push[i]:
+					push[i] = q
+					way[i] = way[i + 1]
+			for k in range(1, nk):
+				var i := c * nk + k
+				if push[i] <= 0.0 and push[i - 1] <= 0.0:
+					continue
+				var p := pl[i] + way[i] * push[i]
+				var e := p - pl[i - 1]
+				if e.length() > L[k] and e.y < 0.0:
+					p.y = pl[i - 1].y - sqrt(maxf(0.0, L[k] * L[k] - e.x * e.x - e.z * e.z))
+				pl[i] = p
 
 	func _raised(sk: Skeleton3D, G: Transform3D, side: int) -> float:   # an upper arm raised (out and up, or forward): 0 .. 1
 		var sg: Array = arm_seg[side]
@@ -962,6 +1139,8 @@ class Cloth extends SkeletonModifier3D:
 				n += T.basis * (w[3] as Vector3) * k
 			pl.append(p)
 			ns.append(n.normalized() if n.length_squared() > 1e-12 else Vector3.BACK)
+		if not legs.is_empty():
+			_legs(sk, G, pl, ns)
 		if raised[0] <= 0.0 and raised[1] <= 0.0:
 			return [pl, ns]
 		var hb := pl.duplicate()
@@ -999,7 +1178,7 @@ class Cloth extends SkeletonModifier3D:
 	# p in a limb's capsule (a .. b, radius r): out of it on the side it was on at the step's start (prev: a limb pushes
 	# the cloth, never through it); its side no telling (prev inside too): a raised arm's (cu) out on its place's side
 	# (home), else out over the limb (nrm)
-	func _cap_out(p: Vector3, prev: Vector3, a: Vector3, b: Vector3, r: float, cu: int, home: Vector3, nrm: Vector3, inward := false) -> Vector3:
+	func _cap_out(p: Vector3, prev: Vector3, a: Vector3, b: Vector3, r: float, cu: int, home: Vector3, nrm: Vector3, inward := false, leg := false) -> Vector3:
 		var q := Geometry3D.get_closest_point_to_segment(p, a, b)
 		var dq := p - q
 		if dq.length_squared() >= r * r:
@@ -1008,7 +1187,11 @@ class Cloth extends SkeletonModifier3D:
 		var ps := prev - Geometry3D.get_closest_point_to_segment(prev, a, b)
 		ps -= ax * ps.dot(ax)
 		var si := SIDE_IN if cu == 1 else 0.9   # (a raised arm's; a limb hanging: out of it when it was)
-		if ps.length_squared() >= si * si * r * r:
+		if leg:   # (a leg under a skirt: the cloth is outside it whatever way it was: a quick step went through it in a frame)
+			var dl := dq.dot(nrm)
+			if dl < 0.0:
+				dq -= nrm * (2.0 * dl)
+		elif ps.length_squared() >= si * si * r * r:
 			ps = ps.normalized()
 			var dn := dq.dot(ps)
 			if dn < 0.0:
@@ -1037,6 +1220,8 @@ class Cloth extends SkeletonModifier3D:
 			return
 		var now := Time.get_ticks_usec()
 		var dt := clampf((now - _t) / 1e6, 0.0, 1.0 / 20.0) if _t > 0 else 0.0
+		if OS.has_feature("movie"):   # (a movie written: its frames' time, not the clock's)
+			dt = get_process_delta_time()
 		_t = now
 		var G := sk.global_transform
 		var raised := [_raised(sk, G, 0), _raised(sk, G, 1)]
@@ -1058,6 +1243,7 @@ class Cloth extends SkeletonModifier3D:
 		var CR2 := PackedFloat32Array()
 		var CU := PackedByteArray()   # a raised arm's: the cloth goes out on its place's side (thrown back: behind it, under it)
 		var CI := PackedByteArray()   # an arm's beside a cloth hung below the arms (a skirt): the cloth goes inside it
+		var CL := []   # a leg's under a skirt (_cap_out)
 		var CUP := PackedFloat32Array()   # .. and how raised (an arm's, not the shoulder's): it pushes the collar aside
 		for cp in caps:
 			var ca := G * sk.get_bone_global_pose(cp[0]).origin
@@ -1077,6 +1263,7 @@ class Cloth extends SkeletonModifier3D:
 			CR.append(r)
 			CR2.append(r * r)
 			var nm0 := String(sk.get_bone_name(cp[0]))   # (not the shoulder's girdle: the cloak lies on it)
+			CL.append(not legs.is_empty() and "Leg" in nm0)
 			CU.append(1 if int(cp[4]) > 0 and not nm0.ends_with("Shoulder") and float(raised[int(cp[4]) - 1]) > .5 else 0)
 			CUP.append(float(raised[int(cp[4]) - 1]) if int(cp[4]) > 0 and not nm0.ends_with("Shoulder") else 0.0)
 			CI.append(0 if int(cp[4]) == 0 else (2 if not b_cuts.is_empty() else (1 if not b_back else 0)))   # (an arm's: 1 the cloth inside it, a skirt; 2 a tabard's cut)
@@ -1089,7 +1276,10 @@ class Cloth extends SkeletonModifier3D:
 			for ci in nca:
 				var lim := CR[ci] + .05 * hh
 				if Geometry3D.get_closest_point_to_segment(pi, CA[ci], CB[ci]).distance_squared_to(pi) < lim * lim:
-					lst.append(ci)
+					if CL[ci]:
+						lst.append(ci)   # (the legs last: a hand on the knee gives way to it)
+					else:
+						lst.insert(0, ci)
 			near.append(lst)
 		var steps := maxi(1, ceili(dt * 30.0 - 0.01))   # one step up to 1/30 s (Verlet holds: the forces are mild)
 		var sdt := dt / steps
@@ -1100,7 +1290,7 @@ class Cloth extends SkeletonModifier3D:
 					continue
 				var vel := (P[i] - Q[i]) * (1.0 - DRAG * sdt * 60.0)
 				Q[i] = P[i]
-				P[i] += vel + acc + (pl[i] - P[i]) * keep[i] * sdt * 60.0
+				P[i] += vel + acc + (pl[i] - P[i]) * keep[i] * sdt * 60.0 * (1.0 - .85 * (lying[i] if i < lying.size() else 0.0))
 			if _pin_prev.size() != nc:
 				_pin_prev = pins.duplicate()
 			for c in nc:   # the collar held; a raised arm pushes it aside (the deltoid up under it would come up through it)
@@ -1136,16 +1326,19 @@ class Cloth extends SkeletonModifier3D:
 					if WI[i] == 0.0:
 						continue
 					var off := P[i] - pl[i]   # no farther than maxD from its place, never inside it
-					var md := maxd[i] * G.basis.get_scale().x
+					var ly := lying[i] if i < lying.size() else 0.0
+					var md := maxd[i] * G.basis.get_scale().x + (.5 * push[i] if push.size() == P.size() else 0.0) + ly * SAG * hh
 					if off.length() > md:
 						off = off.normalized() * md
 					var into := off.dot(ns[i])
-					if into < -.002 * hh:
-						off -= ns[i] * (into + .002 * hh)
+					var sink := (.002 + SAG * ly) * hh
+					if into < -sink:
+						off -= ns[i] * (into + sink)
 					var p := pl[i] + off
 					for ci in near[i]:   # the limbs push it out, last (_cap_out)
 						var cu: int = 1 if CU[ci] == 1 or (CI[ci] == 2 and i % nk >= b_kc - 1) else 0   # (a tabard's panel by an arm at its cut: to its place's side)
-						var p2 := _cap_out(p, Q[i], CA[ci], CB[ci], CR[ci], cu, pl[i], ns[i], CI[ci] == 1)
+						var over: bool = ly > .3 and CI[ci] > 0   # (an arm laid on the lap: the cloth under it)
+						var p2 := _cap_out(p, Q[i], CA[ci], CB[ci], CR[ci], 0 if over else cu, pl[i], -ns[i] if over else ns[i], CI[ci] == 1, CL[ci] or over)
 						if it == ITER - 1 and p2 != p:
 							touch[i] = (p2 - p).normalized()
 						p = p2
@@ -1159,7 +1352,8 @@ class Cloth extends SkeletonModifier3D:
 					var m := (P[a] + P[b]) * .5
 					var nm := (ns[a] + ns[b]).normalized()
 					for ci in cand:
-						var mv := _cap_out(m, (Q[a] + Q[b]) * .5, CA[ci], CB[ci], CR[ci], CU[ci], (pl[a] + pl[b]) * .5, nm, CI[ci] == 1) - m
+						var over: bool = CI[ci] > 0 and b < lying.size() and lying[a] + lying[b] > .6
+						var mv := _cap_out(m, (Q[a] + Q[b]) * .5, CA[ci], CB[ci], CR[ci], 0 if over else CU[ci], (pl[a] + pl[b]) * .5, -nm if over else nm, CI[ci] == 1, CL[ci] or over) - m
 						if mv.length_squared() > 0.0:
 							var wsum := WI[a] + WI[b]   # both free: each by it; one held: the other by twice it
 							if wsum > 0.0:
@@ -1185,6 +1379,9 @@ class Cloth extends SkeletonModifier3D:
 		for c in nc:   # each link turned to point at the next particle
 			var col: Array = bones[c]
 			var parent := sk.get_bone_global_pose(sk.get_bone_parent(col[0]))
+			var shown := parent   # (as the bones are set: some of them pressed flat)
+			var gb := []   # each link's bone, and how flat it lies
+			var flat := PackedFloat32Array()
 			for k in col.size():
 				var b: int = col[k]
 				var g := parent * sk.get_bone_rest(b)
@@ -1193,8 +1390,31 @@ class Cloth extends SkeletonModifier3D:
 				var have: Vector3 = g.basis * (dirs[c][k] as Vector3)
 				if want.length() > 1e-9 and have.length() > 1e-9:
 					g = Transform3D(Basis(Quaternion(have.normalized(), want.normalized())) * g.basis, g.origin)
-				sk.set_bone_pose(b, parent.affine_inverse() * g)
+				var fz := 1.0
+				if not legs.is_empty() and k > 0:
+					var c0 := c - 1 if c > 0 else (nc - 2 if b_seam.has(k) else 0)
+					var c1 := c + 1 if c < nc - 1 else (1 if b_seam.has(k) else nc - 1)
+					var n := (P[c1 * nk + k] - P[c0 * nk + k]).cross(P[c * nk + k + 1] - P[c * nk + k]).normalized()
+					if n.dot(ns[c * nk + k]) < 0.0:
+						n = -n
+					var lie := .75 * smoothstep(LIE[0], LIE[1], n.y)
+					if lie > 0.0:   # (across its own z, the way out it was made with: a bone's pose holds no shear)
+						fz = 1.0 - lie * pow((Gi.basis * n).normalized().dot(g.basis.z.normalized()), 2.0)
+				if k > 0:   # (no flatter than the bend to the next link lets it: a flat bone's child turned out of its plane
+					var zz := (gb[k - 1] as Transform3D).basis.z.normalized().dot(g.basis.z.normalized())   # comes out long)
+					var least := 1.0 / sqrt(1.0 + .08 / maxf(1e-6, 1.0 - zz * zz))
+					fz = maxf(fz, least)
+					flat[k - 1] = maxf(flat[k - 1], least)
+				gb.append(g)
+				flat.append(fz)
 				parent = g
+			for k in col.size():
+				var gs: Transform3D = gb[k]
+				gs.basis.z *= flat[k]
+				var loc := shown.affine_inverse() * gs
+				loc.basis = Basis(loc.basis.orthonormalized().get_rotation_quaternion()) * Basis.from_scale(loc.basis.get_scale())
+				sk.set_bone_pose(col[k], loc)
+				shown = shown * loc   # (as it came out, that the next one's head is on its particle)
 
 
 # how thick the body is round each segment [bone, next bone]: the character's skinned meshes (not the pieces put on),

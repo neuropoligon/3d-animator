@@ -40,7 +40,7 @@ body[data-step="fit"] #paintOn, body[data-step="fit"] #paintClear, body[data-ste
 body[data-step="fit"] #battleWear { display:none !important; }
 
 /* Materials: the material (library, concept projection), paint, wear */
-body[data-step="materials"] .rail > .box:first-child, body[data-step="materials"] #groups > .box:not(#g_4),
+body[data-step="materials"] .rail > .box:first-child, body[data-step="materials"] #groups > .box:not(#g_4):not(.decorBox),
 body[data-step="materials"] #pinchOn, body[data-step="materials"] #pinchClear, body[data-step="materials"] #pinchOnly { display:none !important; }
 
 /* Check (and Catalog, Texture, Release, where the shell has its own panels): the stage alone */

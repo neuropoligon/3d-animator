@@ -505,6 +505,10 @@ for li, fb in enumerate((PAINT or {}).get("faces") or []):   # a fill's faces, b
         flags = base64.b64decode(fb)
         at = mesh.attributes.new(f"paint{li}", "FLOAT", "FACE")
         at.data.foreach_set("value", [float(x) for x in flags[:len(mesh.polygons)]])
+PAT = unpack("pat", "f") if mj.get("pat") else None   # a fine cloth's points' places on its chains' grid (-1: none, + 10: an upper skirt on the lower one's)
+if PAT:
+    mesh.attributes.new("pat", "FLOAT2", "POINT").data.foreach_set("vector", list(PAT))
+CHAINED = kind in CLOTH_KINDS or bool(PAT and mj.get("cloth"))   # (a dress's skirts, a tabard from its belt down)
 mesh.uv_layers.new(name="UVMap")   # the bake's own unwrap, made below
 pat_uv = mesh.uv_layers.new(name="pattern")   # the editor's: rows along, the angle round (the mail's rings lie by it)
 for lp in mesh.loops:
@@ -618,7 +622,7 @@ def arms_down():
 # the body's weights. Beside it a hidden grid «__clothhome»: a point per chain joint with the cloak's own weights there
 # (the trunk and the arms), at its rest as sent: where each particle belongs in any pose (the cloth follows it loosely).
 home_obj = None
-if kind in CLOTH_KINDS:
+if CHAINED:
     NC, NS, V0 = 13, 10, .08   # round it, front edge to front edge; the collar (the editor's CLOTH_V0, pinned)
     pat = mesh.uv_layers["pattern"].data
     uvv = [None] * len(mesh.vertices)
@@ -628,9 +632,13 @@ if kind in CLOTH_KINDS:
             continue
         for li in poly.loop_indices:
             uvv[mesh.loops[li].vertex_index] = tuple(pat[li].uv)
+    if PAT:   # (the editor's own places, not the weave's unwrap; what has none stays on the body)
+        uvv = [tuple(a.vector) if a.vector[0] > -.5 else None for a in mesh.attributes["pat"].data]
+    carried = {vi for vi, uv in enumerate(uvv) if uv is not None and uv[0] > 5}
+    uvv = [(uv[0] - 10, uv[1]) if vi in carried else uv for vi, uv in enumerate(uvv)]
     grid = {}
     for vi, uv in enumerate(uvv):
-        if uv is not None:
+        if uv is not None and vi not in carried:
             grid.setdefault((round(uv[0], 3), round(uv[1], 3)), []).append(vi)
     gname = {g.index: g.name for g in obj.vertex_groups}
     arms_down()   # each vertex where it was made: its weights with the arms hanging
@@ -651,8 +659,11 @@ if kind in CLOTH_KINDS:
         made.append(acc / tw if tw > 0 else v.co.copy())
 
     def at(u, v):   # the cloak's middle (between its two sheets) at (u, v): the nearest point of its pattern (the
-        key = min(grid, key=lambda k: (k[0] - u) ** 2 + (k[1] - v) ** 2)   # brooch's coordinates are not on its grid)
+        key = min(grid, key=lambda k: (k[0] - u) ** 2 + (k[1] - v) ** 2 + (9 if PAT and v >= cut_v and side_of(k[0]) != side_of(u) else 0))   # brooch's coordinates are not on its grid)
         return grid[key]
+
+    def side_of(x):   # (which panel, between the cuts)
+        return sum(x > uc for uc in cut_u) % max(1, len(cut_u))
 
     def mean(ids, P):
         return sum((P[i] for i in ids), Vector()) / len(ids)
@@ -678,12 +689,14 @@ if kind in CLOTH_KINDS:
     kc = max(0, math.ceil((cut_v - V0) / (1 - V0) * NS - 1e-6)) if cut_u else -1
     kb = round((spec["beltRow"] / snv - V0) / (1 - V0) * NS) if spec.get("beltRow", -1) > 0 else -1
     opts = "-".join([x for x in spec.get("flags", "")] + [f"c{int(u * (NC - 1))}" for u in cut_u] + ([f"k{kc}"] if cut_u else []) + ([f"b{kb}"] if kb >= 0 else []))
+    JO = [Vector((x, -z, y)) for x, y, z in spec.get("joints") or []]   # (the editor's own joints: at the bottom of the folds)
+    JO = JO if len(JO) == NC * (NS + 1) else None
     hm = bpy.data.meshes.new(f"Wear_{item}__clothhome")   # the particles' places: the grid, its own weights
     hv, hw = [], []
     for c in range(NC):
         for k in range(NS + 1):
             ids = at(c / (NC - 1), vk[k])
-            hv.append(mean(ids, rest_co))
+            hv.append(JO[c * (NS + 1) + k] if JO else mean(ids, rest_co))
             w = {}
             for i in ids:
                 for g in mesh.vertices[i].groups:
@@ -706,7 +719,7 @@ if kind in CLOTH_KINDS:
     home_obj.parent = arm
     home_obj.matrix_parent_inverse = arm.matrix_world.inverted()
 
-    spine = names.get("hips") if kind == "skirt" else names.get("spine2") if names.get("spine2") in arm.data.bones else names.get("spine1")   # (the chains' first bones' parent)
+    spine = names.get("hips") if kind == "skirt" or "l" in spec.get("flags", "") else names.get("spine2") if names.get("spine2") in arm.data.bones else names.get("spine1")   # (the chains' first bones' parent)
     Wi = arm.matrix_world.inverted()
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="EDIT")
@@ -716,7 +729,9 @@ if kind in CLOTH_KINDS:
         parent = eb[spine]
         for k in range(NS):
             b = eb.new(f"Cloth_{c}_{k}")
-            b.head, b.tail = Wi @ mean(at(u, vk[k]), made), Wi @ mean(at(u, vk[k + 1]), made)
+            b.head, b.tail = (Wi @ JO[c * (NS + 1) + k], Wi @ JO[c * (NS + 1) + k + 1]) if JO else (Wi @ mean(at(u, vk[k]), made), Wi @ mean(at(u, vk[k + 1]), made))
+            q = [home_obj.data.vertices[min(max(cc, 0), NC - 1) * (NS + 1) + kk].co for cc, kk in ((c - 1, k), (c + 1, k), (c, k), (c, k + 1))]
+            b.align_roll((Wi.to_3x3() @ (q[1] - q[0]).cross(q[3] - q[2])))   # (its z the cloth's way out: the game presses folds flat along it)
             b.parent = parent
             parent = b
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -737,14 +752,20 @@ if kind in CLOTH_KINDS:
                 return k % len(cut_u) if v <= seam_v else k
             wc = {cc: x for cc, x in wc.items() if panel(cc / (NC - 1)) == panel(u)} or wc
         wk = {0: 1.0} if v <= V0 else bspline2((v - V0) / (1 - V0) * NS - .5, NS)   # (a bone's middle: between its head and the next one's)
-        mesh.vertices[vi].co = made[vi]
-        for g in list(mesh.vertices[vi].groups):
-            obj.vertex_groups[g.group].remove([vi])
+        s = min(1.0, max(0.0, v / V0)) if spec.get("blend") else 1.0   # (a dress, a tabard: from the bodice's own weights at the waist into the chains)
+        s = s * s * (3 - 2 * s)
+        mesh.vertices[vi].co = made[vi] if s >= 1 else mesh.vertices[vi].co.lerp(made[vi], s)
+        if s < 1:
+            for g in mesh.vertices[vi].groups:
+                g.weight *= 1 - s
+        else:
+            for g in list(mesh.vertices[vi].groups):
+                obj.vertex_groups[g.group].remove([vi])
         ws = sorted(((cc, kk, x * y) for cc, x in wc.items() for kk, y in wk.items()), key=lambda t: -t[2])[:8]
         tw = sum(t[2] for t in ws)   # (the strongest: glTF gives the game 8 a vertex)
         for cc, kk, w in ws:
             if w > 1e-4:
-                cloth[(cc, kk)].add([vi], w / tw, "ADD")
+                cloth[(cc, kk)].add([vi], s * w / tw, "ADD")
     bones = sorted(set(bones) | {f"Cloth_{c}_{k}" for c in range(NC) for k in range(NS)})
 
 # an everyday garment's hem on spring bones (job «hem_spring», the editor's tick): below the hip joints it hangs on NC
@@ -754,7 +775,7 @@ if kind in CLOTH_KINDS:
 # of it a quarter of the way down; between two links and two columns by where it is. The skin under the hem is not hidden.
 HEM_KINDS = ("tunic", "vest", "apron")
 hem_top = None
-if kind in HEM_KINDS and job.get("hem_spring"):
+if kind in HEM_KINDS and job.get("hem_spring") and not CHAINED:
     hb_ = arm.data.bones.get(names.get("hips", ""))
     if hb_ is not None:
         HP = arm.matrix_world @ hb_.head_local
@@ -847,6 +868,8 @@ if kind in HEM_KINDS and job.get("hem_spring"):
                 hem_top = zt
                 print("hem springs", len(chains), "chains", flush=True)
 mesh.uv_layers.remove(mesh.uv_layers["pattern"])   # baked in: the game gets the one unwrap
+if "pat" in mesh.attributes:
+    mesh.attributes.remove(mesh.attributes["pat"])
 mod = obj.modifiers.new("Armature", "ARMATURE")
 mod.object = arm
 obj.parent = arm

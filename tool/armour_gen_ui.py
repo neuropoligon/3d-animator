@@ -162,7 +162,7 @@ SHIELDS = ("round", "kite", "heater", "tower", "scutum")
 SHEATHS = ("scabbard", "dagger", "quiver", "quiver_hip")
 CLOTHS = ("cloth_arming", "cloth_fitted", "cloth_shirt", "cloth_aketon", "cloth_gambeson", "cloth_doublet", "cloth_voider", "cloth_vest", "cloth_braies", "cloth_braies_long",
           "cloth_coif")
-TUNICS = ("tunic_shirt", "tunic_short", "tunic_sleeveless", "tunic_long", "tunic_rolled", "tunic_layered", "tunic_dagged",
+TUNICS = ("tunic_shirt", "tunic_short", "tunic_sleeveless", "tunic_long", "tunic_rolled", "tunic_blouse", "tunic_kirtle", "tunic_overskirt", "tunic_bodice", "tunic_layered", "tunic_dagged",
           "tunic_rags", "tunic_wrap", "tunic_ragskirt", "tunic_loincloth")   # (everyday clothes: armour_gen_editor TUNICS...)
 VESTS = ("vest_embroidered", "vest_buttons", "vest_long")
 APRONS = ("apron_smith", "apron_leather", "apron_potter", "apron_waist")
@@ -421,6 +421,27 @@ def decals(folder: Path) -> list:
     return [{"name": f.stem, "path": f.resolve().as_posix(), **({"cut": cut(f.stem).resolve().as_posix()} if f.stem in own and cut(f.stem).exists() else {}),
              "label": f.stem[6:] if f.stem.startswith("digit_") else _t(f"ag.decal_{f.stem}") if f.stem in own else f.stem}
             for f in sorted(folder.glob("*.png"), key=key) if not old(f)]
+
+
+CLOTH_ART = Path(__file__).resolve().parent / "cloth_art"
+
+
+def cloth_art(folder: Path) -> dict:
+    """The borders and the figured cloths of everyday clothes (tool/cloth_art, cloth_decor.js), copied beside the emblems
+    where the page may read them. {borders|cloths: {name: {color, normal, rough, metal, ratio, mean, label}}}"""
+    art = json.loads((CLOTH_ART / "art.json").read_text(encoding="utf-8"))
+    folder.mkdir(parents=True, exist_ok=True)
+    for grp, items in art.items():
+        for name, a in items.items():
+            for key, tail in (("color", ""), ("normal", "_normal"), ("rough", "_rough"), ("metal", "_metal")):
+                src, dst = CLOTH_ART / f"{name}{tail}.jpg", folder / f"{name}{tail}.jpg"
+                if not src.exists():
+                    continue
+                if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+                    shutil.copy2(src, dst)
+                a[key] = dst.resolve().as_posix()
+            a["label"] = _t(f"ag.{'dcb' if grp == 'borders' else 'dcc'}_{name}")
+    return art
 
 
 VENDOR = Path(__file__).resolve().parent / "vendor"
@@ -798,6 +819,9 @@ def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
     # //#GPT: Use the same shoulder envelope in the generated preview and export.
     page = page.replace("/*@@SHOULDER_FIT@@*/", (ROOT / "shoulder_fit.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@TROUSER_PATTERN@@*/", (ROOT / "trouser_pattern.js").read_text(encoding="utf-8"))
+    page = page.replace("/*@@CLOTH@@*/", (ROOT / "cloth_settle.js").read_text(encoding="utf-8"))
+    page = page.replace("/*@@SEWN@@*/", (ROOT / "armour_sewn.js").read_text(encoding="utf-8"))
+    page = page.replace("/*@@DECOR@@*/", i18n.fill((ROOT / "cloth_decor.js").read_text(encoding="utf-8")))
     page = page.replace("/*@@HARNESS@@*/", (ROOT / "armour_harness.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@SETS@@*/", (ROOT / "armour_sets.js").read_text(encoding="utf-8"))
     page = page.replace("/*@@SETMAKER@@*/", i18n.fill((ROOT / "armour_set_maker.js").read_text(encoding="utf-8") + "\n" + (ROOT / "armour_texture.js").read_text(encoding="utf-8")))
@@ -811,6 +835,7 @@ def editor_page(rigged: Path, decals_dir: Path | None = None) -> str:
             "presets": PRESETS, "mat_labels": {k: _t(f"ag.mat_{k}") for k in PRESETS},
             "surface_labels": {k: _t(f"ag.surf_{k}") for k in SURFACES}, "saved": saved(rigged), "worn": worn(rigged),
             "decals": decals(decals_dir) if decals_dir else [], "decals_dir": decals_dir.resolve().as_posix() if decals_dir else "",
+            "cloth_art": cloth_art(decals_dir.parent / "cloth_art") if decals_dir else {"borders": {}, "cloths": {}},
             "materials_dir": (decals_dir.parent / "materials").resolve().as_posix() if decals_dir else "",   # the library's downloads
             "concepts_dir": (decals_dir.parent / "concepts").resolve().as_posix() if decals_dir else "",   # «Texture from a picture»'s pictures
             "fist": LM.fist_hand(rigged), "web": web_assets(), "poses": _poses(rigged), "face": _face_marks(rigged),

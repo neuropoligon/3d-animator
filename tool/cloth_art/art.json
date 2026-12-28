@@ -1,0 +1,46 @@
+{
+ "borders": {
+  "zigzag": {
+   "ratio": 7.616
+  },
+  "lozenge": {
+   "ratio": 6.371
+  },
+  "knot": {
+   "ratio": 6.213
+  },
+  "vine": {
+   "ratio": 5.98
+  },
+  "foliage": {
+   "ratio": 5.417
+  },
+  "signs": {
+   "ratio": 5.58
+  },
+  "braid": {
+   "ratio": 5.305
+  },
+  "jewels": {
+   "ratio": 6.119
+  }
+ },
+ "cloths": {
+  "pomegranate": {
+   "ratio": 0.957,
+   "mean": 0.0451
+  },
+  "damask": {
+   "ratio": 1.02,
+   "mean": 0.0316
+  },
+  "lozenges": {
+   "ratio": 0.977,
+   "mean": 0.0189
+  },
+  "homespun": {
+   "ratio": 0.733,
+   "mean": 0.3603
+  }
+ }
+}
