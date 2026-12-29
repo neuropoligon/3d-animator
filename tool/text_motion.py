@@ -405,7 +405,8 @@ def slug(text: str, most=32) -> str:
 
 
 def library() -> list:
-    """The kept clips: [{name, text, en, loop, inplace, path}]"""
+    """The kept clips: [{name, text, label, en, loop, inplace, path}]; label: the phrase, with the clip's name where
+    several takes of one phrase are kept"""
     out = []
     for f in sorted(CLIPS.glob("*.fbx")) if CLIPS.is_dir() else []:
         try:
@@ -414,6 +415,9 @@ def library() -> list:
             s = {}
         out.append({"name": f.stem, "text": s.get("text") or f.stem, "en": s.get("en") or "", "loop": bool(s.get("loop")),
                     "inplace": bool(s.get("inplace", True)), "path": str(f)})
+    said = [c["text"] for c in out]
+    for c in out:
+        c["label"] = c["text"] if said.count(c["text"]) == 1 or c["text"] == c["name"] else f"{c['text']} ({c['name']})"
     return out
 
 

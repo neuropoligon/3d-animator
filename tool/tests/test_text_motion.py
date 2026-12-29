@@ -135,6 +135,10 @@ class Kept(unittest.TestCase):
             self.assertEqual(TM.on_character(self.glb), ["mashet_rukoy", "mashet_rukoy_2"])
             self.assertEqual([(c["name"], c["text"], c["inplace"]) for c in TM.library()],
                              [("mashet_rukoy", "Машет рукой", False), ("mashet_rukoy_2", "Машет рукой", False)])
+            # two takes of one phrase are told apart by the clip's name
+            self.assertEqual([c["label"] for c in TM.library()], ["Машет рукой (mashet_rukoy)", "Машет рукой (mashet_rukoy_2)"])
+            (TM.CLIPS / "mashet_rukoy_2.json").write_text(json.dumps({"text": "Кланяется"}), encoding="utf-8")
+            self.assertEqual([c["label"] for c in TM.library()], ["Машет рукой", "Кланяется"])
             TM.rebuild(self.cfg, Path("r"), self.glb, [])
         self.assertEqual(TM.on_character(self.glb), [])
         self.assertFalse(self.glb.exists())

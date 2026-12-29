@@ -53,7 +53,7 @@ def mount(app, char, char_task, page_or_note):
                 "book": [{"id": b["id"], "text": b["ru" if ru else "en"], "seconds": b["seconds"], "loop": b["loop"]} for b in TM.BOOK],
                 "draft": d and {k: d.get(k) for k in ("text", "en", "seconds", "loop", "place", "when")} | {
                     "takes": [{"name": t["name"], "seconds": round(t["frames"] / TM.FPS, 1)} for t in d["takes"]]},
-                "kept": [{"name": c["name"], "text": c["text"], "loop": c["loop"], "on": c["name"] in on} for c in TM.library()]}
+                "kept": [{"name": c["name"], "text": c["text"], "label": c["label"], "loop": c["loop"], "on": c["name"] in on} for c in TM.library()]}
 
     @app.post("/api/anim/text/make")
     async def text_make(req: Request):

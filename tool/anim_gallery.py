@@ -146,7 +146,7 @@ _ONCE = ("stop", "turn", "land", "draw", "equip", "disarm", "to ")
 # the clips made by a description (text_motion.py): a group of their own too
 def _by_text():
     import text_motion as TM
-    return [("by_text", "by_text", c["name"], c["text"], c["loop"], [], c["path"]) for c in TM.library()]
+    return [("by_text", "by_text", c["name"], c["label"], c["loop"], [], c["path"]) for c in TM.library()]
 
 
 def _mixamo():

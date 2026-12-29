@@ -128,7 +128,7 @@ def viewer_page(value: str, kind: str, weapon: str = "") -> str:
     said, more = {}, {}
     if kind == "text":   # (these are known by their phrase, not by the file's name)
         import text_motion as TM
-        said = {c["name"]: c["text"] for c in TM.library()}
+        said = {c["name"]: c["label"] for c in TM.library()}
         more = {"travel": True, "replay": True}
     clips = [dict(c, label=("✎ " if marks.get(c.get("name")) == "fixed" else "") + said.get(c["name"], c["name"]),
                   **({"group": _t("anim.by_text")} if kind == "text" else {})) for c in _meta(glb)]

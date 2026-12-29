@@ -14,7 +14,7 @@ interface Draft { text: string; en: string; seconds: number; loop: boolean; plac
 interface State {
   missing: string[]; home: string; translators: string[]; folder: string; longest: number;
   book: { id: string; text: string; seconds: number; loop: boolean }[];
-  draft: Draft | null; kept: { name: string; text: string; loop: boolean; on: boolean }[];
+  draft: Draft | null; kept: { name: string; text: string; label: string; loop: boolean; on: boolean }[];
 }
 const WHO: Record<string, string> = { claude: 'Claude', codex: 'Codex', openrouter: 'OpenRouter' };
 
@@ -31,7 +31,7 @@ export default function TextMotion({ id, rigged, running, playing }: { id: strin
   const [by, setBy] = useLocalStorage<string | null>({ key: 'sf3d.tm_by', defaultValue: null });
   const [showEn, setShowEn] = useState(false);
   const [name, setName] = useState('');
-  const [bin, setBin] = useState<{ name: string; text: string } | null>(null);
+  const [bin, setBin] = useState<{ name: string; label: string } | null>(null);
   const doing = useStore(live, (s) => Object.values(s.tasks).find((x) => x.meta?.char === id && x.meta?.what === 'text_make' && x.status === 'running')?.last);
   const seen = useRef('');   // whose draft the fields were filled from
 
@@ -126,7 +126,7 @@ export default function TextMotion({ id, rigged, running, playing }: { id: strin
       </ScrollArea>
       <Modal opened={!!bin} onClose={() => setBin(null)} title={t('web.tm_bin')} centered>
         <Stack>
-          <Text size="sm">{t('web.tm_bin_ask', bin?.text ?? '')}</Text>
+          <Text size="sm">{t('web.tm_bin_ask', bin?.label ?? '')}</Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setBin(null)}>{t('web.cancel')}</Button>
             <Button color="rust" onClick={() => { post('/api/anim/text/delete', { id, name: bin!.name }); setBin(null); }}>{t('web.tm_bin')}</Button>
