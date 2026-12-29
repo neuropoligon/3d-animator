@@ -115,24 +115,24 @@ export default function CharAnims() {
   const fixedN = (k: string) => Object.keys(fixed[k]?.clips || {}).length;
   const clips = picked ?? opt.clips.map((c) => c.id);
   const head = (
-    <Group className="equip-head" gap="md" wrap="nowrap">
-      <SegmentedControl size="xs" value={mode} onChange={(m) => setMode(m as Mode)} data={[
+    <Group className="equip-head" gap={mode === 'watch' || mode === 'fix' ? 6 : 'md'} wrap="nowrap">   {/* (a narrow window: the lists give way, the words on the buttons stay whole) */}
+      <SegmentedControl size="xs" style={{ flexShrink: 0 }} value={mode} onChange={(m) => setMode(m as Mode)} data={[
         { value: 'watch', label: t('web.anim_watch') }, { value: 'fix', label: t('web.anim_fix') }, { value: 'text', label: t('web.anim_text') }, { value: 'procedural', label: t('web.anim_proc') }, { value: 'mixamo', label: t('web.anim_mixamo') }]} />
       {(mode === 'watch' || mode === 'fix') && <>
-        {!(mode === 'fix' && fixSrc === 'gal') && <Select size="xs" w={170} value={kindNow} onChange={(v) => v && setKind(v)} allowDeselect={false} aria-label={t('web.anim_kind')} data={[
+        {!(mode === 'fix' && fixSrc === 'gal') && <Select size="xs" style={{ flex: '0 1 170px', minWidth: 144 }} value={kindNow} onChange={(v) => v && setKind(v)} allowDeselect={false} aria-label={t('web.anim_kind')} data={[
           { value: 'anim', label: `${t('web.anim_kind_anim')} (${st?.anim?.clips.length ?? 0})`, disabled: !has('anim') },
           { value: 'fbx', label: `${t('web.anim_kind_fbx')} (${st?.fbx?.clips.length ?? 0})`, disabled: !has('fbx') },
           { value: 'text', label: `${t('web.anim_kind_text')} (${st?.text?.clips.length ?? 0})`, disabled: !has('text') }]} />}
-        {mode === 'watch' && <Select size="xs" w={170} comboboxProps={{ width: 260, position: 'bottom-start' }} data={opt.weapons} value={weapon} onChange={setWeapon} allowDeselect={false} aria-label={t('ui.weapons_in_hand_only_for_viewing')} />}
-        {mode === 'fix' && <SegmentedControl size="xs" value={fixSrc} onChange={setFixSrc} data={[
+        {mode === 'watch' && <Select size="xs" style={{ flex: '0 1 170px', minWidth: 74 }} comboboxProps={{ width: 260, position: 'bottom-start' }} data={opt.weapons} value={weapon} onChange={setWeapon} allowDeselect={false} aria-label={t('ui.weapons_in_hand_only_for_viewing')} />}
+        {mode === 'fix' && <SegmentedControl size="xs" style={{ flexShrink: 0 }} value={fixSrc} onChange={setFixSrc} data={[
           { value: 'clips', label: t('web.af_char_clips') }, { value: 'gal', label: t('web.af_gallery'), disabled: !groups.length }]} />}
         {mode === 'fix' && fixSrc === 'gal' && <Select size="xs" w={260} aria-label={t('web.af_gal_pick')} value={galGroup} onChange={setGalGroup} allowDeselect={false}
           data={groups.map((g) => ({ value: g.key, label: `${g.label} (${g.clips})${g.fixed ? ` ✎${g.fixed}` : ''}${g.made ? '' : ' ·'}` }))} />}
         {mode === 'fix' && fixSrc !== 'gal' && kindNow && fixedN(kindNow) > 0 && <Text size="xs" c="dimmed">{t('web.af_fixed', fixedN(kindNow))}</Text>}
         <div style={{ flex: 1 }} />
-        {mode === 'watch' && <Button size="compact-sm" variant="default" disabled={!kindNow} title={t('web.af_edit_tip')}
+        {mode === 'watch' && <Button size="compact-sm" variant="default" style={{ flexShrink: 0 }} disabled={!kindNow} title={t('web.af_edit_tip')}
           onClick={() => { if (playing) setFixClip(playing); setOpenClip(playing || fixClip); setMode('fix'); }}>{t('web.af_edit')}</Button>}
-        {!(mode === 'fix' && fixSrc === 'gal') && <Button size="compact-sm" variant="default" disabled={!kindNow || running} onClick={() => post('/api/anim/check', { id, kind: kindNow })}>{t('cc.button')}</Button>}
+        {!(mode === 'fix' && fixSrc === 'gal') && <Button size="compact-sm" variant="default" style={{ flexShrink: 0 }} disabled={!kindNow || running} onClick={() => post('/api/anim/check', { id, kind: kindNow })}>{t('cc.button')}</Button>}
       </>}
       {mode !== 'watch' && mode !== 'fix' && <Text size="xs" c="dimmed" truncate style={{ flex: 1 }}>{t(mode === 'text' ? 'web.anim_text_about' : mode === 'procedural' ? 'ui.a_set_of_ready_clips_for_a_humanoid' : 'ui.animations_from_mixamo_fbx_without')}</Text>}
     </Group>
