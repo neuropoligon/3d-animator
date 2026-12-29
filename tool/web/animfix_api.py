@@ -37,7 +37,7 @@ def mount(app, allowed, char, tasks=None, Task=None):
             allowed(str(c.clips))
             return c
         v = char(cid)
-        p = AN._files(v).get("anim" if kind == "anim" else "fbx")
+        p = AN._files(v).get(AN.kind_of(kind))
         if not p:
             raise HTTPException(404, _t("cc.none"))
         return Path(allowed(str(p)))
@@ -104,7 +104,7 @@ def mount(app, allowed, char, tasks=None, Task=None):
         src = src_of(cid, kind)
         st = AF.state(src)
         gal = isinstance(src, AF.Clips)
-        data = {"id": cid, "kind": kind if gal else ("anim" if kind == "anim" else "fbx"),
+        data = {"id": cid, "kind": kind if gal else AN.kind_of(kind),
                 "glb": "/file=" + (src.model if gal else src).as_posix(), "clipsGlb": "/file=" + src.clips.as_posix() if gal else None,
                 "clip": clip, "clips": AF.glb_clips(AF._clips(src)), "fix": {n: e["layers"] for n, e in st.items()},
                 "time": {n: e["time"] for n, e in st.items() if e.get("time")},

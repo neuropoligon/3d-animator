@@ -210,9 +210,12 @@ def viewer_html(glb, info, map_rows=None, weapon_set=None):
     clips = []
     for c in info["clips"]:
         s = by_name.get(c["name"], {})
-        clips.append(dict(id=c["name"], label=c.get("label") or c["name"], group=s.get("group", _t("fbx.other")), loop=bool(c.get("loop"))))
+        clips.append(dict(id=c["name"], label=c.get("label") or c["name"], group=s.get("group") or c.get("group") or _t("fbx.other"),
+                          loop=bool(c.get("loop"))))
     clips.sort(key=lambda c: ([g for _, g in GROUPS].index(c["group"]) if c["group"] in [g for _, g in GROUPS] else 99))
+    # travel: the clips walk as they are; replay: a one-off clip plays again instead of going to a stance
+    page = dict(clips=clips, **{k: True for k in ("travel", "replay") if info.get(k)})
     tpl = i18n.fill((ROOT / "viewer_anim.html").read_text(encoding="utf-8"))
     data = base64.b64encode(shrink_glb(glb)).decode()
-    return (tpl.replace("@@DATA@@", json.dumps(dict(clips=clips), ensure_ascii=False)).replace("@@GLB@@", data)
+    return (tpl.replace("@@DATA@@", json.dumps(page, ensure_ascii=False).replace("</", "<\\/")).replace("@@GLB@@", data)
             .replace("@@WEAPONS@@", _weapons_json(weapon_set)))

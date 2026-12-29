@@ -29,7 +29,7 @@ from models import CATEGORY_KEYS, drafts_root, source_work
 GAME_DEFAULT = _P.get("game_dir")   # "" when there is no game project here
 GAME_DIRS = ("assets", "source_assets", "game")   # where the game keeps models (its other folders: code, docs)
 PREFIXED = ("armour_gen", "wear", "creature_rebuild", "creature_clips", "clip_check", "hanim")   # <name>_<what> in these
-EXACT = ("landmark_rig", "creature_view", "hanim")                                               # <name> itself in these
+EXACT = ("landmark_rig", "creature_view", "hanim", "text_motion")                                               # <name> itself in these
 
 
 def _cfg():

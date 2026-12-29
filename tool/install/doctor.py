@@ -169,10 +169,23 @@ def check_t2c():
     return ("ok", exe) if Path(exe).is_file() else ("broken", f"no {exe}")
 
 
+def check_kimodo():
+    root = Path(CFG["kimodo_dir"])
+    if not root.is_dir():
+        return "missing", "optional"
+    import text_motion as TM
+    lack = TM.missing()
+    if lack:
+        return "broken", "missing: " + ", ".join(lack) + " (kimodo-install.ps1)"
+    local = CFG.get("llama_server_exe") and CFG.get("llm_model")
+    return "ok", "local translator" if local else "no local translator: phrases in English"
+
+
 CHECKS = [("base_env", check_base_env), ("base_page", check_base_page), ("base_weights", check_base_weights),
           ("blender", check_blender), ("godot", check_godot), ("git_bash", check_git_bash),
           ("hunyuan", check_hunyuan), ("trellis", check_trellis), ("unirig", check_unirig),
-          ("facemark", check_facemark), ("pixal3d", check_pixal3d), ("direct3d", check_direct3d), ("t2c", check_t2c)]
+          ("facemark", check_facemark), ("kimodo", check_kimodo),
+          ("pixal3d", check_pixal3d), ("direct3d", check_direct3d), ("t2c", check_t2c)]
 
 
 def main() -> int:

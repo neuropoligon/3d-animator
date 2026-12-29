@@ -540,10 +540,11 @@ def eyes_off(cfg, d: Path, name: str, rigged: Path | None = None):
 
 
 def animated_models(rigged: Path) -> list:
-    """a character's models with clips made from its skeleton's model (hanim / Mixamo FBX): <stem>_anim.glb, _fbx.glb"""
+    """a character's models with clips made from its skeleton's model (hanim / Mixamo FBX / by
+    description): <stem>_anim.glb, _fbx.glb, _text.glb"""
     rigged = Path(rigged)
     st = rigged.stem.replace("_landmarks_rigged", "").replace("_rigged", "")
-    return [p for p in (rigged.parent / f"{st}_anim.glb", rigged.parent / f"{st}_fbx.glb") if p.exists()]
+    return [p for k in ("anim", "fbx", "text") if (p := rigged.parent / f"{st}_{k}.glb").exists()]
 
 
 def swap_body(cfg, rigged: Path):

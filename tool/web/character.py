@@ -41,7 +41,7 @@ def overview(value: str) -> dict | None:
             break
     speech, worn = UI._char_counts(f)
     clips = {}
-    for suffix, key in (("_anim.glb", "procedural"), ("_fbx.glb", "mixamo")):
+    for suffix, key in (("_anim.glb", "procedural"), ("_fbx.glb", "mixamo"), ("_text.glb", "text")):
         p = d / f"{f['name']}{suffix}"
         if p.exists():
             n = None

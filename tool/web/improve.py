@@ -105,7 +105,7 @@ def _released_state(cfg, d: Path, stem: str) -> dict:
     rigs = _rigs(d, stem)
     rig = rigs[0] if rigs else None
     changed = bak.exists() and not _same(bak, glb)
-    clips = [x.name for x in (d / f"{stem}_fbx.glb", d / f"{stem}_anim.glb") if x.exists()]
+    clips = [x.name for x in (d / f"{stem}_fbx.glb", d / f"{stem}_anim.glb", d / f"{stem}_text.glb") if x.exists()]
     worn = sum(1 for k in ("armor", "clothes", "weapons") if (d / k).is_dir() for x in (d / k).glob("*.glb") if not x.name.endswith(".src.glb"))
     return {"dir": d.as_posix(), "glb": glb.as_posix(), "backup": bak.as_posix() if bak.exists() else None, "changed": changed,
             "rigged": rig.as_posix() if rig else None, "rig_kind": ("landmark" if rig and rig.name.endswith("_landmarks_rigged.glb") else "auto") if rig else None,
@@ -386,7 +386,7 @@ def _rt_work(cfg, c: str, stem: str) -> Path:
 def _rt_targets(cfg, d: Path, c: str, stem: str) -> list:
     """the files the kept colour goes into: the model, the base Improve starts from, its rigged copies and clips
     (retexture.keep() skips any with another unwrap)"""
-    names = [f"{stem}.glb", f"{stem}_landmarks_rigged.glb", f"{stem}_rigged.glb", f"{stem}_anim.glb", f"{stem}_fbx.glb"]
+    names = [f"{stem}.glb", f"{stem}_landmarks_rigged.glb", f"{stem}_rigged.glb", f"{stem}_anim.glb", f"{stem}_fbx.glb", f"{stem}_text.glb"]
     return [str(d / n) for n in names if (d / n).exists()] + \
         [str(p) for p in [MI.improve_dir(cfg, c, stem) / "before.glb"] if p.exists()]
 

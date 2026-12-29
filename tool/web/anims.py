@@ -13,11 +13,18 @@ from i18n import t as _t
 from pages import inject
 
 
+KINDS = ("anim", "fbx", "text")   # the character's own procedural clips, Mixamo's, the ones made by a description
+
+
+def kind_of(kind: str) -> str:
+    return kind if kind in KINDS else "fbx"
+
+
 def _files(value: str) -> dict:
-    """The character's clip files: {"anim": path | None, "fbx": path | None} (beside its skeleton's model)."""
+    """The character's clip files: {kind: path | None} (beside its skeleton's model)."""
     src = UI._rigged_path(value)
     out = {}
-    for kind in ("anim", "fbx"):
+    for kind in KINDS:
         p = UI._clips_file(src, kind) if src else None
         out[kind] = p if p and p.exists() else None
     return out
@@ -118,12 +125,18 @@ def viewer_page(value: str, kind: str, weapon: str = "") -> str:
     if not glb:
         raise ValueError(_t("cc.none"))
     shown, marks = AF.viewed(glb)
-    clips = [dict(c, label=("✎ " + c["name"]) if marks.get(c.get("name")) == "fixed" else c["name"]) for c in _meta(glb)]
+    said, more = {}, {}
+    if kind == "text":   # (these are known by their phrase, not by the file's name)
+        import text_motion as TM
+        said = {c["name"]: c["text"] for c in TM.library()}
+        more = {"travel": True, "replay": True}
+    clips = [dict(c, label=("✎ " if marks.get(c.get("name")) == "fixed" else "") + said.get(c["name"], c["name"]),
+                  **({"group": _t("anim.by_text")} if kind == "text" else {})) for c in _meta(glb)]
     loops = {m["name"]: bool(m.get("loop")) for m in AF._fixed_meta(glb)}
     clips += [{"name": n, "label": "✎ " + n, "loop": loops.get(n.removesuffix("_loop"), n.endswith("_loop"))}
               for n, k in marks.items() if k == "added"]
     rows = FA.table_rows(Path(UI._fbx_dir())) if kind == "fbx" and Path(UI._fbx_dir()).exists() else None
-    return inject(FA.viewer_html(shown, {"clips": clips}, rows, weapon if weapon in FA.WEAPON_SETS else _t("fbx.none")))
+    return inject(FA.viewer_html(shown, {"clips": clips, **more}, rows, weapon if weapon in FA.WEAPON_SETS else _t("fbx.none")))
 
 
 def freemocap_list(extra: str = "") -> dict:

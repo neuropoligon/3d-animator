@@ -25,7 +25,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:   # run as a script wit
 import sf3d_paths as _P  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
-KINDS = ("anim", "fbx")
+KINDS = ("anim", "fbx", "text")
 KINDS_L = ("bone", "ik", "floor", "lock", "grip", "fingers", "seam", "ground")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

@@ -9,9 +9,10 @@ A clip may also come from a GLB with many clips: {"<any key>": {"name": ..., "gl
 Mesh2Motion), without it the GLB uses the character's own names (another SF3D export of the same rig).
 Each bone of the target points the way the FBX bone points (two-vector: its direction and roll), so the FBX file may
 use another bone orientation, scale or axis convention (Mixamo FBX is in centimetres, Y-up, rotated) and another rest
-pose of the limbs (a T-pose onto an A-pose). The neck and the collarbones (option delta=Neck,Shoulder: bone name
-endings) and the bones without a driven child (the head) get the FBX bone's *world-space* rotation change from its rest
-instead: their rest shape is the character's anatomy, not a pose. Hips translation is scaled by the ratio of the hips heights.
+pose of the limbs (a T-pose onto an A-pose). The neck, the collarbones, the feet and the toes (option delta=Neck,...:
+bone name endings) and the bones without a driven child (the head) get the FBX bone's *world-space* rotation change from
+its rest instead: their rest shape is the character's anatomy, not a pose. Hips translation is scaled by the ratio of the
+hips heights over straight legs (option legs=0: over the legs as they are at rest).
 A clip with "mirror": true is the mirror image of the FBX (a left strafe becomes a right strafe): every bone takes the reflected motion of its
 left/right partner, reflected across the sagittal plane of the FBX skeleton.
 Exports a GLB with one NLA track per clip. Prints RETARGET_ lines.
@@ -33,8 +34,10 @@ FPS = 30
 CLAVICLE_KEEP = float(opt.get("clavicle", "0.3"))   # the share of a Mesh2Motion collarbone's own turn kept
 # bones that take the source's turn from its rest, not its direction: their shape is the character's own. A neck leaning
 # forward 55° at rest aimed as Mixamo's upright one was stretched (the head 3 cm up and 5 cm back), collarbones 10° down
-# at rest aimed as Mixamo's 18° sank the shoulders: in Mixamo's idles the head stood 5 % of the height higher over them
-DELTA = tuple(x for x in opt.get("delta", "Neck,Shoulder").split(",") if x)
+# at rest aimed as Mixamo's 18° sank the shoulders: in Mixamo's idles the head stood 5 % of the height higher over them.
+# A foot too: the way from the ankle to the ball is steep on a high ankle and flat on a low one, the sole is flat on both -
+# aimed as Mixamo's, a low-ankled goblin's toes went 2-3 % of its height into the floor
+DELTA = tuple(x for x in opt.get("delta", "Neck,Shoulder,Foot,ToeBase").split(",") if x)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.scene.render.fps = FPS
@@ -62,6 +65,23 @@ for b in gob.data.bones:
 M = {b.name: b.matrix_local.to_3x3().normalized() for b in gob.data.bones}
 HIPS = next(b.name for b in gob.data.bones if b.name.endswith("Hips"))
 hips_h = (gob.matrix_world @ gob.data.bones[HIPS].head_local).z
+
+
+def standing(head, name):
+    """the hips' height over straight legs: a character resting on bent knees stands higher when a clip straightens them
+    (by the hips' height at rest its feet went 3 % of its height into the floor). head: bone name -> its head at rest"""
+    legs = []
+    for s in ("Left", "Right"):
+        try:
+            hip, knee, ankle = (head(name(x)) for x in (s + "UpLeg", s + "Leg", s + "Foot"))
+        except KeyError:
+            continue
+        legs.append(head(name("Hips")).z - hip.z + (hip - knee).length + (knee - ankle).length + ankle.z)
+    return sum(legs) / len(legs) if legs else head(name("Hips")).z
+
+
+STRAIGHT = opt.get("legs", "1") != "0"
+hips_s = standing(lambda n: gob.matrix_world @ gob.data.bones[n].head_local, lambda n: HIPS[:-len("Hips")] + n) if STRAIGHT else hips_h
 
 
 PREFER = ["Spine", "Spine1", "Spine2", "Neck", "Head", "HeadTop_End", "Arm", "ForeArm", "Hand", "Middle1", "Leg", "Foot",
@@ -164,7 +184,8 @@ for stem, spec in CLIPS.items():
     missing = [b.name for b in order if tr(b.name) not in names_f]
     rest_f = {b.name: Wf @ b.matrix_local.to_3x3().normalized() for b in af.data.bones}
     hips_f = (Wf @ af.data.bones[tr(HIPS)].head_local).z      # armature-local units: the importer also scales the object
-    k = hips_h / hips_f if abs(hips_f) > 1e-6 else 1.0
+    up_f = standing(lambda n: Wf @ af.data.bones[n].head_local, lambda n: tr(PREFIX + n)) if STRAIGHT else hips_f
+    k = hips_s / up_f if abs(up_f) > 1e-6 else 1.0
     rest_head_f = Wf @ af.data.bones[tr(HIPS)].head_local
     if not done:             # how well do the two rest poses agree? (world positions of the bone heads, scaled)
         err = 0.0
@@ -279,6 +300,7 @@ for stem, spec in CLIPS.items():
             retarget_arm_lever.solve(link, tot, M, fq)
         pf_h = af.pose.bones[tr(HIPS)]
         delta = rv((Wf @ pf_h.head) - rest_head_f) * k
+        delta.z += hips_f * k - hips_h   # (its height over the floor is the source's, scaled: not a move from the rest's)
         if spec.get("inplace", True):
             if first_delta is None:
                 first_delta = Vector(delta)

@@ -316,6 +316,16 @@ scn.frame_start, scn.frame_end = 1, F
 for fc in (act.fcurves if hasattr(act, "fcurves") else []):
     for kp in fc.keyframe_points:
         kp.interpolation = "LINEAR"
+# frame 0 = the T-pose, and the export standing on it: Blender's FBX writes an armature's rest from its pose in the current
+# frame - the clip's first frame, arms down, had been the rest, and the retarget measured every turn from it
+for nm, _ in TREE:
+    pb = arm.pose.bones[P + nm]
+    pb.rotation_quaternion = (1, 0, 0, 0)
+    pb.keyframe_insert("rotation_quaternion", frame=0)
+pb = arm.pose.bones[P + "Hips"]
+pb.location = (0, 0, 0)
+pb.keyframe_insert("location", frame=0)
+scn.frame_set(0)
 
 bpy.ops.object.select_all(action="DESELECT")
 arm.select_set(True)

@@ -33,11 +33,11 @@ $lang = if ($Lang) { $Lang } else { Get-P3Setting 'lang' }
 if ($lang -notin @('ru', 'en')) { $lang = if ((Get-Culture).TwoLetterISOLanguageName -eq 'ru') { 'ru' } else { 'en' } }
 $S = @{
     ui = $lang; lang = $lang; page = 0; deps = ''; blender = ''; godot = ''; token = ''; redo = $false
-    comps = [ordered] @{ base = $true; facemark = $true; hunyuan = $true; trellis = $true; unirig = $true; t2c = $false; pixal3d = $false; direct3d = $false }
+    comps = [ordered] @{ base = $true; facemark = $true; hunyuan = $true; trellis = $true; unirig = $true; kimodo = $false; t2c = $false; pixal3d = $false; direct3d = $false }
     checks = @(); doctor = $null; installDone = $false; tokenInfo = ''
 }
 $COMP = [ordered] @{   # GB, minutes
-    base = @(16, 35); facemark = @(1, 3); hunyuan = @(28, 60); trellis = @(12, 40); unirig = @(12, 25)
+    base = @(16, 35); facemark = @(1, 3); hunyuan = @(28, 60); trellis = @(12, 40); unirig = @(12, 25); kimodo = @(14, 30)
     t2c = @(6, 30); pixal3d = @(66, 150); direct3d = @(22, 60)   # (measured on a clean install, 2026-12-09: README «Disk space»)
 }
 
@@ -261,6 +261,7 @@ function Test-Installed([string] $c) {
         'hunyuan' { Test-Path $P.HunyuanPy }
         'trellis' { Test-Path (Join-Path $P.TrellisRoot 'trellis-cli.exe') }
         'unirig' { Test-Path (Join-Path $P.UnirigEnv 'python.exe') }
+        'kimodo' { Test-Path (Join-Path $P.Deps 'kimodo\kimodo.cpp-windows\Llama-3-Kimodo-Q8_0.gguf') }
         't2c' { [bool] (Get-P3Setting 't2c_exe') }
         'pixal3d' { [bool] (Get-P3Setting 'pixal3d_root') }
         'direct3d' { [bool] (Get-P3Setting 'direct3d_distro') }
@@ -334,6 +335,7 @@ function Get-Steps {
         @('trellis', 'tr_build', 's_tr_build', "$ps `"$r\trellis2-install.ps1`""),
         @('trellis', 'tr_w', 's_tr_w', "$ps `"$r\trellis2-weights.ps1`" -Cascade"),
         @('unirig', 'unirig', 's_unirig', "$ps `"$r\unirig-install.ps1`""),
+        @('kimodo', 'kimodo', 's_kimodo', "$ps `"$r\kimodo-install.ps1`""),
         @('t2c', 't2c', 's_t2c', "$ps `"$r\trellis2c-install.ps1`" -Token `"$tok`""),
         @('pixal3d', 'wsl_prep', 's_wsl_prep', "$ps `"$r\tool\install\wsl-prep.ps1`""),
         @('pixal3d', 'p3_env', 's_p3_env', "$ps `"$r\pixal3d-install.ps1`" -Root `"$wsl`""),

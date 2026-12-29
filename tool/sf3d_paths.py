@@ -132,6 +132,27 @@ def find_node() -> str:
     return _first(cands)
 
 
+def _llama_roots() -> list[Path]:
+    d = deps_root()
+    return [d / "llama.cpp", d / "local_ai"] + [x / "local_ai" for x in _drives()]
+
+
+@lru_cache(maxsize=None)
+def find_llama() -> str:
+    """llama.cpp's server, for a small language model on the processor (text_motion.py: the phrases)"""
+    return _first([shutil.which("llama-server")]) or _newest([(r, p) for r in _llama_roots() for p in ("llama-server.exe", "llama*/llama-server.exe")])
+
+
+@lru_cache(maxsize=None)
+def find_llm() -> str:
+    """A small instruction model for it (GGUF): the best of the known ones that is here"""
+    for pat in ("gemma-4*it*.gguf", "gemma*it*.gguf", "Qwen3.5-4B*.gguf", "Qwen3*4B*.gguf", "Qwen3.5-2B*.gguf"):
+        got = _newest([(r / "models", f"{x}{pat}") for r in _llama_roots() for x in ("", "*/")])
+        if got:
+            return got
+    return ""
+
+
 def _found(cfg: dict, key: str, finder) -> str:
     v = (cfg.get(key) or "").strip()
     if v and Path(v).is_file():
@@ -163,6 +184,7 @@ def defaults(cfg: dict) -> dict:
         "facemark_model": str(d / "models" / "mediapipe" / "face_landmarker.task"),
         "freemocap_python": str(d / "envs" / "freemocap" / "python.exe"),
         "freemocap_dir": str(d / "freemocap"),
+        "kimodo_dir": str(d / "kimodo" / "kimodo.cpp-windows"),
         "app_profile": str(d / "app-profile"),
         "game_dir": str(game) if game.is_dir() else "",
     }
@@ -179,6 +201,8 @@ def fill(cfg: dict) -> dict:
     out["git_bash"] = _found(cfg, "git_bash", find_git_bash)
     out["f3d_exe"] = _found(cfg, "f3d_exe", find_f3d)
     out["node_exe"] = _found(cfg, "node_exe", find_node)
+    out["llama_server_exe"] = _found(cfg, "llama_server_exe", find_llama)
+    out["llm_model"] = _found(cfg, "llm_model", find_llm)
     return out
 
 

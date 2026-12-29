@@ -143,6 +143,12 @@ _LOOPS = ("idle", "walk", "walking", "run", "running", "strafe", "loop", "breath
 _ONCE = ("stop", "turn", "land", "draw", "equip", "disarm", "to ")
 
 
+# the clips made by a description (text_motion.py): a group of their own too
+def _by_text():
+    import text_motion as TM
+    return [("by_text", "by_text", c["name"], c["text"], c["loop"], [], c["path"]) for c in TM.library()]
+
+
 def _mixamo():
     """[(group, source, clip, label, loop, weapons, fbx path)] of the packs found"""
     out = []
@@ -168,7 +174,7 @@ def all_clips():
     replaces left out"""
     mx = _mixamo()
     gone = {REPLACES[p] for p in REPLACES if any(c[1] == "mixamo_" + p for c in mx)}
-    return [(*c, None) for c in CLIPS if c[1] not in gone] + mx
+    return [(*c, None) for c in CLIPS if c[1] not in gone] + mx + _by_text()
 
 
 def _key(group, source, clip):   # the clip's name in the GLB and the page: unique, ASCII
@@ -208,10 +214,16 @@ def _srcs(cfg, rigged, work, clips, log, make=True):
 
 def _spec(clips, srcs):
     spec = {}
+    inplace = {}
+    if any(c[1] == "by_text" for c in clips):
+        import text_motion as TM
+        inplace = {c["name"]: c["inplace"] for c in TM.library()}
     for group, source, clip, label, loop, weapons, fbx in clips:
         k = _key(group, source, clip)
         # (a recording's clip made again under its name: its time in the spec, so the block is made again)
         mocap = {"ground": "mocap", "stamp": int(Path(fbx).stat().st_mtime)} if source == "freemocap" else {}
+        if source == "by_text":   # (these may travel: as they were made)
+            mocap = {"inplace": inplace[clip], "stamp": int(Path(fbx).stat().st_mtime)}
         spec[k] = ({"name": k, "loop": loop, "fbx": fbx, **mocap} if fbx else
                    {"name": k, "loop": loop, "glb": srcs[source], "action": clip, **({"bones": "ue"} if source in SRC else {})})
     return json.dumps(spec, ensure_ascii=False, indent=1)
@@ -259,10 +271,10 @@ def blocks(cfg, rigged):
     rigged = Path(rigged)
     work = _work(cfg, _name(rigged))
     clips = all_clips()
-    srcs = _srcs(cfg, rigged, work, clips, print, make=False)
     out = []
     for g, cl in _groups(clips).items():
         glb = work / "blocks" / f"{g}.glb"
+        srcs = _srcs(cfg, rigged, work, cl, print, make=False)   # (its own sources: another block's may not be made yet)
         ready = (_fresh(glb, glb.with_suffix(".map.json"), _spec(cl, srcs), rigged, srcs)
                  and Path(str(glb) + ".done").exists())
         out.append(dict(key=g, label=_t("anim." + g), weapons=sorted({w for c in cl for w in c[5]}),

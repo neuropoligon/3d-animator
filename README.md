@@ -13,7 +13,7 @@ Pictures in, game-ready 3D for Godot 4 out: models, skeletons, animations, armou
 | Section | What you get |
 |---|---|
 | **Models** | A picture or 1–4 views → a GLB with real scale, collision and an icon (SF3D, Hunyuan3D-2, TRELLIS.2, Pixal3D). Check it, bring it closer to its pictures, release it. For a character the app can order a clean drawing from Codex or OpenRouter by itself, the face apart and large; you look at it, press a button, and its colouring goes onto the model and its ready skeleton. Fingers fused into a «mitten» are built anew: a clean mesh with joints and nails, their own texture in the hand's skin colour - no AI picture. Optional: **shape detail** (Direct3D-V3: rivets, mail, muscles, wood grain into the normal map at the same face count) and **new colour for a finished model**, rigged ones too (trellis2.c, a choice of variants; the skeleton, weights and clips stay). Mechanisms: 15 working units by seed (gears, chain, pistons, rotors, a gun's recoil, an energy core) with their own bones and clips |
-| **Character** | A skeleton by landmarks or by UniRig, a face (mouth, eyelids, lip sync), hair, 12 own clips in the character's manner, Mixamo clips, a clip editor with fix layers (bones, IK of hands and feet; the character's weapons shown in its hands and on the «before» ghost), the shape by brushes (a nose, bumps, a finger's length), the Godot fitting room |
+| **Character** | A skeleton by landmarks or by UniRig, a face (mouth, eyelids, lip sync), hair, 12 own clips in the character's manner, Mixamo clips, movements by description («a drunk person staggers» → several takes to choose from), a clip editor with fix layers (bones, IK of hands and feet; the character's weapons shown in its hands and on the «before» ghost), the shape by brushes (a nose, bumps, a finger's length), the Godot fitting room |
 | **Equipment** | Armour, clothes, helmets, gloves, boots and belt items built on the character's own skin with sliders, or a ready GLB fitted on; whole sets (eleven styles: mail, plate, leather, techno and more) made by one button; then scratches, stains, emblems and drawn textures over the whole set or one piece; a check in motion |
 | **Improve equipment** | Load a Tripo GLB or a character item. Compare, then save it beside the source model or in its place. Static and rigged items support reduction, UV unwrapping and repainting from PNG or Codex. The assistant photographs the piece from every side and has Codex or an OpenRouter model draw a clean reference; you look at it and press a button, and the model is carved by it. It also takes your own words and drawings (Claude, Codex or OpenRouter). [Guide](docs/armor_finish.md#english) |
 | **Creatures** | Skeletons by template (quadruped, dragon with wings, bird, snake, many legs: spiders, scorpions, beetles, centipedes), gaits, colour variants, eyes: plain or magic (glowing spheres in the sockets, pulsing in Godot). Robots: drone and turret templates, a mechanical rig (rigid plates cut along the model's grooves, a ball / hinge / sleeve in each joint or a narrow flexible band; the same for humanoid robots in Character → Skeleton), units put on their bones |
@@ -27,7 +27,7 @@ One task queue for the GPU, undo and redo everywhere, deleting into the Recycle 
 ## Requirements
 
 - Windows 10/11 x64, an NVIDIA GPU with 8 GB VRAM, 32 GB RAM, the internet.
-- Free disk: **about 80 GB** for the recommended set, **up to about 170 GB** with every optional engine (see [Disk space](#disk-space)).
+- Free disk: **about 80 GB** for the recommended set, **up to about 185 GB** with every optional engine (see [Disk space](#disk-space)).
 - A Hugging Face account: the SF3D weights are gated.
 - Everything else (Git, Miniconda, Node.js, VS 2022 Build Tools, Blender 5.2, Godot 4.7) the installer finds or installs through winget. No CUDA Toolkit in Windows: the CUDA compiler goes into the environments from conda.
 - Optional: Codex CLI (a ChatGPT subscription) or an OpenRouter key for the reference pictures.
@@ -46,10 +46,11 @@ What the whole app takes with every download: the programs, the Python environme
 | **UniRig**: environment 6 GB, weights 5.4 GB (downloaded on the first rig) | **~12 GB** | the engines' folder |
 | Installation caches (pip, conda packages) | ~5 GB | the engines' folder; `pip-cache` and `pkgs` may be deleted afterwards |
 | **The recommended set** (what install.bat ticks by default) | **~69 GB + 10 GB of programs ≈ 80 GB** | |
+| *Optional:* Kimodo (movements by description): build, weights 8.7 GB, the phrases' translator 5 GB | ~14 GB | the engines' folder |
 | *Optional:* trellis2.c (new colour for a finished model): build, TRELLIS.2-4B texturing weights, DINOv3 | ~6 GB | the engines' folder |
 | *Optional:* Direct3D-V3 (shape detail, WSL) | ~20 GB | its own WSL disk in the engines' folder |
 | *Optional:* Pixal3D (WSL): environment 12 GB, weights 19 GB (36 GB while they download), its own Linux disk 35 GB (3× faster start, may be skipped) | 31–66 GB | the engines' folder; Ubuntu itself (~3 GB) on C: |
-| **Everything** | **≈ 170 GB** | |
+| **Everything** | **≈ 185 GB** | |
 
 On top of that: the models you make and the app's working files (`export`, `work`, the engines' `tmp`) grow with use, from a few GB to tens of GB.
 
@@ -63,7 +64,7 @@ On top of that: the models you make and the app's working files (`export`, `work
 2. Double-click **`install.bat`**. It is a wizard:
    - **checks the computer** (Windows, the NVIDIA card and driver, memory) and installs the missing programs with winget;
    - asks for **the engines' folder** (Python environments, model weights, caches: a big disk, no spaces in the path) and the language;
-   - lets you **pick the components** with their size and time (the base, Hunyuan3D-2, TRELLIS.2, UniRig, face points; Pixal3D, Direct3D-V3, trellis2.c are optional);
+   - lets you **pick the components** with their size and time (the base, Hunyuan3D-2, TRELLIS.2, UniRig, face points; Kimodo, Pixal3D, Direct3D-V3, trellis2.c are optional);
    - asks for a **Hugging Face token** and checks the account's access to the gated weights;
    - **installs** step by step with a log per step, the package versions pinned to the tested ones (`tool/install/locks`), the native parts built for your card;
    - **checks** at the end what works.
@@ -93,6 +94,7 @@ downloaded separately and each keeps its own licence: check them before any comm
 - Stable Fast 3D: Stability AI Community License (free under USD 1M annual revenue).
 - Hunyuan3D-2: Tencent Hunyuan 3D 2.0 Community License, **not licensed in the EU, the UK and South Korea**.
 - TRELLIS.2, trellis.cpp, trellis2.c, Pixal3D, Direct3D-V3, UniRig: MIT. DINOv3 (used by TRELLIS.2, trellis2.c, Pixal3D and Direct3D-V3): Meta's DINOv3 License.
+- Kimodo: NVIDIA Open Model License (commercial use allowed), its text encoder on Meta Llama 3 (Meta Llama 3 Community License).
 - Robust Weight Transfer (`tool/vendor/rwt`): GPL-3.0.
 
 Details and links: [Third-party licences](docs/GUIDE.md#third-party-licences).

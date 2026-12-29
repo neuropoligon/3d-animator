@@ -1,0 +1,11 @@
+[
+ {"id": "limp", "ru": "Раненый хромает, держась за живот", "en": "Wounded, limping", "prompt": "An injured person limps forward slowly, dragging one leg and holding their stomach with one hand.", "seconds": 5, "loop": true},
+ {"id": "drunk", "ru": "Пьяный шатается и чуть не падает", "en": "Drunk, staggering", "prompt": "A drunk person staggers forward, swaying from side to side and almost losing balance.", "seconds": 5, "loop": false},
+ {"id": "sneak", "ru": "Крадётся, пригнувшись, и озирается", "en": "Sneaking in a crouch", "prompt": "A person sneaks forward stealthily in a low crouch, looking around carefully.", "seconds": 4, "loop": true},
+ {"id": "scared", "ru": "Испугался и отшатнулся, закрываясь руками", "en": "Scared, flinching back", "prompt": "A scared person suddenly flinches and stumbles backward, raising both arms to protect their face.", "seconds": 2.5, "loop": false},
+ {"id": "talk", "ru": "Стоит и рассказывает, размахивая руками", "en": "Talking with gestures", "prompt": "A person stands and talks to someone, explaining something with lively gestures of both hands.", "seconds": 5, "loop": false},
+ {"id": "pickup", "ru": "Поднимает предмет с земли", "en": "Picking something up", "prompt": "A person bends down, picks up a small object from the ground with the right hand and stands back up.", "seconds": 4, "loop": false},
+ {"id": "dodge", "ru": "Отскакивает назад, уклоняясь от удара", "en": "Dodging back", "prompt": "A person in a fighting stance quickly dodges backward to avoid an attack, then returns to the stance.", "seconds": 2, "loop": false},
+ {"id": "punch", "ru": "Бьёт кулаком справа", "en": "A right hook", "prompt": "A person steps forward and throws a strong right hook punch, then recovers to a fighting stance.", "seconds": 2, "loop": false},
+ {"id": "chop", "ru": "Бьёт мечом сверху", "en": "An overhead sword chop", "prompt": "A person raises both arms overhead and performs a powerful two-handed downward sword chop, stepping forward.", "seconds": 2, "loop": false}
+]

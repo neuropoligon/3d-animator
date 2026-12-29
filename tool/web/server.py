@@ -1129,7 +1129,7 @@ async def anim_procedural(req: Request):
 async def anim_check(req: Request):
     p = await req.json()
     v = _char(p.get("id") or "")
-    kind = "fbx" if p.get("kind") == "fbx" else "anim"
+    kind = p.get("kind") if p.get("kind") in AN.KINDS else "anim"
     return _char_task("web.task_clipcheck", v, AN.check_task(v, kind), "clipcheck")
 
 
@@ -1195,10 +1195,14 @@ async def anim_freemocap(req: Request):
                                                                   p.get("smooth")), "freemocap")
 
 
+import text_motion_api  # noqa: E402  (clips made by a description)
+text_motion_api.mount(app, _char, _char_task, _page_or_note)
+
+
 @app.get("/editor/clips")
 def editor_clips(id: str, kind: str = "fbx", weapon: str = ""):
     v = _char(id)
-    return _page_or_note(lambda: AN.viewer_page(v, "anim" if kind == "anim" else "fbx", weapon))
+    return _page_or_note(lambda: AN.viewer_page(v, AN.kind_of(kind), weapon))
 
 
 # ------------------------------------------------------------------ «Creatures»

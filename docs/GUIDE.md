@@ -42,6 +42,7 @@ It glues several open-source models together (Stable Fast 3D, Hunyuan3D-2, TRELL
 | Character → Looks | Hairstyles, beards, brows and lashes; hair strands and hems can swing on spring bones in Godot | Blender + Godot |
 | Character → Animations: own clips | 12 procedural clips for any rigged humanoid (idle, walk, run, jump, attacks, cast, block, hit, death…), in a manner of the character's own (heavy, armoured, robed, light, swagger, limping, undead or one chosen by a seed) and with a death of choice (on the back, face down, to a side, to the knees). The clips stand on the ground: no foot goes into the floor or slides (measured on 16 clips: into the floor from 182 mm to 4 mm, sliding from 34 % of the height to 6 %) | Blender |
 | Character → Animations: Mixamo (FBX) | Retarget Mixamo FBX clips (without skin) onto your rig, in-place option, three.js viewer | Blender |
+| Character → Animations: by description | A phrase → several takes of a movement → the chosen one on your rig, looped when needed | Kimodo + Blender |
 | Character → Animations: clip from FreeMoCap | Your own motion recorded with webcams (FreeMoCap, a separate program) → a clip with a Mixamo skeleton → retargeted onto your rig; the feet put on the floor as in the own clips | FreeMoCap + Blender |
 | Character → Weights, To the game | The armpits' weight repair; the Godot fitting room with every piece and clip of the character | Robust Weight Transfer + Godot |
 | Equipment → Catalog | Every piece as a tile by blocks (armour, clothes, everyday clothes, weapons, sheaths), a figure lights where it goes, the pieces made on top | – |
@@ -395,6 +396,18 @@ The same viewer is in «Character → Skeleton → Bones and weights (any skelet
 - **Feet:** such an FBX goes onto the skeleton by the same retarget as Mixamo's, and then its feet are put on the floor as in the own procedural clips (`tool/anim_ground.py`, shared with them): the whole clip is lowered or raised so its standing feet are on the character's floor (the actor has other legs), a standing foot stays in place with its sole flat (two-bone IK of the thigh and the shin), a swinging foot does not go into the floor. Gaps of 1-2 frames of noise do not break a stance.
 - **In the Godot fitting room** all such clips are the block «Own recordings (FreeMoCap)» of any character.
 
+### Movements by description (Kimodo)
+
+«Character → Animations → By description»: write a phrase («A wounded person limps forward, holding their stomach»), the app makes several takes, you watch them on your character and keep the best. The movement comes from [Kimodo](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), NVIDIA's network trained on 700 hours of recorded people; everything runs on your graphics card (about 3 GB of its memory).
+
+- **The phrase:** English or any other language. The model reads English only, so another language is translated by a small language model on the processor (without it: Claude, Codex or OpenRouter, when connected). The result is under «The model's own prompt, in English» and can be edited there. One or two actions and a manner work well: drunk, wounded, sneaking, startled.
+- **Takes:** a phrase's first run takes about a minute, every further take 6-11 seconds. «More takes» adds new ones and keeps the old.
+- **Make it a loop:** for walking, standing, talking. The app finds two alike frames, cuts the piece between them, joins its end to its start and removes the travel over the ground.
+- **Add to the character:** the clip gets a name and appears in «Watch the clips → By description», in «Edit», in the gallery and in the Godot fitting room (block «By description»). Kept movements are shared: a tick in «Kept movements» puts a clip on another character or takes it off.
+- **Limits:** the fingers do not move, the model does not know about things in the hands, weapon blows are slower than Mixamo's. People only: beasts and monsters are in «Creatures».
+- **Files:** `Animations\ByText\<name>.fbx` (a Mixamo skeleton) and a `.json` with the phrase; takes in `work\text_motion\<character>`.
+- **Installing:** `install.bat`, «Movements by description (Kimodo)», or `kimodo-install.ps1` (~14 GB, built from source with Vulkan, any card with 3 GB of free memory).
+
 ### Editing a clip with fix layers
 
 «Character → Animations → Edit» (or «✎ Edit the clip» in «Watch the clips»: the clip playing opens). Here a clip's flaws are fixed inside the app, no Blender: shoulders shrugged by a Mixamo retarget, twisted hands, an arm through the body, a foot through the floor.
@@ -649,6 +662,14 @@ powershell -ExecutionPolicy Bypass -File trellis2c-install.ps1 -Token D:\conda\h
 
 Both write their settings into `tool\config.json` (`direct3d_distro`; `t2c_exe`, `t2c_model`, `t2c_dino`); the app sees them at once.
 
+### 5e. Kimodo (optional): movements by description
+
+```powershell
+powershell -ExecutionPolicy Bypass -File kimodo-install.ps1   # ~14 GB; -NoTranslator leaves out the local translator (~5 GB)
+```
+
+It builds [kimodo.cpp](https://github.com/TheLocalLab/kimodo.cpp-windows) from a pinned commit (VS 2022, Vulkan from conda-forge) into `<engines' folder>\kimodo`, downloads the weights (8.7 GB, no token) and, when no llama.cpp server and model are found, a processor build of llama.cpp with Gemma 4 E4B (5 GB) for the translation. A broken download: run it again. Installed elsewhere: `kimodo_dir`, `llama_server_exe`, `llm_model` in `tool\config.json`.
+
 ### 6. UniRig environment (`unirig`): auto-rigging
 
 ```powershell
@@ -836,3 +857,4 @@ This repository holds only the glue code. Each model keeps its own licence, so *
 - **CLIP weights** (open_clip, LAION ViT-B/32): MIT.
 - **Mesh2Motion animations** (gallery): CC0.
 - **FreeMoCap**: AGPL-3.0 - a separate program in its own environment, none of its code in the repository; SF3D only reads its output files. Its tracker MediaPipe: Apache-2.0. Clips you record are yours.
+- **Kimodo** (optional): [NVIDIA Open Model License](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2) (commercial use allowed, NVIDIA claims no rights to the clips); its text encoder is built on Meta Llama 3 ([Meta Llama 3 Community License](https://www.llama.com/llama3/license/)). kimodo.cpp: Apache-2.0. The translator: llama.cpp (MIT), Gemma 4 E4B (Apache-2.0).

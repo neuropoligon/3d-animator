@@ -74,7 +74,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 2) => document.documentElement.lang === 'ru' ? x.toFixed(d).replace('.', ',') : x.toFixed(d);   // the page's language
-const DATA = JSON.parse($('d-data').textContent);          // { clips: [{id, label, group, loop, weapons?: [weapon ids]}], ref_height? }
+const DATA = JSON.parse($('d-data').textContent);          // { clips: [{id, label, group, loop, weapons?: [weapon ids]}], ref_height?, travel?, replay? }
+if (DATA.travel) $('inplace').checked = false;
+if (DATA.replay) $('back').closest('label').hidden = true;   // (a one-off clip plays again, there is no stance to go to)
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const bytes = (id) => { const s = atob($(id).textContent.trim()); const u = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; };
@@ -222,6 +224,7 @@ async function load() {
   const size = box.getSize(new THREE.Vector3());
   const h = Math.max(0.3, size.y * 1.1);
   controls.target.set(0, box.min.y + size.y * 0.5, 0);
+  root.traverse((o) => { if (o.isBone && !hips && o.name.endsWith('Hips')) hips = o; });
   camera.position.set(h * 1.2, h * 0.9, h * 1.9); controls.minDistance = h * 0.6; controls.maxDistance = h * 8;
   // the stage in the character's own units (a model in centimetres is a hundred times taller than one in metres)
   camera.near = h * 0.01; camera.far = h * 60; camera.updateProjectionMatrix();
@@ -234,7 +237,10 @@ async function load() {
     b.innerHTML = `{{raw:va.s}}`;
     b.addEventListener('click', () => play(c.id)); $('list').appendChild(b);
   });
-  mixer.addEventListener('finished', () => { if ($('back').checked && current && !info[current].loop) play(restId(current)); });
+  mixer.addEventListener('finished', () => {
+    if (DATA.replay) { const k = current; setTimeout(() => { if (playing && current === k) play(k, true); }, 600); return; }
+    if ($('back').checked && current && !info[current].loop) play(restId(current));
+  });
   $('msg').hidden = true;
   const first = DATA.clips.find((c) => actions[c.id] && c.loop) || DATA.clips.find((c) => actions[c.id]);
   if (first) play(first.id, true);
@@ -254,13 +260,28 @@ addEventListener('keydown', (e) => { if (e.key !== 'ArrowDown' && e.key !== 'Arr
   const ids = DATA.clips.filter((c) => actions[c.id]).map((c) => c.id); const i = ids.indexOf(current); const n = ids.length;
   play(ids[(i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n]); e.preventDefault(); });
 
+// the camera and the floor go along with a character that walks away («in place» off); the grid by whole cells, so that
+// the way over the ground is seen
+const went = new THREE.Vector3(), hipsAt = new THREE.Vector3(); let hips = null;
+function follow(dt) {
+  if (!hips) return;
+  if ($('inplace').checked) hipsAt.set(0, 0, 0); else hips.getWorldPosition(hipsAt);
+  const dx = hipsAt.x - went.x, dz = hipsAt.z - went.z, u = ground.scale.x;
+  const k = Math.hypot(dx, dz) > .6 * u ? 1 : 1 - Math.exp(-dt * 5);   // (a clip begun again: at once, not flying back)
+  went.x += dx * k; went.z += dz * k;
+  for (const v of [controls.target, camera.position]) { v.x += dx * k; v.z += dz * k; }
+  ground.position.x = went.x; ground.position.z = went.z;
+  grid.position.y = ground.position.y + ($('inplace').checked ? 0 : .004 * u);
+  grid.position.x = Math.round(went.x / (.5 * u)) * .5 * u; grid.position.z = Math.round(went.z / (.5 * u)) * .5 * u;
+}
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (mixer && playing) mixer.update(dt * speed);
   const a = current && actions[current] && act(current);
   if (a) { const d = a.getClip().duration; $('scrub').value = Math.round(((a.time % d) / d) * 1000); $('tval').textContent = fmt(a.time % d) + '{{js:va.s_2}}'; }
-  controls.update(); renderer.render(scene, camera);
+  follow(dt); controls.update(); renderer.render(scene, camera);
 });
 load().catch((e) => { $('msg').hidden = false; $('msg').textContent = '{{js:va.could_not_load_the_model}}' + e.message; });
 </script>

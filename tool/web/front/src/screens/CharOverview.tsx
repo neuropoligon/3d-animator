@@ -134,7 +134,7 @@ export default function CharOverview({ go }: { go: (r: Route) => void }) {
 
   const rig = o?.rig;
   const mouth = rig?.mouth === 'cut' ? t('web.ov_mouth_cut') : rig?.mouth === 'plate' ? t('web.ov_mouth_plate') : '';
-  const clipText = o ? [o.clips.procedural && t('web.ov_clips_proc', o.clips.procedural.count ?? '✓'), o.clips.mixamo && t('web.ov_clips_mixamo', o.clips.mixamo.count ?? '✓')].filter(Boolean).join(', ') : '';
+  const clipText = o ? [o.clips.procedural && t('web.ov_clips_proc', o.clips.procedural.count ?? '✓'), o.clips.mixamo && t('web.ov_clips_mixamo', o.clips.mixamo.count ?? '✓'), o.clips.text && t('web.ov_clips_text', o.clips.text.count ?? '✓')].filter(Boolean).join(', ') : '';
   const step = (section: string, s: string) => () => go({ section, step: s });
 
   return (
