@@ -1,0 +1,29 @@
+{
+  "id": "2026-12-29_kimodo-text-to-motion",
+  "title_ru": "Можно ли заказать персонажу движение одной фразой?",
+  "title_en": "Can one sentence animate a game character?",
+  "hook_ru": "Пьяный гоблин по одной фразе за десять секунд",
+  "status": "partial",
+  "date": "2026-12-29",
+  "sessions": [{"name": "Правки проекта", "id": "local_e34b3455-30a6-47ca-b378-81932d2b8d06"}],
+  "commits": [],
+  "tags": ["animation", "text-to-motion", "kimodo"],
+  "video": {"potential": 5, "why_ru": "Результат понятен без слов, есть честный провал с мечом", "wow_moment_ru": "Раненый и пьяный гоблин рядом с текстом описания", "length_seconds": 75, "thumbnail": {"image": "img/01_goblin_vs_ready.jpg", "text_ru": "ДВИЖЕНИЕ ПО ФРАЗЕ"}},
+  "numbers": [
+    {"what_ru": "Скорость руки в ударе мечом: готовый клип и Kimodo", "before": 8.7, "after": 3.7, "unit_ru": "роста в секунду", "better": "higher", "measured_on": "RTX 4060 Laptop 8 ГБ", "run": "single", "note_ru": "before = Mixamo, after = Kimodo"},
+    {"what_ru": "Сдвиг опорной ноги, пьяная походка: готовый клип и Kimodo", "before": 3.5, "after": 3.0, "unit_ru": "% роста в секунду", "better": "lower", "measured_on": "RTX 4060 Laptop 8 ГБ", "run": "single", "note_ru": "before = 100 Style, after = Kimodo"}
+  ],
+  "media": [
+    {"file": "img/01_goblin_vs_ready.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "Восемь движений на гоблине: слева по описанию, справа готовые клипы"},
+    {"file": "img/02_hero_vs_ready.jpg", "clean": null, "kind": "render", "role": "result", "pair": null, "caption_ru": "То же на мускулистом герое"},
+    {"file": null, "clean": "src/kimodo_vs_ready.mp4", "kind": "clip", "role": "result", "pair": null, "caption_ru": "36 секунд: Kimodo на двух персонажах и готовый клип рядом"}
+  ],
+  "models": [],
+  "beats": [
+    {"n": 1, "seconds": 12, "say_ru": "Пишем: пьяный человек шатается и чуть не падает. Десять секунд, и гоблин шатается.", "sub_ru": "1 фраза → 10 секунд", "show": ["src/kimodo_vs_ready.mp4"]},
+    {"n": 2, "seconds": 20, "say_ru": "Испуг, разговор, подъём предмета с земли: всё это можно брать в игру.", "sub_ru": "Характеры и быт: да", "show": ["img/01_goblin_vs_ready.jpg"]},
+    {"n": 3, "seconds": 15, "say_ru": "С мечом сложнее: рука движется вдвое медленнее, чем у живого актёра.", "sub_ru": "Удары: пока нет", "show": ["img/02_hero_vs_ready.jpg"]}
+  ],
+  "reproduce_in_app": [],
+  "regenerate": ["D:\\conda\\kimodo\\test: gen2.py -> kimodo_rig.py -> run.ps1 -> compare.py / movie.py"]
+}
